@@ -10,7 +10,7 @@ import { RatingBanner } from "../components/Rating";
 import { CreateModalActions, EditModal, Field, TextInput, TextArea } from "../components/EditModal";
 import { toggleOptionsFromEvent, useMultiSelect, type BoundMultiSelectToggleHandler } from "../hooks/useMultiSelect";
 import { useEntityEngagementBatch } from "../hooks/useEntityEngagementBatch";
-import { usePrefetchBookmarkStates } from "../state/bookmarkStates";
+import { usePrefetchBookmarkStates, invalidateAfterBulkSaveForLater } from "../state/bookmarkStates";
 import { FolderOpen, Images as ImagesIcon, Box, Film } from "lucide-react";
 import {
   GalleryTile,
@@ -26,10 +26,11 @@ import { BulkEditDialog, GALLERY_BULK_FIELDS } from "../components/BulkEditDialo
 import { getDefaultFilter, resolveSavedDisplayMode } from "../components/SavedFilterMenu";
 import { useListUrlState } from "../hooks/useListUrlState";
 import { useInfiniteListData } from "../hooks/useInfiniteListData";
-import { CardSelectionToggle } from "../components/RouteCardLinkOverlay";
+import { CardSelectionToggle, RouteCardLinkOverlay } from "../components/RouteCardLinkOverlay";
 import { useWallColumns } from "../hooks/useWallColumns";
 import { GALLERY_MULTI_SORT_KEYS, GALLERY_SORT_OPTIONS } from "../components/gallerySortOptions";
 import { getGalleryDisplayTitle } from "../utils/galleryDisplay";
+import { splitFilterExpression } from "../utils/filterExpressionTree";
 import { WallMediaCard } from "../components/WallMediaCard";
 import { BatchDownloadOptionsDialog } from "../components/BatchDownloadOptionsDialog";
 import { GalleryDownloadDialog } from "../components/GalleryDownloadDialog";
@@ -92,7 +93,10 @@ export function GalleriesPage({ onNavigate }: Props) {
     chunkSize: defaultState.filter.perPage ?? 40,
     queryPage: (nextFilter) =>
       hasObjectFilter
-        ? galleries.findFiltered({ findFilter: nextFilter, objectFilter: objectFilter as GalleryFilterCriteria })
+        ? galleries.findFiltered({
+            findFilter: nextFilter,
+            ...splitFilterExpression(objectFilter as GalleryFilterCriteria),
+          })
         : galleries.find(nextFilter),
   });
 
@@ -123,7 +127,7 @@ export function GalleriesPage({ onNavigate }: Props) {
     queryFn: () =>
       galleries.aggregate({
         findFilter: aggregateFilter,
-        objectFilter: hasObjectFilter ? (objectFilter as GalleryFilterCriteria) : undefined,
+        ...(hasObjectFilter ? splitFilterExpression(objectFilter as GalleryFilterCriteria) : {}),
       }),
   });
   const selectedIdList = useMemo(() => [...selectedIds].map(Number).sort((left, right) => left - right), [selectedIds]);
@@ -151,12 +155,13 @@ export function GalleriesPage({ onNavigate }: Props) {
 
   const bulkEditMut = useMutation({
     mutationFn: (values: Record<string, unknown>) => galleries.bulkUpdate({ ids: [...selectedIds], ...values } as any),
-    onSuccess: () => {
+    onSuccess: (_result, values) => {
       setShowBulkEdit(false);
       selectNone();
       queryClient.invalidateQueries({ queryKey: ["galleries"] });
       // Ratings and favorites set here are the user's engagement, which cards read separately.
       queryClient.invalidateQueries({ queryKey: ["engagement", "gallery"] });
+      invalidateAfterBulkSaveForLater(queryClient, "gallery", values);
     },
   });
 
@@ -245,6 +250,14 @@ export function GalleriesPage({ onNavigate }: Props) {
         selectAllMatchingLabel="Select shown"
         infiniteScroll={listData.infiniteScroll}
         criteriaDefinitions={GALLERY_CRITERIA}
+        supportsFilterExpressions
+        previewCount={async (draft, signal) => {
+          const result = await galleries.findFiltered(
+            { findFilter: { page: 1, perPage: 0, q: filter.q }, ...splitFilterExpression(draft) },
+            signal,
+          );
+          return result.totalCount;
+        }}
         objectFilter={objectFilter}
         onObjectFilterChange={setObjectFilter}
         onNew={canWriteGallery ? () => setShowCreate(true) : undefined}
@@ -387,13 +400,20 @@ function GalleryWallCard({
 
   return (
     <WallMediaCard
-      onClick={(event) => onClick(toggleOptionsFromEvent(event))}
+      onClick={selecting ? (event) => onClick(toggleOptionsFromEvent(event)) : undefined}
       title={getGalleryDisplayTitle(gallery)}
       imageSrc={galleryCoverSrc}
       aspectRatio="1 / 1"
       fallback={<FolderOpen className="w-10 h-10 text-muted opacity-30" />}
       className={`${selected ? "border-accent ring-2 ring-accent" : ""} group`.trim()}
     >
+      <RouteCardLinkOverlay
+        route={{ page: "gallery", id: gallery.id }}
+        onClick={onClick}
+        disabled={selecting}
+        label={"Open gallery " + getGalleryDisplayTitle(gallery)}
+        selectionSafeZone
+      />
       <CardSelectionToggle selected={selected} selecting={selecting} onToggle={onSelect} />
       <RatingBanner rating={rating} />
       <div className="absolute bottom-1 left-1 right-1 z-10 flex items-end justify-between gap-2">

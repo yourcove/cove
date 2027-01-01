@@ -10,10 +10,11 @@ namespace Cove.Api.Imaging;
 /// </summary>
 /// <remarks>
 /// libvips is configured process-wide on first use: its operation cache is off, because Cove
-/// processes each file once and the cache would only hold memory and file handles, and every loader
-/// is blocked except JPEG, PNG, GIF, WebP and TIFF. The blocked loaders include formats ImageSharp
-/// never read (HEIF, SVG) whose callers already route them elsewhere, and loaders libvips itself
-/// marks as unsafe for untrusted input.
+/// processes each file once and the cache would only hold memory and file handles, each image is
+/// processed on one thread, because Cove processes many at once, and every loader is blocked except
+/// JPEG, PNG, GIF, WebP and TIFF. The blocked loaders include formats ImageSharp never read (HEIF,
+/// SVG) whose callers already route them elsewhere, and loaders libvips itself marks as unsafe for
+/// untrusted input.
 /// </remarks>
 public sealed class NetVipsCodec : IImageCodec
 {
@@ -41,6 +42,10 @@ public sealed class NetVipsCodec : IImageCodec
         Cache.Max = 0;
         Cache.MaxMem = 0;
         Cache.MaxFiles = 0;
+        // By default libvips starts a thread for each CPU core for every image. Cove processes many images at
+        // the same time, so those threads compete, and each keeps buffers of its own. A single JPEG is no
+        // slower on one thread. A single large PNG with transparency or TIFF is, but not when many run at once.
+        NetVips.NetVips.Concurrency = 1;
         NetVips.NetVips.BlockUntrusted = true;
         Operation.Block("VipsForeignLoad", true);
         foreach (var loader in AllowedLoaders)
@@ -269,20 +274,8 @@ public sealed class NetVipsCodec : IImageCodec
 
     private static byte[] ReadAll(Stream stream)
     {
-        if (stream is MemoryStream memory && memory.TryGetBuffer(out var buffer))
-        {
-            var start = (int)Math.Min(memory.Position, memory.Length);
-            memory.Position = memory.Length;
-            return buffer.AsSpan(start, buffer.Count - start).ToArray();
-        }
-        if (stream is MemoryStream fixedSize)
-        {
-            // A stream over a caller's array does not expose it; copy what remains in one exact read
-            // rather than twice through an intermediate MemoryStream.
-            var remaining = new byte[Math.Max(0, fixedSize.Length - fixedSize.Position)];
-            fixedSize.ReadExactly(remaining);
-            return remaining;
-        }
+        if (TryAllocateRemaining(stream) is { } remaining)
+            return Trim(remaining, stream.ReadAtLeast(remaining, remaining.Length, throwOnEndOfStream: false));
         using var copy = new MemoryStream();
         stream.CopyTo(copy);
         return copy.ToArray();
@@ -290,12 +283,28 @@ public sealed class NetVipsCodec : IImageCodec
 
     private static async Task<byte[]> ReadAllAsync(Stream stream, CancellationToken cancellationToken)
     {
-        if (stream is MemoryStream)
-            return ReadAll(stream);
+        if (TryAllocateRemaining(stream) is { } remaining)
+            return Trim(remaining, await stream.ReadAtLeastAsync(remaining, remaining.Length, throwOnEndOfStream: false, cancellationToken));
         using var copy = new MemoryStream();
         await stream.CopyToAsync(copy, cancellationToken);
         return copy.ToArray();
     }
+
+    /// <summary>
+    /// An array for exactly what is left of a stream whose length is known, or null. Photos are often
+    /// larger than 10 MB, and growing a <see cref="MemoryStream"/> to that size and copying it out
+    /// allocates several times the file on the large object heap.
+    /// </summary>
+    private static byte[]? TryAllocateRemaining(Stream stream)
+    {
+        if (!stream.CanSeek)
+            return null;
+        var length = Math.Max(0, stream.Length - stream.Position);
+        return length <= Array.MaxLength ? new byte[length] : null;
+    }
+
+    /// <summary>Drops the unread end of the array when a file got shorter after it was opened.</summary>
+    private static byte[] Trim(byte[] data, int read) => read == data.Length ? data : data[..read];
 
     private sealed class Loaded(VipsImage image) : ILoadedImage
     {
@@ -388,7 +397,8 @@ public sealed class NetVipsCodec : IImageCodec
                     image = Keep(image.ExtractBand(0, n: image.Bands - 1));
                 // ImageSharp re-encoded a JPEG with the chroma subsampling it was read with.
                 var fullChroma = image.Contains("jpeg-chroma-subsample") && (string)image.Get("jpeg-chroma-subsample") == "4:4:4";
-                return image.JpegsaveBuffer(q: output.Quality, subsampleMode: fullChroma ? Enums.ForeignSubsample.Off : Enums.ForeignSubsample.On);
+                return image.JpegsaveBuffer(q: output.Quality, keep: output.StripMetadata ? Enums.ForeignKeep.None : null,
+                    subsampleMode: fullChroma ? Enums.ForeignSubsample.Off : Enums.ForeignSubsample.On);
             }
             finally
             {

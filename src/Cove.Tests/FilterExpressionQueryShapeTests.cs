@@ -16,7 +16,7 @@ public sealed class FilterExpressionQueryShapeTests
         => new() { Filter = new VideoFilter { TitleCriterion = new StringCriterion { Modifier = modifier, Value = value } } };
 
     [Fact]
-    public async Task OrAndNotBranches_CompareIdsWithoutRepeatingTheConditionsBeforeThem()
+    public async Task OrAndNotBranches_DoNotRepeatTheConditionsBeforeThem()
     {
         await using var db = CreatePostgresContext();
         var expression = new FilterExpression<VideoFilter>
@@ -36,10 +36,140 @@ public sealed class FilterExpressionQueryShapeTests
         // Each condition appears once: the OR branches and the NOT start from the library, not from the prefix.
         foreach (var value in new[] { "prefix", "alpha", "beta", "gamma", "delta" })
             Assert.Equal(1, sql.Split(value).Length - 1);
-        Assert.Equal(2, sql.Split("UNION").Length - 1);
+        // Title branches test only the row, so they join one OR instead of a union.
+        Assert.DoesNotContain("UNION", sql, StringComparison.Ordinal);
         Assert.DoesNotContain("EXCEPT", sql, StringComparison.Ordinal);
-        // The branches carry ids only, so the union never compares whole rows.
+        // The NOT branch carries ids only, so it never compares whole rows.
         Assert.DoesNotContain("\"Captions\"", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task AnyOfFolders_ReadsTheFilesOnceForEveryFolder()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        var commands = new CommandRecorder();
+        await using var db = new CoveContext(database.CreateOptions(options => options.AddInterceptors(commands)));
+        db.Folders.AddRange(new Folder { Path = "B:/" }, new Folder { Path = "B:/library" });
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        commands.Texts.Clear();
+        static FilterExpressionNode<VideoFilter> Under(string folder)
+            => new() { Filter = new VideoFilter { PathCriterion = new StringCriterion { Modifier = CriterionModifier.UnderPath, Value = folder } } };
+        var expression = new FilterExpression<VideoFilter>
+        {
+            Operator = FilterExpressionOperator.Or,
+            Children = [Under("B:/"), Under("C:/"), Under("P:/"), Under("Q:/"), Under("B:/library")],
+        };
+
+        var query = await new VideoRepository(db).BuildFilteredQueryAsync(
+            null, null, allowReadScopeOptimization: false, ct: TestContext.Current.CancellationToken, expression: expression);
+        var sql = query.Select(video => video.Id).ToQueryString();
+
+        // The folders share one read of the files, which also decides the clips cut from their videos.
+        Assert.Equal(1, sql.Split("FROM files").Length - 1);
+        Assert.DoesNotContain("UNION", sql, StringComparison.Ordinal);
+        // The files are chosen by folder id. PostgreSQL cannot estimate a condition on a computed path, and then
+        // looks up millions of videos one at a time because it expects a few thousand.
+        Assert.Contains("\"ParentFolderId\" = ANY", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"Path\"", sql, StringComparison.Ordinal);
+        // Checking whether a value is the path of a file must not compare the path of every file either.
+        var fileLookup = Assert.Single(commands.Texts, text => text.Contains("FROM files", StringComparison.Ordinal));
+        Assert.Contains("\"ParentFolderId\" = ANY", fileLookup, StringComparison.Ordinal);
+        Assert.Contains("\"Basename\"", fileLookup, StringComparison.Ordinal);
+        Assert.DoesNotContain("FileSearchText", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task NotUnderSeveralFolders_ReadsTheFilesOnceAndNoVideoText()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var db = new CoveContext(database.CreateOptions());
+        static FilterExpressionNode<VideoFilter> NotUnder(string folder)
+            => new() { Filter = new VideoFilter { PathCriterion = new StringCriterion { Modifier = CriterionModifier.NotUnderPath, Value = folder } } };
+        var expression = new FilterExpression<VideoFilter> { Children = [NotUnder("B:/"), NotUnder("C:/"), NotUnder("P:/")] };
+
+        var query = await new VideoRepository(db).BuildFilteredQueryAsync(
+            null, null, allowReadScopeOptimization: false, ct: TestContext.Current.CancellationToken, expression: expression);
+        var sql = query.Select(video => video.Id).ToQueryString();
+
+        Assert.Equal(1, sql.Split("FROM files").Length - 1);
+        // NOT EXISTS becomes an anti-join; NOT IN would run once for every video.
+        Assert.Equal(1, sql.Split("NOT EXISTS").Length - 1);
+        Assert.Contains("\"ParentFolderId\" = ANY", sql, StringComparison.Ordinal);
+        // Matching the text of every video once per folder timed out on millions of videos.
+        Assert.DoesNotContain("FileSearchText", sql, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [RequiresPostgres]
+    [InlineData(CriterionModifier.UnderPath)]
+    [InlineData(CriterionModifier.NotUnderPath)]
+    public async Task FacesByFolder_FindFilesByFolderIdForTheirVideosAndImagesOnly(CriterionModifier modifier)
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var db = new CoveContext(database.CreateOptions());
+
+        var query = await FaceQueryHelpers.ApplyAppearancePathCriterionAsync(
+            db, db.Faces, new StringCriterion { Modifier = modifier, Value = "P:/" }, TestContext.Current.CancellationToken);
+        var sql = query.Select(face => face.Id).ToQueryString();
+
+        // The path of every video and image file used to be computed and compared, which timed out on large libraries.
+        Assert.DoesNotContain("\"Path\"", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("FROM videos", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("FROM images", sql, StringComparison.Ordinal);
+        Assert.Equal(2, sql.Split("\"ParentFolderId\" = ANY").Length - 1);
+        Assert.DoesNotContain("NOT IN", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnyOfGroupsOfExcludedFolders_ReadTheVideosOnce()
+    {
+        await using var db = CreatePostgresContext();
+        static FilterExpressionNode<VideoFilter> NotUnder(string folder)
+            => new() { Filter = new VideoFilter { PathCriterion = new StringCriterion { Modifier = CriterionModifier.NotUnderPath, Value = folder } } };
+        var expression = new FilterExpression<VideoFilter>
+        {
+            Operator = FilterExpressionOperator.Or,
+            Children =
+            [
+                new() { Group = new() { Children = [NotUnder("B:/"), NotUnder("C:/")] } },
+                new() { Group = new() { Children = [NotUnder("P:/"), Title("alpha")] } },
+            ],
+        };
+
+        var query = await new VideoRepository(db).BuildFilteredQueryAsync(
+            null, null, allowReadScopeOptimization: false, ct: TestContext.Current.CancellationToken, expression: expression);
+        var sql = query.Select(video => video.Id).ToQueryString();
+
+        // Every branch tests only the video row, so a page can stop at its limit instead of uniting id lists.
+        Assert.DoesNotContain("UNION", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("FROM files", sql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnyOfRowAndRelatedConditions_UnionsTheRowConditionsAsOneBranch()
+    {
+        await using var db = CreatePostgresContext();
+        var expression = new FilterExpression<VideoFilter>
+        {
+            Operator = FilterExpressionOperator.Or,
+            Children =
+            [
+                Title("alpha"),
+                new() { Filter = new VideoFilter { UrlCriterion = new StringCriterion { Modifier = CriterionModifier.Includes, Value = "beta" } } },
+                Title("gamma"),
+            ],
+        };
+
+        var query = await new VideoRepository(db).BuildFilteredQueryAsync(
+            null, null, allowReadScopeOptimization: false, ct: TestContext.Current.CancellationToken, expression: expression);
+        var sql = query.Select(video => video.Id).ToQueryString();
+
+        // The URL condition reads another table, so it stays a branch of its own; both titles share the other.
+        Assert.Equal(1, sql.Split("UNION").Length - 1);
+        foreach (var value in new[] { "alpha", "beta", "gamma" })
+            Assert.Equal(1, sql.Split(value).Length - 1);
     }
 
     [Fact]

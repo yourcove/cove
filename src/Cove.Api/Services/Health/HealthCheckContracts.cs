@@ -17,6 +17,7 @@ internal static class HealthCheckIds
 internal static class HealthFixIds
 {
     public const string RemoveRecord = "remove-record";
+    public const string ConfirmFolderRemoved = "confirm-folder-removed";
     public const string RescanLibrary = "rescan-library";
     public const string RelinkManually = "relink-manually";
     public const string Ignore = "ignore";
@@ -33,7 +34,7 @@ internal static class HealthEntityKinds
     public const string Gallery = "gallery";
     /// <summary>A file row without a parent entity.</summary>
     public const string File = "file";
-    /// <summary>A configured library folder. Its subject key is <see cref="LibraryRootAvailability.SubjectKey"/> of the folder path.</summary>
+    /// <summary>A configured library folder or a first-level subfolder of one. Its subject key is <see cref="LibraryRootAvailability.SubjectKey"/> of the folder path.</summary>
     public const string LibraryPath = "library-path";
     /// <summary>A file under a library folder that the scan refused to import, so it has no row. Keyed like a library folder.</summary>
     public const string Unimported = "unimported";
@@ -107,8 +108,8 @@ internal sealed class HealthCheckContext(
         Services.GetService<CoveConfiguration>() ?? new CoveConfiguration());
 
     /// <summary>
-    /// Folders whose existing issues a check could not verify this run, such as a library folder that cannot be
-    /// reached. A completed run leaves unseen issues under them open instead of closing them.
+    /// Folders whose existing issues a check could not verify this run, such as a library folder or subfolder that
+    /// cannot be reached. A completed run leaves unseen issues under them open instead of closing them.
     /// </summary>
     public List<string> PreservedPaths { get; } = [];
 

@@ -86,4 +86,12 @@ describe("timeline face lanes", () => {
   it("leave out faces the filter excludes", () => {
     expect(build({ includeFace: (faceId) => faceId !== 31, filterActive: true })).toEqual([]);
   });
+
+  it("name an unlinked face's suggestion beside a name of its own that differs from it", () => {
+    const named = { ...face, label: "Given Name" } as Face;
+    expect(build({ facesById: new Map([[31, named]]) })[0]).toMatchObject({
+      label: "Given Name · Suggested Person",
+      suggested: true,
+    });
+  });
 });

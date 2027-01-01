@@ -50,6 +50,8 @@ const fieldDescriptionFallbacks: Record<string, string> = {
   "Excluded gallery patterns":
     "Gallery-specific path fragments or glob patterns. Filename globs apply at any depth; use * within one folder, ** across folders, or ? for one character.",
   "Create galleries from folders": "Treat image folders as gallery entities when scans discover grouped image sets.",
+  "Update details of existing videos after an upgrade":
+    "When a new Cove release reads more from video files, the next scan reads the videos you already have again. Turn this off for a very large library. Those videos then lack the new details, such as audio and subtitle tracks, until you rescan them or turn this on again.",
   "Write image thumbnails": "Generate thumbnail files for images while scanning or generating assets.",
   "Create image clips from videos": "Allow scans to create still-image clip records derived from video files.",
   "Delete file default": "Default state for delete dialogs that can also remove source media files.",
@@ -77,14 +79,15 @@ const fieldDescriptionFallbacks: Record<string, string> = {
   Name: "Friendly display name for this entry.",
   Endpoint: "Base URL used when Cove connects to this service.",
   "Max req/min": "Per-minute request cap used to avoid overwhelming this metadata server.",
+  "User agent": "The User-Agent header sent to this metadata server. Leave it empty to send Cove's own.",
   "Existing linked entities": "Controls whether batch metadata operations keep or overwrite existing linked entities.",
   "Allow Research to create new performers": "Lets Research create performer records when applying metadata.",
   "Allow Research to create new studios": "Lets Research create studio records when applying metadata.",
   "Allow Research to create new tags": "Lets Research create tag records when applying metadata.",
   Host: "Network interface the Cove API binds to after restart.",
   Port: "HTTP port the Cove API listens on after restart.",
-  "FFmpeg path": "Optional absolute path to the FFmpeg executable.",
-  "FFprobe path": "Optional absolute path to the FFprobe executable.",
+  "FFmpeg path": "The FFmpeg executable that Cove runs.",
+  "FFprobe path": "The FFprobe executable that Cove runs.",
   "Max transcode size": "Maximum output size used for generated transcodes.",
   "Max streaming transcode size": "Maximum output size used for live streaming transcodes.",
   "Hardware acceleration": "Hardware acceleration backend passed to FFmpeg transcode jobs.",
@@ -223,6 +226,20 @@ export function TextField({
         onBlur={onBlur}
         placeholder={placeholder}
         className="w-full rounded-xl border border-border bg-card px-3 py-2 text-sm text-foreground focus:border-accent focus:outline-none"
+      />
+    </SettingsField>
+  );
+}
+
+export function ReadOnlyField({ label, value, placeholder }: { label: string; value: string; placeholder?: string }) {
+  return (
+    <SettingsField label={label}>
+      <input
+        type="text"
+        readOnly
+        value={value}
+        placeholder={placeholder}
+        className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-secondary focus:border-accent focus:outline-none"
       />
     </SettingsField>
   );

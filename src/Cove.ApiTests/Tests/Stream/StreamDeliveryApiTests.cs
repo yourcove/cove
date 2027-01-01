@@ -111,6 +111,45 @@ public sealed class StreamDeliveryApiTests(
         playlist.Should().NotContain("ignored=");
     }
 
+    [Theory]
+    [InlineData("mp4")]
+    [InlineData("mkv")]
+    [CoversEndpoint("GET", "/api/stream/video/{videoid:int}/subtitles/{track:int}")]
+    public async Task GivenVideoWithSubtitleTracks_WhenOneIsRead_ThenItsTextIsServedAsWebVtt(string container)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var ffmpeg = await AsUser().GetFfmpegCapabilitiesAsync(ct);
+        var path = await AsTestFileSystem().CreateSubtitledVideoAsync(ffmpeg.FfmpegPath!, $"subtitles-{Guid.NewGuid():N}.{container}", ct);
+        var video = await AsUser().CreateVideoFromFileAsync(path, ct);
+        var details = await AsUser().GetVideoByIdAsync(video.Id, ct);
+        var route = $"/api/stream/video/{video.Id}/subtitles";
+
+        details.Files.Should().ContainSingle().Which.Probe!.SubtitleTracks!.Select(track => track.Language).Should().Equal("eng", "fre");
+
+        var memberRole = (await AsUser().GetRolesAsync(ct)).Should().ContainSingle(role => role.Name == BuiltinRoles.Member).Which;
+        var readDeny = await AsUser().CreateEntityOverrideAsync(new CreateEntityOverrideRequest(
+            memberRole.Id, EntityKinds.Video, video.Id.ToString(CultureInfo.InvariantCulture), "deny", "read"), ct);
+        using (var memberSession = await AsUser().CreateAuthSessionAsync(ApiTestUsers.Eva, ApiTestUsers.Password, ct))
+        using (var memberClient = memberSession.Client.CreateHttpClient())
+            await AssertHiddenAsync(memberClient, $"{route}/0", "text/vtt");
+        await AsUser().DeleteEntityOverrideAsync(readDeny.Id, ct);
+
+        using var client = AsUser().CreateHttpClient();
+        // Both at once share one extraction.
+        var responses = await Task.WhenAll(client.GetAsync($"{route}/0", ct), client.GetAsync($"{route}/1", ct));
+        responses.Should().AllSatisfy(response => response.StatusCode.Should().Be(HttpStatusCode.OK));
+        responses[0].Content.Headers.ContentType?.MediaType.Should().Be("text/vtt");
+        var english = await responses[0].Content.ReadAsStringAsync(ct);
+        english.Should().StartWith("WEBVTT").And.Contain("00:00.500 --> 00:01.500\nGood evening");
+        (await responses[1].Content.ReadAsStringAsync(ct)).Should().Contain("Bonsoir").And.NotContain("Good evening");
+
+        foreach (var missing in new[] { -1, 2 })
+        {
+            using var response = await client.GetAsync($"{route}/{missing}", ct);
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        }
+    }
+
     [Fact]
     [CoversEndpoint("GET", "/api/stream/video/{videoid:int}/caption/{captionid:int}")]
     [CoversEndpoint("GET", "/api/stream/video/{videoid:int}/captions")]

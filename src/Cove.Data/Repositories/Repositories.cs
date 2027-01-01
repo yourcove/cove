@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using NpgsqlTypes;
 using System.Linq.Expressions;
 using Regex = System.Text.RegularExpressions.Regex;
 using RegexOptions = System.Text.RegularExpressions.RegexOptions;
@@ -19,14 +20,7 @@ public class PerformerRepository : IPerformerRepository
     {
         var textQuery = FullTextSearchHelpers.Apply(_db, query, search);
 
-        var normalized = search?.Trim();
-        if (string.IsNullOrWhiteSpace(normalized)) return textQuery;
-        var normalizedLower = normalized.ToLowerInvariant();
-
-        var withAliases = FullTextSearchHelpers.UnionMatchesById(
-            query,
-            textQuery,
-            query.Where(p => p.Aliases.Any(alias => alias.Alias.ToLower().Contains(normalizedLower))));
+        var withAliases = FullTextSearchHelpers.ApplyNameMatches(textQuery, query, search, p => p.Aliases.Select(alias => alias.Alias));
 
         return FullTextSearchHelpers.ApplyRelationalMatches(withAliases, query, search,
             tagSelectors: [p => p.PerformerTags.Where(pt => pt.Tag != null).Select(pt => pt.Tag!)]);
@@ -384,11 +378,15 @@ public class PerformerRepository : IPerformerRepository
 
         var currentPrincipal = _db.CurrentPrincipalForReadOptimization;
         // The root-plan optimization may ignore query filters on the whole query tree, including the
-        // relationship counts below, so keep the normal authorization filters for count queries.
-        var usesRelatedMediaCount = filter?.VideoFilterCriterion != null
+        // related media below, so keep their authorization filters for counts, likes and related filters.
+        var usesRelatedMedia = filter?.VideoFilterCriterion != null
             || filter?.AudioFilterCriterion != null
+            || filter?.LikedAtCriterion != null
+            || filter?.GroupsCriterion != null
             || FilterExpressionQuery.Contains(expression, leaf => leaf.VideoFilterCriterion != null
                 || leaf.AudioFilterCriterion != null
+                || leaf.LikedAtCriterion != null
+                || leaf.GroupsCriterion != null
                 || leaf.AudioCountCriterion != null
                 || leaf.TextCountCriterion != null)
             || filter?.AudioCountCriterion != null
@@ -398,7 +396,7 @@ public class PerformerRepository : IPerformerRepository
             || findFilter?.Sorts?.Any(clause => clause is not null
                 && (clause.Key.Equals("audio_count", StringComparison.OrdinalIgnoreCase)
                     || clause.Key.Equals("text_count", StringComparison.OrdinalIgnoreCase))) == true;
-        var readScopePlan = !allowReadScopeOptimization || usesRelatedMediaCount
+        var readScopePlan = !allowReadScopeOptimization || usesRelatedMedia
             ? null
             : await ReadScopeListOptimization.TryBuildPlanAsync<Performer>(
                 _db,
@@ -461,6 +459,7 @@ public class PerformerRepository : IPerformerRepository
 
             query = FilterHelpers.ApplyInt(query, filter.ImageCountCriterion, p => p.ImagePerformers.Count);
             query = FilterHelpers.ApplyInt(query, filter.GalleryCountCriterion, p => p.GalleryPerformers.Count);
+            query = PerformerFaceCountQuery.ApplyCriterion(_db, query, filter.FaceCountCriterion);
             query = FilterHelpers.ApplyInt(query, filter.RemoteIdCountCriterion, p => p.RemoteIds.Count);
             query = FilterHelpers.ApplyBool(query, filter.HasImageCriterion, p =>
                 (p.ImageBlobId != null && p.ImageBlobId != string.Empty)
@@ -590,6 +589,7 @@ public class PerformerRepository : IPerformerRepository
 
             if (filter.FavoriteCriterion != null)
                 query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Performer, filter.FavoriteCriterion);
+            query = EngagementQueryHelpers.ApplySaveForLaterCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Performer, filter.SaveForLaterCriterion);
 
             // What the last Research run found for the performer.
             if (!string.IsNullOrWhiteSpace(filter.ResearchOutcomeCriterion?.Value))
@@ -706,6 +706,11 @@ public class PerformerRepository : IPerformerRepository
             query = FilterHelpers.ApplyInt(query, filter.TagCountCriterion, p => p.TagCount);
             query = ApplyVideoAffinityIntSumCriterion(query, filter.PlayCountCriterion, nameof(UserEntityAffinity.ViewCount));
             query = ApplyVideoAffinityIntSumCriterion(query, filter.LikeCounterCriterion, nameof(UserEntityAffinity.LikeCount));
+            query = EngagementQueryHelpers.ApplyLikedAtCriterion(_db, query, filter.LikedAtCriterion, likes =>
+                from like in likes
+                where like.HostType == InteractionHostType.Video
+                join link in _db.Set<VideoPerformer>() on like.HostId equals link.VideoId
+                select link.PerformerId);
 
             // Groups criterion: a performer is in a group when one of their videos is.
             query = await GroupMembershipQuery.ApplyAsync(_db, query, filter.GroupsCriterion, GroupMembershipQuery.Performers, ct);
@@ -715,6 +720,8 @@ public class PerformerRepository : IPerformerRepository
             query = query.ApplyCustomFieldCriteria(_db, CustomFieldEntityTypes.Performer, filter.CustomFieldCriterion, filter.CustomFieldCriteria);
         }
 
+        if (!string.IsNullOrWhiteSpace(filter?.SearchText))
+            query = ApplyPerformerSearch(query, filter.SearchText);
         query = ApplyPerformerSearch(query, findFilter?.Q);
 
         if (includeRelatedFilters)
@@ -788,6 +795,7 @@ public class PerformerRepository : IPerformerRepository
                 : query.OrderBy(p => p.TextPerformers.Count).ThenBy(p => p.Id),
             "image_count" => desc ? query.OrderByDescending(p => p.ImagePerformers.Count).ThenByDescending(p => p.Id) : query.OrderBy(p => p.ImagePerformers.Count).ThenBy(p => p.Id),
             "gallery_count" => desc ? query.OrderByDescending(p => p.GalleryPerformers.Count).ThenByDescending(p => p.Id) : query.OrderBy(p => p.GalleryPerformers.Count).ThenBy(p => p.Id),
+            "face_count" => ApplyPerformerMultiSort(query, [new SortClause("face_count", desc ? Core.Enums.SortDirection.Desc : Core.Enums.SortDirection.Asc)], multiSortRegistry),
             "latest_video_date" => desc ? query.OrderByDescending(p => p.VideoPerformers.Max(sp => sp.Video!.Date)).ThenByDescending(p => p.Id) : query.OrderBy(p => p.VideoPerformers.Max(sp => sp.Video!.Date)).ThenBy(p => p.Id),
             "total_file_size" => desc ? query.OrderByDescending(p => p.VideoPerformers.Sum(sp => (long?)sp.Video!.MaxFileSize) ?? 0L).ThenByDescending(p => p.Id) : query.OrderBy(p => p.VideoPerformers.Sum(sp => (long?)sp.Video!.MaxFileSize) ?? 0L).ThenBy(p => p.Id),
             "career_length" => ApplyCareerLengthSort(query, desc),
@@ -856,6 +864,7 @@ public class PerformerRepository : IPerformerRepository
             ["text_count"] = (compound, desc) => compound.Append(performer => performer.TextPerformers.Count, desc),
             ["image_count"] = (compound, desc) => compound.Append(performer => performer.ImagePerformers.Count, desc),
             ["gallery_count"] = (compound, desc) => compound.Append(performer => performer.GalleryPerformers.Count, desc),
+            ["face_count"] = (compound, desc) => compound.AppendHostCount(desc),
             ["latest_video_date"] = (compound, desc) => compound.Append(performer => performer.VideoPerformers.Max(link => link.Video!.Date), desc),
             ["total_file_size"] = (compound, desc) => compound.Append(performer => performer.VideoPerformers.Sum(link => (long?)link.Video!.MaxFileSize) ?? 0L, desc),
             ["height"] = (compound, desc) => compound.Append(performer => performer.HeightCm, desc),
@@ -906,7 +915,11 @@ public class PerformerRepository : IPerformerRepository
         var compound = CompoundSortQuery<Performer>.Create(
             _db, query, userId, AffinityHostType.Performer, RatingHostType.Performer,
             includeAffinity: false,
-            includeRating: clauses.Any(clause => clause.Key.Equals("rating", StringComparison.OrdinalIgnoreCase)));
+            includeRating: clauses.Any(clause => clause.Key.Equals("rating", StringComparison.OrdinalIgnoreCase)),
+            // The read scope can lift the face query filter from the whole query, so check the permission here.
+            hostCounts: _db.CanCountFaces && clauses.Any(clause => clause.Key.Equals("face_count", StringComparison.OrdinalIgnoreCase))
+                ? PerformerFaceCountQuery.Counts(_db)
+                : null);
         registry.Apply(compound, clauses);
 
         return compound.Finish(performer => performer.Id, clauses[0].Direction == Core.Enums.SortDirection.Desc);
@@ -946,14 +959,7 @@ public class TagRepository : ITagRepository
     {
         var textQuery = FullTextSearchHelpers.Apply(_db, query, search);
 
-        var normalized = search?.Trim();
-        if (string.IsNullOrWhiteSpace(normalized)) return textQuery;
-        var normalizedLower = normalized.ToLowerInvariant();
-
-        return FullTextSearchHelpers.UnionMatchesById(
-            query,
-            textQuery,
-            query.Where(t => t.Aliases.Any(alias => alias.Alias.ToLower().Contains(normalizedLower))));
+        return FullTextSearchHelpers.ApplyNameMatches(textQuery, query, search, t => t.Aliases.Select(alias => alias.Alias));
     }
 
     public async Task<Tag?> GetByIdAsync(int id, CancellationToken ct = default)
@@ -1007,9 +1013,8 @@ public class TagRepository : ITagRepository
     public async Task<int> CountAsync(CancellationToken ct = default)
         => await _db.Tags.CountAsync(ct);
 
-    public async Task<(IReadOnlyList<Tag> Items, int TotalCount)> FindAsync(TagFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    private async Task<IQueryable<Tag>> BuildQueryAsync(TagFilter? filter, string? search, CancellationToken ct)
     {
-        using var relativeDates = RelativeDateEvaluation.Begin();
         ExpandedHierarchyCriterion? expandedParents = null;
         if (HierarchicalCriterionExpander.RequiresExpansion(filter?.ParentsCriterion))
         {
@@ -1025,6 +1030,8 @@ public class TagRepository : ITagRepository
         var childrenCriterion = expandedChildren?.Criterion ?? filter?.ChildrenCriterion;
 
         var query = _db.Tags.AsQueryable();
+        if (filter?.ExtensionMatchIds is { } ids)
+            query = query.Where(tag => ids.Contains(tag.Id));
 
         if (filter != null)
         {
@@ -1042,6 +1049,7 @@ public class TagRepository : ITagRepository
             // Advanced criteria
             if (filter.FavoriteCriterion != null)
                 query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Tag, filter.FavoriteCriterion);
+            query = EngagementQueryHelpers.ApplySaveForLaterCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Tag, filter.SaveForLaterCriterion);
 
             // What the last Research run found for the tag.
             if (!string.IsNullOrWhiteSpace(filter.ResearchOutcomeCriterion?.Value))
@@ -1069,6 +1077,9 @@ public class TagRepository : ITagRepository
             query = FilterHelpers.ApplyRemoteId(query, filter.RemoteIdCriterion, filter.RemoteIdValueCriterion, tag => tag.RemoteIds, remoteId => remoteId.Endpoint, remoteId => remoteId.RemoteId);
 
             query = FilterHelpers.ApplyInt(query, filter.RemoteIdCountCriterion, t => t.RemoteIds.Count);
+            query = FilterHelpers.ApplyBool(query, filter.HasImageCriterion, t =>
+                (t.ImageBlobId != null && t.ImageBlobId != string.Empty)
+                || (t.ImageOverrideBlobId != null && t.ImageOverrideBlobId != string.Empty));
 
             // Aliases criterion
             query = FilterHelpers.ApplyStringCollection(query, filter.AliasesCriterion, t => t.Aliases.Select(a => a.Alias));
@@ -1076,12 +1087,24 @@ public class TagRepository : ITagRepository
             query = query.ApplyCustomFieldCriteria(_db, CustomFieldEntityTypes.Tag, filter.CustomFieldCriterion, filter.CustomFieldCriteria);
         }
 
-        query = ApplyTagSearch(query, findFilter?.Q);
+        query = ApplyTagSearch(query, search);
 
         if (filter != null)
         {
             query = await ApplyTagCountCriteriaAsync(query, filter, ct);
         }
+        return query;
+    }
+
+    public async Task<(IReadOnlyList<Tag> Items, int TotalCount)> FindAsync(TagFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    {
+        using var relativeDates = RelativeDateEvaluation.Begin();
+        var query = await BuildQueryAsync(filter, findFilter?.Q, ct);
+        query = await FilterExpressionQuery.ApplyAsync(query, filter?.Expression, async (source, leaf) =>
+        {
+            var matches = await BuildQueryAsync(leaf, leaf.SearchText, ct);
+            return source.Where(item => matches.Any(match => match.Id == item.Id));
+        });
 
         var perPage = findFilter?.PerPage ?? 25;
         if (perPage <= 0)
@@ -1535,14 +1558,7 @@ public class StudioRepository : IStudioRepository
     {
         var textQuery = FullTextSearchHelpers.Apply(_db, query, search);
 
-        var normalized = search?.Trim();
-        if (string.IsNullOrWhiteSpace(normalized)) return textQuery;
-        var normalizedLower = normalized.ToLowerInvariant();
-
-        var withAliases = FullTextSearchHelpers.UnionMatchesById(
-            query,
-            textQuery,
-            query.Where(s => s.Aliases.Any(alias => alias.Alias.ToLower().Contains(normalizedLower))));
+        var withAliases = FullTextSearchHelpers.ApplyNameMatches(textQuery, query, search, s => s.Aliases.Select(alias => alias.Alias));
 
         return FullTextSearchHelpers.ApplyRelationalMatches(withAliases, query, search,
             tagSelectors: [s => s.StudioTags.Where(st => st.Tag != null).Select(st => st.Tag!)]);
@@ -1593,9 +1609,8 @@ public class StudioRepository : IStudioRepository
 
     public async Task<int> CountAsync(CancellationToken ct = default) => await _db.Studios.CountAsync(ct);
 
-    public async Task<(IReadOnlyList<Studio> Items, int TotalCount)> FindAsync(StudioFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    private async Task<IQueryable<Studio>> BuildQueryAsync(StudioFilter? filter, string? search, CancellationToken ct)
     {
-        using var relativeDates = RelativeDateEvaluation.Begin();
         ExpandedHierarchyCriterion? expandedTags = null;
         if (HierarchicalCriterionExpander.RequiresExpansion(filter?.TagsCriterion))
         {
@@ -1619,6 +1634,7 @@ public class StudioRepository : IStudioRepository
 
             if (filter.FavoriteCriterion != null)
                 query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Studio, filter.FavoriteCriterion);
+            query = EngagementQueryHelpers.ApplySaveForLaterCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Studio, filter.SaveForLaterCriterion);
 
             // What the last Research run found for the studio.
             if (!string.IsNullOrWhiteSpace(filter.ResearchOutcomeCriterion?.Value))
@@ -1638,6 +1654,9 @@ public class StudioRepository : IStudioRepository
             query = FilterHelpers.ApplyRemoteId(query, filter.RemoteIdCriterion, filter.RemoteIdValueCriterion, studio => studio.RemoteIds, remoteId => remoteId.Endpoint, remoteId => remoteId.RemoteId);
 
             query = FilterHelpers.ApplyInt(query, filter.RemoteIdCountCriterion, s => s.RemoteIds.Count);
+            query = FilterHelpers.ApplyBool(query, filter.HasImageCriterion, s =>
+                (s.ImageBlobId != null && s.ImageBlobId != string.Empty)
+                || (s.ImageOverrideBlobId != null && s.ImageOverrideBlobId != string.Empty));
 
             // Timestamp criteria
             query = FilterHelpers.ApplyTimestamp(query, filter.CreatedAtCriterion, s => s.CreatedAt);
@@ -1665,7 +1684,19 @@ public class StudioRepository : IStudioRepository
 
             query = query.ApplyCustomFieldCriteria(_db, CustomFieldEntityTypes.Studio, filter.CustomFieldCriterion, filter.CustomFieldCriteria);
         }
-        query = ApplyStudioSearch(query, findFilter?.Q);
+        query = ApplyStudioSearch(query, search);
+        return query;
+    }
+
+    public async Task<(IReadOnlyList<Studio> Items, int TotalCount)> FindAsync(StudioFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    {
+        using var relativeDates = RelativeDateEvaluation.Begin();
+        var query = await BuildQueryAsync(filter, findFilter?.Q, ct);
+        query = await FilterExpressionQuery.ApplyAsync(query, filter?.Expression, async (source, leaf) =>
+        {
+            var matches = await BuildQueryAsync(leaf, leaf.SearchText, ct);
+            return source.Where(item => matches.Any(match => match.Id == item.Id));
+        });
 
         var perPage = findFilter?.PerPage ?? 25;
         if (perPage <= 0)
@@ -1811,9 +1842,43 @@ public class GalleryRepository : IGalleryRepository
 
     public async Task<int> CountAsync(CancellationToken ct = default) => await _db.Galleries.CountAsync(ct);
 
-    private async Task<IQueryable<Gallery>> BuildFilteredQueryAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct)
+    internal async Task<IQueryable<Gallery>> BuildFilteredQueryAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct, FilterExpression<GalleryFilter>? expression = null)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
+        var root = _db.Galleries.AsQueryable();
+        var galleryBase = await ApplyGalleryFiltersAsync(root, filter, ct);
+        var query = ApplyGallerySearch(galleryBase, findFilter?.Q);
+        query = await RelatedFilterQuery.ApplyToGalleriesAsync(_db, query, filter?.PerformerFilterCriterion, ct);
+
+        return await FilterExpressionQuery.ApplyAsync(root, query, expression,
+            async (source, leaf) => await RelatedFilterQuery.ApplyToGalleriesAsync(
+                _db, await ApplyGalleryFiltersAsync(source, leaf, ct), leaf.PerformerFilterCriterion, ct),
+            (source, _, leaves) => RelatedFilterQuery.ApplyDistinctGalleryPerformersAsync(
+                _db, source, leaves.Select(leaf => leaf.PerformerFilterCriterion!).ToArray(), ct));
+    }
+
+    private IQueryable<Gallery> ApplyGallerySearch(IQueryable<Gallery> galleryBase, string? search)
+    {
+        var galleryText = FullTextSearchHelpers.Apply(_db, galleryBase, search);
+        var query = FullTextSearchHelpers.ApplyRelationalMatches(galleryText, galleryBase, search,
+            tagSelectors: [g => g.GalleryTags.Where(gt => gt.Tag != null).Select(gt => gt.Tag!)],
+            performerSelectors: [g => g.GalleryPerformers.Where(gp => gp.Performer != null).Select(gp => gp.Performer!)]);
+        // Path search: match the gallery's own folder path as well as its (zip) file paths, since
+        // folder-based galleries have no GalleryFile rows. Paths are stored forward-slash normalized.
+        return FullTextSearchHelpers.ApplyNameMatches(query, galleryBase, search?.Replace('\\', '/'),
+            g => g.Files.Select(f => f.Path), g => g.Folder!.Path);
+    }
+
+    /// <summary>Applies every condition of <paramref name="filter"/> except the related performers.</summary>
+    private async Task<IQueryable<Gallery>> ApplyGalleryFiltersAsync(IQueryable<Gallery> query, GalleryFilter? filter, CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(filter?.SearchText))
+        {
+            // Search unions several branches. Keep earlier AND conditions outside those branches.
+            var matches = ApplyGallerySearch(_db.Galleries.AsQueryable(), filter.SearchText);
+            query = query.Where(gallery => matches.Any(match => match.Id == gallery.Id));
+        }
+
         ExpandedHierarchyCriterion? expandedTags = null;
         if (HierarchicalCriterionExpander.RequiresExpansion(filter?.TagsCriterion))
         {
@@ -1833,7 +1898,6 @@ public class GalleryRepository : IGalleryRepository
             filter.PerformerTagsCriterion = expandedPerformerTags.Criterion;
         }
 
-        var query = _db.Galleries.AsQueryable();
         var currentUserId = EngagementQueryHelpers.CurrentUserId(_db) ?? -1;
         if (filter != null)
         {
@@ -1848,6 +1912,7 @@ public class GalleryRepository : IGalleryRepository
             // Advanced criteria
             query = EngagementQueryHelpers.ApplyRatingCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Gallery, filter.RatingCriterion);
             query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Gallery, filter.FavoriteCriterion);
+            query = EngagementQueryHelpers.ApplySaveForLaterCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Gallery, filter.SaveForLaterCriterion);
             query = FilterHelpers.ApplyInt(query, filter.ImageCountCriterion, g => g.ImageCount);
             query = FilterHelpers.ApplyInt(query, filter.LikeCounterCriterion, gallery =>
                 (gallery.ImageGalleries.Select(link => _db.UserEntityAffinities
@@ -1860,6 +1925,15 @@ public class GalleryRepository : IGalleryRepository
                         && affinity.HostType == AffinityHostType.Video
                         && affinity.HostId == link.VideoId)
                     .Sum(affinity => (int?)affinity.LikeCount) ?? 0).Sum()));
+            query = EngagementQueryHelpers.ApplyLikedAtCriterion(_db, query, filter.LikedAtCriterion, likes =>
+                (from like in likes
+                 where like.HostType == InteractionHostType.Image
+                 join link in _db.Set<ImageGallery>() on like.HostId equals link.ImageId
+                 select link.GalleryId)
+                .Concat(from like in likes
+                        where like.HostType == InteractionHostType.Video
+                        join link in _db.Set<VideoGallery>() on like.HostId equals link.VideoId
+                        select link.GalleryId));
             query = FilterHelpers.ApplyNullableTimestamp(query, filter.LastLikedAtCriterion, gallery =>
                 gallery.ImageGalleries.Select(link => _db.Interactions
                     .Where(interaction => interaction.UserId == currentUserId
@@ -1951,34 +2025,16 @@ public class GalleryRepository : IGalleryRepository
 
             query = query.ApplyCustomFieldCriteria(_db, CustomFieldEntityTypes.Gallery, filter.CustomFieldCriterion, filter.CustomFieldCriteria);
         }
-        var galleryBase = query;
-        var galleryText = FullTextSearchHelpers.Apply(_db, galleryBase, findFilter?.Q);
-        query = FullTextSearchHelpers.ApplyRelationalMatches(galleryText, galleryBase, findFilter?.Q,
-            tagSelectors: [g => g.GalleryTags.Where(gt => gt.Tag != null).Select(gt => gt.Tag!)],
-            performerSelectors: [g => g.GalleryPerformers.Where(gp => gp.Performer != null).Select(gp => gp.Performer!)]);
-        // Path search: match the gallery's own folder path as well as its (zip) file paths, since
-        // folder-based galleries have no GalleryFile rows. Paths are stored forward-slash normalized.
-        var galleryPathTerm = findFilter?.Q?.Trim();
-        if (!string.IsNullOrWhiteSpace(galleryPathTerm))
-        {
-            var pathTerm = galleryPathTerm.ToLowerInvariant().Replace('\\', '/');
-            query = FullTextSearchHelpers.UnionMatchesById(
-                galleryBase,
-                query,
-                galleryBase.Where(g =>
-                    g.Files.Any(f => f.Path.ToLower().Contains(pathTerm)) ||
-                    (g.Folder != null && g.Folder.Path.ToLower().Contains(pathTerm))));
-        }
-
-        query = await RelatedFilterQuery.ApplyToGalleriesAsync(_db, query, filter?.PerformerFilterCriterion, ct);
-
         return query;
     }
 
-    public async Task<GalleryAggregate> AggregateAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    public Task<GalleryAggregate> AggregateAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+        => AggregateAsync(filter, findFilter, ct, null);
+
+    public async Task<GalleryAggregate> AggregateAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct, FilterExpression<GalleryFilter>? expression)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
-        var query = await BuildFilteredQueryAsync(filter, findFilter, ct);
+        var query = await BuildFilteredQueryAsync(filter, findFilter, ct, expression);
         return await query
             .GroupBy(_ => 1)
             .Select(group => new GalleryAggregate(
@@ -1996,10 +2052,13 @@ public class GalleryRepository : IGalleryRepository
         return query;
     }
 
-    public async Task<(IReadOnlyList<Gallery> Items, int TotalCount)> FindAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    public Task<(IReadOnlyList<Gallery> Items, int TotalCount)> FindAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+        => FindAsync(filter, findFilter, ct, null);
+
+    public async Task<(IReadOnlyList<Gallery> Items, int TotalCount)> FindAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct, FilterExpression<GalleryFilter>? expression)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
-        var query = await BuildFilteredQueryAsync(filter, findFilter, ct);
+        var query = await BuildFilteredQueryAsync(filter, findFilter, ct, expression);
         var currentUserId = EngagementQueryHelpers.CurrentUserId(_db) ?? -1;
         var totalCount = await query.CountAsync(ct);
         var multiSortRegistry = CreateGalleryMultiSortRegistry(currentUserId);
@@ -2016,7 +2075,7 @@ public class GalleryRepository : IGalleryRepository
             : sort switch
             {
             "updated_at" => desc ? query.OrderByDescending(g => g.UpdatedAt).ThenByDescending(g => g.Id) : query.OrderBy(g => g.UpdatedAt).ThenBy(g => g.Id),
-            "date" => desc ? query.OrderByDescending(g => g.Date ?? DateOnly.MinValue).ThenByDescending(g => g.Id) : query.OrderBy(g => g.Date ?? DateOnly.MinValue).ThenBy(g => g.Id),
+            "date" => ApplyGalleryDateSort(query, desc),
             "studio" => ApplyGalleryStudioSort(query, desc),
             "file_mod_time" => ApplyGalleryFileModTimeSort(query, desc),
             "file_count" => desc ? query.OrderByDescending(g => g.Files.Count).ThenByDescending(g => g.Id) : query.OrderBy(g => g.Files.Count).ThenBy(g => g.Id),
@@ -2097,13 +2156,21 @@ public class GalleryRepository : IGalleryRepository
             : sortQuery.OrderBy(item => item.FileModTime == null ? 1 : 0).ThenBy(item => item.FileModTime).ThenBy(item => item.Gallery.Id).Select(item => item.Gallery);
     }
 
+    // Undated galleries count as the oldest. The key is the one IX_galleries_Date_undated_first covers, so
+    // the first page reads the index instead of sorting every gallery.
+    internal static IQueryable<Gallery> ApplyGalleryDateSort(IQueryable<Gallery> query, bool desc)
+    {
+        var ordered = query.OrderByDate(gallery => gallery.Date, desc);
+        return desc ? ordered.ThenByDescending(gallery => gallery.Id) : ordered.ThenBy(gallery => gallery.Id);
+    }
+
     internal CompoundSortRegistry<Gallery> CreateGalleryMultiSortRegistry(int currentUserId)
         => new(new Dictionary<string, Action<CompoundSortQuery<Gallery>, bool>>(StringComparer.OrdinalIgnoreCase)
         {
             ["updated_at"] = (compound, desc) => compound.Append(gallery => gallery.UpdatedAt, desc),
             ["rating"] = (compound, desc) => compound.AppendRating(desc),
             ["created_at"] = (compound, desc) => compound.Append(gallery => gallery.CreatedAt, desc),
-            ["date"] = (compound, desc) => compound.Append(gallery => gallery.Date, desc),
+            ["date"] = (compound, desc) => compound.Append(UndatedOldestOrdering.Key<Gallery>(gallery => gallery.Date), desc),
             ["studio"] = (compound, desc) =>
             {
                 compound.Append(gallery => gallery.Studio == null ? 1 : 0, false);
@@ -2429,6 +2496,27 @@ public class ImageRepository : IImageRepository
     private readonly CoveContext _db;
     public ImageRepository(CoveContext db) => _db = db;
 
+    /// <summary>
+    /// A search, or a date, title or path sort of a filtered list, with at most this many matches finds the matches
+    /// first and sorts only those. PostgreSQL otherwise tends to walk the sort's index and skip the images that do not match,
+    /// because it assumes the matches are spread evenly; when they all sit at the far end it reads most of the
+    /// library. Broader filters keep that walk: it usually meets a match soon, and finding all of their matches first
+    /// can mean reading every image. A search whose path matches are resolved to ids finds its matches through indexes,
+    /// so its limit is <see cref="PathSubqueryThreshold"/> when that is higher. A small folder does this in
+    /// every sort, and a large folder on its own skips it; see <see cref="FolderImageLimit"/>. Tests lower the limits to reach both paths.
+    /// </summary>
+    internal int FilterFirstLimit { get; init; } = 20_000;
+
+    /// <summary>
+    /// From this offset on, a page past the middle of the list is read from the end of the sort's index, so it
+    /// skips the images after it instead of the many more before it. That needs the total, so a request that did
+    /// not ask for one may still count.
+    /// </summary>
+    internal int DeepPageOffset { get; init; } = 10_000;
+
+    /// <summary>A folder filter over at most this many image files is resolved to image ids. Tests lower it to reach the other forms.</summary>
+    internal int FolderImageLimit { get; init; } = 20_000;
+
     private static readonly System.Linq.Expressions.Expression<Func<Image, string?>> DisplayTitleSelector = image =>
         image.Title != null && image.Title != ""
             ? image.Title
@@ -2492,88 +2580,166 @@ public class ImageRepository : IImageRepository
 
     public async Task<int> CountAsync(CancellationToken ct = default) => await _db.Images.CountAsync(ct);
 
-    internal IQueryable<Image> ApplyImageSearch(IQueryable<Image> query, string? search)
+    /// <summary>
+    /// Path matches of an image search are resolved to image ids up to this many; above it the search tests the
+    /// paths kept on each image's row instead, still matching all of them. Tests lower the limit to reach both paths.
+    /// </summary>
+    internal int PathSubqueryThreshold { get; init; } = 100_000;
+
+    /// <summary>
+    /// Keeps the images that match on their text, a tag, a performer or the path of a file. The related matches are
+    /// resolved to ids first, so the condition reads only the image row. Collecting the ids of every match in a
+    /// subquery made PostgreSQL look up the matching images one at a time, hundreds of thousands for a common word.
+    /// </summary>
+    internal async Task<(IQueryable<Image> Query, bool FindsMatchesByIndex)> ApplyImageSearchAsync(IQueryable<Image> query, string? search, CancellationToken ct)
     {
-        var textQuery = FullTextSearchHelpers.Apply(_db, query, search);
+        var parsed = SearchQuery.Parse(search);
+        var textQuery = FullTextSearchHelpers.BuildTextQuery(parsed);
+        if (parsed is null || textQuery is null)
+            return (query, false);
 
-        var normalized = search?.Trim();
-        if (string.IsNullOrWhiteSpace(normalized))
-            return textQuery;
+        // Tags and performers are read through their query filters, so a name the caller may not see matches nothing.
+        var tagIds = await _db.Tags.Where(FullTextSearchHelpers.TagMatches(parsed)).Select(tag => tag.Id).ToArrayAsync(ct);
+        var performerIds = await _db.Performers.Where(FullTextSearchHelpers.PerformerMatches(parsed)).Select(performer => performer.Id).ToArrayAsync(ct);
 
-        var normalizedLower = normalized.ToLowerInvariant();
-        var tagWordTerm = $" {normalizedLower} ";
-        var matchingIds = textQuery.Select(image => image.Id)
-            .Concat(_db.Set<ImageTag>()
-                .Where(imageTag => imageTag.Tag != null && (
-                    (" " + imageTag.Tag.Name.ToLower() + " ").Contains(tagWordTerm) ||
-                    imageTag.Tag.Aliases.Any(alias => (" " + alias.Alias.ToLower() + " ").Contains(tagWordTerm))))
-                .Select(imageTag => imageTag.ImageId))
-            .Concat(_db.Set<ImagePerformer>()
-                .Where(imagePerformer => imagePerformer.Performer != null && (
-                    imagePerformer.Performer.Name.ToLower().Contains(normalizedLower) ||
-                    imagePerformer.Performer.Aliases.Any(alias => alias.Alias.ToLower().Contains(normalizedLower))))
-                .Select(imagePerformer => imagePerformer.ImageId));
+        // Without a real order the read stops at the limit, instead of finding every path a common word matches. The
+        // constant only tells EF Core that the missing order is intended.
+        var pathImageIds = await FilesWithPathMatching(parsed).OrderBy(_ => 1).Select(file => file.ImageId!.Value)
+            .Take(PathSubqueryThreshold + 1).ToArrayAsync(ct);
 
-        var tokens = FullTextSearchHelpers.TokenizeSearchTerms(normalized);
-        if (tokens.Count > 0)
-        {
-            var matchingFiles = _db.ImageFiles.Where(file => file.ImageId != null);
-            foreach (var token in tokens)
-                matchingFiles = matchingFiles.Where(file => file.Path.ToLower().Contains(token));
-            matchingIds = matchingIds.Concat(matchingFiles.Select(file => file.ImageId!.Value));
-        }
-
-        return query.Where(image => matchingIds.Contains(image.Id));
+        var pathsResolved = pathImageIds.Length <= PathSubqueryThreshold;
+        return (query.Where(FullTextSearchHelpers.Or<Image>(
+            image => EF.Property<NpgsqlTsVector>(image, "SearchVector").Matches(EF.Functions.ToTsQuery("simple", textQuery))
+                || image.TagIds.Any(id => tagIds.Contains(id))
+                || image.PerformerIds.Any(id => performerIds.Contains(id)),
+            pathsResolved ? image => pathImageIds.Contains(image.Id) : PathOfOneFileMatches(parsed))), pathsResolved);
     }
 
-    internal IQueryable<Image> ApplyImageRelevanceOrdering(IQueryable<Image> query, string? search)
+    internal async Task<IQueryable<Image>> ApplyImageRelevanceOrderingAsync(IQueryable<Image> query, string? search, CancellationToken ct)
     {
-        var normalized = search?.Trim();
-        if (string.IsNullOrWhiteSpace(normalized))
+        if (SearchQuery.Parse(search) is not { } parsed)
             return query;
 
-        var lower = normalized.ToLowerInvariant();
-        var exactRelationshipIds = _db.Set<ImagePerformer>()
-            .Where(link => link.Performer != null && (
-                link.Performer.Name.ToLower() == lower
-                || link.Performer.Aliases.Any(alias => alias.Alias.ToLower() == lower)))
-            .Select(link => link.ImageId)
-            .Concat(_db.Set<ImageTag>()
-                .Where(link => link.Tag != null && (
-                    link.Tag.Name.ToLower() == lower
-                    || link.Tag.Aliases.Any(alias => alias.Alias.ToLower() == lower)))
-                .Select(link => link.ImageId));
-
-        var relationshipIds = _db.Set<ImagePerformer>()
-            .Where(link => link.Performer != null && (
-                link.Performer.Name.ToLower().Contains(lower)
-                || link.Performer.Aliases.Any(alias => alias.Alias.ToLower().Contains(lower))))
-            .Select(link => link.ImageId)
-            .Concat(_db.Set<ImageTag>()
-                .Where(link => link.Tag != null && (
-                    (" " + link.Tag.Name.ToLower() + " ").Contains(" " + lower + " ")
-                    || link.Tag.Aliases.Any(alias => (" " + alias.Alias.ToLower() + " ").Contains(" " + lower + " "))))
-                .Select(link => link.ImageId));
-
-        var tokens = FullTextSearchHelpers.TokenizeSearchTerms(normalized);
-        var matchingFiles = tokens.Count > 0
-            ? _db.ImageFiles.Where(file => file.ImageId != null)
-            : _db.ImageFiles.Where(_ => false);
-        foreach (var token in tokens)
-            matchingFiles = matchingFiles.Where(file => file.Path.ToLower().Contains(token));
+        // Resolved to ids first, like the search itself: as subqueries PostgreSQL ran them again for every match.
+        var exactNames = parsed.ExactTexts;
+        var tags = await _db.Tags
+            .Where(FullTextSearchHelpers.TagMatches(parsed))
+            .Select(tag => new { tag.Id, Exact = exactNames.Contains(tag.Name.ToLower()) || tag.Aliases.Any(alias => exactNames.Contains(alias.Alias.ToLower())) })
+            .ToArrayAsync(ct);
+        var performers = await _db.Performers
+            .Where(FullTextSearchHelpers.PerformerMatches(parsed))
+            .Select(performer => new { performer.Id, Exact = exactNames.Contains(performer.Name.ToLower()) || performer.Aliases.Any(alias => exactNames.Contains(alias.Alias.ToLower())) })
+            .ToArrayAsync(ct);
+        int[] tagIds = [.. tags.Select(tag => tag.Id)], exactTagIds = [.. tags.Where(tag => tag.Exact).Select(tag => tag.Id)];
+        int[] performerIds = [.. performers.Select(performer => performer.Id)], exactPerformerIds = [.. performers.Where(performer => performer.Exact).Select(performer => performer.Id)];
 
         return FullTextSearchHelpers.OrderByExactThenRelevance(
             _db,
             query,
-            normalized,
+            search,
             image => image.Title,
-            [exactRelationshipIds, relationshipIds, matchingFiles.Select(file => file.ImageId!.Value)],
-            [image => image.Title, image => image.Details, image => image.Code, image => image.Photographer]);
+            phraseSelectors: [image => image.Title, image => image.Details, image => image.Code, image => image.Photographer],
+            candidatePriorities:
+            [
+                image => image.TagIds.Any(id => exactTagIds.Contains(id)) || image.PerformerIds.Any(id => exactPerformerIds.Contains(id)),
+                image => image.TagIds.Any(id => tagIds.Contains(id)) || image.PerformerIds.Any(id => performerIds.Contains(id)),
+                PathOfOneFileMatches(parsed),
+            ]);
     }
 
-    private async Task<IQueryable<Image>> BuildFilteredQueryAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct)
+    /// <summary>
+    /// Whether the path of one of an image's files holds every word and phrase, tested on the image row. FileSearchText
+    /// joins the paths of every file, so with several words an image with several files has its files checked as well.
+    /// </summary>
+    private Expression<Func<Image, bool>> PathOfOneFileMatches(SearchQuery search)
+    {
+        if (!search.HasWords)
+            return _ => false;
+
+        // Words hold only letters and digits, so they need no escaping.
+        var words = search.Terms.Concat(search.Phrases.SelectMany(phrase => phrase.Words.Split(' '))).ToArray();
+        var patterns = words.Distinct().Select(word => $"%{word}%").ToArray();
+        Expression<Func<Image, bool>> matches = image => image.FileSearchText != null
+            && patterns.All(pattern => EF.Functions.Like(image.FileSearchText.ToLower(), pattern));
+        foreach (var phrase in search.Phrases)
+            matches = FullTextSearchHelpers.And(matches,
+                FullTextSearchHelpers.On<Image>(image => image.FileSearchText!, FullTextSearchHelpers.PhraseMatches(phrase)));
+        if (words.Length == 1)
+            return matches;
+
+        var matchingFiles = FilesWithPathMatching(search);
+        return FullTextSearchHelpers.And(matches,
+            image => image.FileCount <= 1 || matchingFiles.Any(file => file.ImageId == image.Id));
+    }
+
+    private IQueryable<ImageFile> FilesWithPathMatching(SearchQuery search)
+        => _db.ImageFiles.Where(file => file.ImageId != null)
+            .Where(FullTextSearchHelpers.On<ImageFile>(file => file.Path, FullTextSearchHelpers.PathMatches(search.Terms, search.Phrases)));
+
+    private async Task<(IQueryable<Image> Query, bool FindsMatchesByIndex, bool? MatchesMany)> BuildFilteredQueryAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct, bool forTotals = false, FilterExpression<ImageFilter>? expression = null)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
+        var findsMatchesByIndex = false;
+        var currentPrincipal = _db.CurrentPrincipalForReadOptimization;
+        var hasExpression = expression is { Children.Count: > 0 };
+        // The plan lifts the access rules from the whole query, but related performers and galleries still need theirs.
+        var readScopePlan = HasRelatedFilter(filter) || FilterExpressionQuery.Contains(expression, HasRelatedFilter)
+            ? null
+            : await ReadScopeListOptimization.TryBuildPlanAsync<Image>(
+                _db,
+                EntityKinds.Image,
+                currentPrincipal?.Has(PermissionKeys.ImagesRead) == true,
+                currentPrincipal?.ReadGrantedEntityKinds.Contains(EntityKinds.Image) == true,
+                ct);
+
+        // Build filter query once (lightweight, no includes)
+        var filterQuery = (readScopePlan ?? new ReadScopeRootPlan<Image>(false, null)).Apply(_db.Images.AsQueryable());
+        // Any of, None of and Just one branches start here, so each names only its own conditions.
+        var expressionRoot = filterQuery;
+        filterQuery = await ApplyFilterWithHierarchiesAsync(filterQuery, filter, ct);
+        if (!string.IsNullOrWhiteSpace(filter?.SearchText))
+            (filterQuery, _) = await ApplyImageSearchAsync(filterQuery, filter.SearchText, ct);
+        var onlyFolder = !IsFiltered(filterQuery) && string.IsNullOrWhiteSpace(findFilter?.Q) && !HasRelatedFilter(filter) && !hasExpression;
+        (filterQuery, var isLargeFolder) = await ApplyFolderCriterionAsync(filterQuery, filter?.PathCriterion, readsImageRows: !forTotals || !onlyFolder, ct);
+        // Only what the folder tells about the matches of the whole query: other conditions or access rules can leave few.
+        bool? matchesMany = filter?.PathCriterion?.Modifier != CriterionModifier.UnderPath ? null
+            : isLargeFolder == false ? false
+            : isLargeFolder == true && onlyFolder && !ReadsOnlySomeImages(currentPrincipal) ? true
+            : null;
+        (filterQuery, findsMatchesByIndex) = await ApplyImageSearchAsync(filterQuery, findFilter?.Q, ct);
+
+        filterQuery = await ApplyRelatedFiltersAsync(filterQuery, filter, ct);
+        filterQuery = await FilterExpressionQuery.ApplyAsync(expressionRoot, filterQuery, expression,
+            async (source, leaf) =>
+            {
+                var matches = await ApplyFilterWithHierarchiesAsync(source, leaf, ct);
+                // Testing the paths of a large folder on the image row lets several folders share one read of the images.
+                (matches, _) = await ApplyFolderCriterionAsync(matches, leaf.PathCriterion, readsImageRows: true, ct);
+                if (!string.IsNullOrWhiteSpace(leaf.SearchText))
+                    (matches, _) = await ApplyImageSearchAsync(matches, leaf.SearchText, ct);
+                return await ApplyRelatedFiltersAsync(matches, leaf, ct);
+            },
+            (source, _, leaves) => RelatedFilterQuery.ApplyDistinctImagePerformersAsync(
+                _db, source, leaves.Select(leaf => leaf.PerformerFilterCriterion!).ToArray(), ct));
+
+        return (filterQuery, findsMatchesByIndex, matchesMany);
+    }
+
+    private static bool HasRelatedFilter(ImageFilter? filter)
+        => filter?.PerformerFilterCriterion != null || filter?.GalleryFilterCriterion != null;
+
+    private async Task<IQueryable<Image>> ApplyRelatedFiltersAsync(IQueryable<Image> query, ImageFilter? filter, CancellationToken ct)
+    {
+        query = await RelatedFilterQuery.ApplyToImagesAsync(_db, query, filter?.PerformerFilterCriterion, ct);
+        return await RelatedFilterQuery.ApplyGalleriesToImagesAsync(_db, query, filter?.GalleryFilterCriterion, ct);
+    }
+
+    /// <summary>
+    /// Applies the conditions of <paramref name="filter"/> with the sub-tags and sub-studios it asks for. The folder
+    /// condition and the related performers and galleries are left to the caller.
+    /// </summary>
+    private async Task<IQueryable<Image>> ApplyFilterWithHierarchiesAsync(IQueryable<Image> query, ImageFilter? filter, CancellationToken ct)
+    {
         ExpandedHierarchyCriterion? expandedTags = null;
         if (HierarchicalCriterionExpander.RequiresExpansion(filter?.TagsCriterion))
         {
@@ -2593,28 +2759,16 @@ public class ImageRepository : IImageRepository
             filter.PerformerTagsCriterion = expandedPerformerTags.Criterion;
         }
 
-        var currentPrincipal = _db.CurrentPrincipalForReadOptimization;
-        var readScopePlan = filter?.PerformerFilterCriterion != null
-            ? null
-            : await ReadScopeListOptimization.TryBuildPlanAsync<Image>(
-                _db,
-                EntityKinds.Image,
-                currentPrincipal?.Has(PermissionKeys.ImagesRead) == true,
-                currentPrincipal?.ReadGrantedEntityKinds.Contains(EntityKinds.Image) == true,
-                ct);
-
-        // Build filter query once (lightweight, no includes)
-        var filterQuery = (readScopePlan ?? new ReadScopeRootPlan<Image>(false, null)).Apply(_db.Images.AsQueryable());
-        filterQuery = ApplyImageFilters(filterQuery, filter, expandedTags?.ValueGroups, expandedTags?.RequiredIdGroups, expandedStudios?.ValueGroups, expandedStudios?.RequiredIdGroups, expandedPerformerTags?.ValueGroups);
-        filterQuery = ApplyImageSearch(filterQuery, findFilter?.Q);
-
-        return await RelatedFilterQuery.ApplyToImagesAsync(_db, filterQuery, filter?.PerformerFilterCriterion, ct);
+        return ApplyImageFilters(query, filter, expandedTags?.ValueGroups, expandedTags?.RequiredIdGroups, expandedStudios?.ValueGroups, expandedStudios?.RequiredIdGroups, expandedPerformerTags?.ValueGroups);
     }
 
-    public async Task<(IReadOnlyList<Image> Items, int TotalCount)> FindAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    public Task<(IReadOnlyList<Image> Items, int TotalCount)> FindAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+        => FindAsync(filter, findFilter, ct, null);
+
+    public async Task<(IReadOnlyList<Image> Items, int TotalCount)> FindAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct, FilterExpression<ImageFilter>? expression)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
-        var filterQuery = await BuildFilteredQueryAsync(filter, findFilter, ct);
+        var (filterQuery, findsMatchesByIndex, matchesMany) = await BuildFilteredQueryAsync(filter, findFilter, ct, expression: expression);
 
         var perPage = findFilter?.PerPage ?? 25;
 
@@ -2624,8 +2778,6 @@ public class ImageRepository : IImageRepository
             return (Array.Empty<Image>(), count);
         }
 
-        var totalCount = await filterQuery.AsNoTracking().CountAsync(ct);
-
         // Sort and paginate on the lightweight query, then fetch only the IDs
         var multiSortRegistry = CreateImageMultiSortRegistry();
         var sortClauses = multiSortRegistry.Normalize(findFilter?.Sorts);
@@ -2634,18 +2786,63 @@ public class ImageRepository : IImageRepository
         var sort = primarySort?.Key ?? findFilter?.Sort ?? "updated_at";
         var desc = primarySort?.Direction == Core.Enums.SortDirection.Desc
             || (primarySort is null && findFilter?.Direction == Core.Enums.SortDirection.Desc);
+
+        var isFiltered = IsFiltered(filterQuery);
+        int? matchCount = null;
+        // A search needs this in every sort: PostgreSQL cannot tell a rare word from a common one, and walks the
+        // sort's index through the whole library looking for the few images that match.
+        // A combined filter needs it as well: its few matches, such as those of several small folders, are just as hard to foresee.
+        // So does a condition on related galleries, which is costly to test on one image after another.
+        // A folder that was resolved to its few images is cheap to sort in any order, and a large one needs no check.
+        if (isFiltered && matchesMany != true && (matchesMany == false || sort is "date" or "title" or "path" || expression is { Children.Count: > 0 } || filter?.GalleryFilterCriterion != null || !string.IsNullOrWhiteSpace(findFilter?.Q)))
+        {
+            var limit = findsMatchesByIndex ? Math.Max(FilterFirstLimit, PathSubqueryThreshold) : FilterFirstLimit;
+            // Any matches will do: ordering them by a column makes PostgreSQL read every match of a broad filter.
+            // The constant only tells EF Core that the missing order is intended.
+            var matchingIds = await filterQuery.AsNoTracking().OrderBy(_ => 1).Select(image => image.Id).Take(limit + 1).ToListAsync(ct);
+            if (matchingIds.Count <= limit)
+            {
+                matchCount = matchingIds.Count;
+                // The matches are already authorized. Where the read scope replaced the per-row filter, it stays replaced.
+                var images = IgnoresQueryFilters(filterQuery.Expression) ? _db.Images.IgnoreQueryFilters() : _db.Images;
+                // Skipping no rows changes nothing in the result, but it keeps the matches in a subquery that PostgreSQL
+                // reads before it sorts. Without it, PostgreSQL can still walk the sort's index to put them in order.
+                filterQuery = images.Where(image => matchingIds.Contains(image.Id)).OrderBy(_ => 1).Skip(0);
+            }
+        }
+
+        // Counting reads every match, so callers holding the total skip it.
+        var totalCount = findFilter?.SkipCount == true
+            ? FindFilter.UncountedTotal
+            : matchCount ?? await filterQuery.AsNoTracking().CountAsync(ct);
+
+        var unsortedQuery = filterQuery;
         filterQuery = sortClauses.Count > 1
             ? ApplyImageMultiSort(filterQuery, sortClauses, multiSortRegistry)
             : ApplySorting(filterQuery, sort, desc, findFilter?.Seed);
         if (!hasExplicitSort || FullTextSearchHelpers.IsRelevanceSort(sort))
-            filterQuery = ApplyImageRelevanceOrdering(filterQuery, findFilter?.Q);
+            filterQuery = await ApplyImageRelevanceOrderingAsync(filterQuery, findFilter?.Q, ct);
 
-        var page = findFilter?.Page ?? 1;
-        var pagedIds = await filterQuery
-            .Skip((page - 1) * perPage)
-            .Take(perPage)
-            .Select(i => i.Id)
-            .ToListAsync(ct);
+        var skip = ((findFilter?.Page ?? 1) - 1) * perPage;
+        // Only these orders are sure to be unique, as they end with the id, and cheap to read backwards.
+        var readsBackwards = hasExplicitSort && sortClauses.Count <= 1
+            && (sort is "date" or "title" or "updated_at" or "created_at")
+            && skip >= DeepPageOffset;
+        var matches = totalCount != FindFilter.UncountedTotal ? totalCount : matchCount;
+        if (readsBackwards && matches is null && (isFiltered || !await IsWellBeforeTheMiddleOfAllImagesAsync(skip, ct)))
+            matches = await unsortedQuery.AsNoTracking().CountAsync(ct);
+        List<int> pagedIds;
+        if (readsBackwards && matches is int total && skip > total / 2)
+        {
+            var take = Math.Clamp(total - skip, 0, perPage);
+            if (take == 0) return (Array.Empty<Image>(), totalCount);
+            pagedIds = await filterQuery.Reverse().Skip(total - skip - take).Take(take).Select(i => i.Id).ToListAsync(ct);
+            pagedIds.Reverse();
+        }
+        else
+        {
+            pagedIds = await filterQuery.Skip(skip).Take(perPage).Select(i => i.Id).ToListAsync(ct);
+        }
 
         if (pagedIds.Count == 0)
             return (Array.Empty<Image>(), totalCount);
@@ -2670,12 +2867,39 @@ public class ImageRepository : IImageRepository
         return (sorted, totalCount);
     }
 
-    public async Task<IReadOnlyList<int>> FindIdsAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    // The read scope may wrap an unfiltered list in IgnoreQueryFilters; any filter adds a Where around that.
+    private static bool IsFiltered(IQueryable<Image> query)
+        => query.Expression is MethodCallExpression { Method.Name: not nameof(EntityFrameworkQueryableExtensions.IgnoreQueryFilters) };
+
+    private static bool IgnoresQueryFilters(Expression expression)
+    {
+        while (expression is MethodCallExpression { Arguments: [var source, ..] } call)
+        {
+            if (call.Method.Name == nameof(EntityFrameworkQueryableExtensions.IgnoreQueryFilters)) return true;
+            expression = source;
+        }
+        return false;
+    }
+
+    // PostgreSQL's stored row estimate saves a count for pages it clearly places in the first half. It only
+    // decides which end to read from, so an outdated estimate cannot change the page.
+    private async Task<bool> IsWellBeforeTheMiddleOfAllImagesAsync(int skip, CancellationToken ct)
+    {
+        var estimates = await _db.Database
+            .SqlQuery<double>($"SELECT reltuples::double precision AS \"Value\" FROM pg_class WHERE oid = to_regclass('images')")
+            .ToListAsync(ct);
+        return estimates.Count == 1 && skip < estimates[0] * 0.4;
+    }
+
+    public Task<IReadOnlyList<int>> FindIdsAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+        => FindIdsAsync(filter, findFilter, ct, null);
+
+    public async Task<IReadOnlyList<int>> FindIdsAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct, FilterExpression<ImageFilter>? expression)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
         // Same filtering and ordering as FindAsync, but the ids never leave the lightweight query: no count,
         // no offset and no entity load, so selecting every match costs one projection instead of N pages.
-        var filterQuery = await BuildFilteredQueryAsync(filter, findFilter, ct);
+        var (filterQuery, _, _) = await BuildFilteredQueryAsync(filter, findFilter, ct, expression: expression);
 
         var multiSortRegistry = CreateImageMultiSortRegistry();
         var sortClauses = multiSortRegistry.Normalize(findFilter?.Sorts);
@@ -2688,7 +2912,7 @@ public class ImageRepository : IImageRepository
             ? ApplyImageMultiSort(filterQuery, sortClauses, multiSortRegistry)
             : ApplySorting(filterQuery, sort, desc, findFilter?.Seed);
         if (!hasExplicitSort || FullTextSearchHelpers.IsRelevanceSort(sort))
-            filterQuery = ApplyImageRelevanceOrdering(filterQuery, findFilter?.Q);
+            filterQuery = await ApplyImageRelevanceOrderingAsync(filterQuery, findFilter?.Q, ct);
 
         return await filterQuery
             .AsNoTracking()
@@ -2696,10 +2920,13 @@ public class ImageRepository : IImageRepository
             .ToListAsync(ct);
     }
 
-    public async Task<ImageAggregate> AggregateAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    public Task<ImageAggregate> AggregateAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+        => AggregateAsync(filter, findFilter, ct, null);
+
+    public async Task<ImageAggregate> AggregateAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct, FilterExpression<ImageFilter>? expression)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
-        var query = await BuildFilteredQueryAsync(filter, findFilter, ct);
+        var (query, _, _) = await BuildFilteredQueryAsync(filter, findFilter, ct, forTotals: true, expression);
 
         return await query.AsNoTracking()
             .GroupBy(_ => 1)
@@ -2730,7 +2957,9 @@ public class ImageRepository : IImageRepository
             query = EngagementQueryHelpers.ApplyRatingCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Image, filter.RatingCriterion);
         if (filter.LikeCounterCriterion != null)
             query = EngagementQueryHelpers.ApplyAffinityIntCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Image, nameof(UserEntityAffinity.LikeCount), filter.LikeCounterCriterion);
+        query = EngagementQueryHelpers.ApplyLikedAtCriterion(_db, query, InteractionHostType.Image, filter.LikedAtCriterion);
         query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Image, filter.FavoriteCriterion);
+        query = EngagementQueryHelpers.ApplySaveForLaterCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Image, filter.SaveForLaterCriterion);
         if (filter.OrganizedCriterion != null)
             query = query.Where(i => i.Organized == filter.OrganizedCriterion.Value);
         if (filter.ResolutionCriterion != null)
@@ -2747,7 +2976,9 @@ public class ImageRepository : IImageRepository
         if (filter.GalleriesCriterion != null)
             query = FilterHelpers.ApplyMultiId(query, filter.GalleriesCriterion, i => i.ImageGalleries.Select(ig => ig.GalleryId));
 
-        query = ApplyPathCriterion(query, filter.PathCriterion);
+        // A folder condition needs its files first; ApplyFolderCriterionAsync applies it after these.
+        if (!IsFolderCriterion(filter.PathCriterion))
+            query = ApplyPathCriterion(query, filter.PathCriterion);
 
         query = ApplyFingerprintCriterion(query, filter.FingerprintCriterion);
         query = ApplyFingerprintCriterion(query, filter.ChecksumCriterion, "md5");
@@ -2777,6 +3008,7 @@ public class ImageRepository : IImageRepository
         query = FilterHelpers.ApplyLong(query, filter.FileSizeCriterion, i => i.MaxFileSize);
         query = FilterHelpers.ApplyInt(query, filter.TagCountCriterion, i => i.TagCount);
         query = FilterHelpers.ApplyInt(query, filter.PerformerCountCriterion, i => i.ImagePerformers.Count);
+        query = ImageFaceCountQuery.ApplyCriterion(_db, query, filter.FaceCountCriterion);
 
         query = PerformerOccurrenceTagQuery.Apply(_db, query, AffinityHostType.Image, filter.PerformerTagsCriterion, GetIncludedPerformerIds(filter), performerTagGroups);
 
@@ -2825,20 +3057,34 @@ public class ImageRepository : IImageRepository
         return ApplySortingSwitch(query, sort, desc);
     }
 
-    private static CompoundSortRegistry<Image> CreateImageMultiSortRegistry()
+    // Undated images count as the oldest. The key is the one IX_images_Date_undated_first covers, so the
+    // first page reads the index instead of sorting every image.
+    internal static IQueryable<Image> ApplyImageDateSort(IQueryable<Image> query, bool desc)
+    {
+        var ordered = query.OrderByDate(image => image.Date, desc);
+        return desc ? ordered.ThenByDescending(image => image.Id) : ordered.ThenBy(image => image.Id);
+    }
+
+    internal static CompoundSortRegistry<Image> CreateImageMultiSortRegistry()
         => new(new Dictionary<string, Action<CompoundSortQuery<Image>, bool>>(StringComparer.OrdinalIgnoreCase)
         {
             ["updated_at"] = (compound, desc) => compound.Append(image => image.UpdatedAt, desc),
             ["rating"] = (compound, desc) => compound.AppendRating(desc),
             ["like_counter"] = (compound, desc) => compound.AppendAffinityInt(nameof(UserEntityAffinity.LikeCount), desc),
             ["created_at"] = (compound, desc) => compound.Append(image => image.CreatedAt, desc),
-            ["date"] = (compound, desc) => compound.Append(image => image.Date, desc),
+            ["date"] = (compound, desc) => compound.Append(UndatedOldestOrdering.Key<Image>(image => image.Date), desc),
             ["file_mod_time"] = (compound, desc) => compound.Append(image => image.MaxFileModTime, desc),
             ["file_size"] = (compound, desc) => compound.Append(image => image.MaxFileSize, desc),
             ["resolution"] = (compound, desc) => compound.Append(image => image.MaxResolution, desc),
             ["path"] = (compound, desc) => compound.Append(image => desc ? image.MaxPath : image.MinPath, desc),
-            ["title"] = (compound, desc) => compound.Append(DisplayTitleSelector, desc),
+            ["title"] = (compound, desc) =>
+            {
+                // The same keys as ApplyDisplayTitleSort; Append adds the natural collation.
+                if (desc) compound.Append(image => ImageDisplayTitle.Key(image.Title, image.MinPath) ?? "", desc);
+                else compound.Append(image => ImageDisplayTitle.Key(image.Title, image.MinPath), desc);
+            },
             ["performer_count"] = (compound, desc) => compound.Append(image => image.ImagePerformers.Count, desc),
+            ["face_count"] = (compound, desc) => compound.AppendHostCount(desc),
             ["tag_count"] = (compound, desc) => compound.Append(image => image.TagCount, desc),
         });
 
@@ -2848,7 +3094,11 @@ public class ImageRepository : IImageRepository
         var compound = CompoundSortQuery<Image>.Create(
             _db, query, userId, AffinityHostType.Image, RatingHostType.Image,
             includeAffinity: clauses.Any(clause => clause.Key.Equals("like_counter", StringComparison.OrdinalIgnoreCase)),
-            includeRating: clauses.Any(clause => clause.Key.Equals("rating", StringComparison.OrdinalIgnoreCase)));
+            includeRating: clauses.Any(clause => clause.Key.Equals("rating", StringComparison.OrdinalIgnoreCase)),
+            // The read scope can lift the face query filter from the whole query, so check the permission here.
+            hostCounts: _db.CanCountFaces && clauses.Any(clause => clause.Key.Equals("face_count", StringComparison.OrdinalIgnoreCase))
+                ? ImageFaceCountQuery.Counts(_db)
+                : null);
         registry.Apply(compound, clauses);
 
         return compound.Finish(image => image.Id, clauses[0].Direction == Core.Enums.SortDirection.Desc);
@@ -2862,7 +3112,7 @@ public class ImageRepository : IImageRepository
         return sort switch
         {
             "title" => ApplyDisplayTitleSort(query, desc),
-            "date" => desc ? query.OrderByDescending(i => i.Date ?? DateOnly.MinValue).ThenByDescending(i => i.Id) : query.OrderBy(i => i.Date ?? DateOnly.MinValue).ThenBy(i => i.Id),
+            "date" => ApplyImageDateSort(query, desc),
             "rating" => EngagementQueryHelpers.ApplyRatingSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Image, desc),
             "like_counter" => EngagementQueryHelpers.ApplyAffinityIntSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Image, nameof(UserEntityAffinity.LikeCount), desc),
             "random" => query.OrderBy(i => i.Id),
@@ -2871,54 +3121,20 @@ public class ImageRepository : IImageRepository
             "resolution" => desc ? query.OrderByDescending(i => i.MaxResolution).ThenByDescending(i => i.Id) : query.OrderBy(i => i.MaxResolution).ThenBy(i => i.Id),
             "path" => ApplyPathSort(query, desc),
             "tag_count" => desc ? query.OrderByDescending(i => i.TagCount).ThenByDescending(i => i.Id) : query.OrderBy(i => i.TagCount).ThenBy(i => i.Id),
+            "face_count" => ApplyImageMultiSort(query, [new SortClause("face_count", desc ? Core.Enums.SortDirection.Desc : Core.Enums.SortDirection.Asc)], CreateImageMultiSortRegistry()),
             "performer_count" => desc ? query.OrderByDescending(i => i.ImagePerformers.Count).ThenByDescending(i => i.Id) : query.OrderBy(i => i.ImagePerformers.Count).ThenBy(i => i.Id),
             "created_at" => desc ? query.OrderByDescending(i => i.CreatedAt).ThenByDescending(i => i.Id) : query.OrderBy(i => i.CreatedAt).ThenBy(i => i.Id),
             _ => desc ? query.OrderByDescending(i => i.UpdatedAt).ThenByDescending(i => i.Id) : query.OrderBy(i => i.UpdatedAt).ThenBy(i => i.Id),
         };
     }
 
-    // The display title is the title, else the first file name in natural order. Untitled images without
-    // files sort last; that is read from the maintained FileCount rather than by repeating the per-image
-    // file lookup, which PostgreSQL would otherwise run twice for every image.
-    private static IQueryable<Image> ApplyDisplayTitleSort(IQueryable<Image> query, bool desc)
-    {
-        if (desc)
-        {
-            var descendingQuery = query.Select(image => new
-            {
-                Image = image,
-                DisplayTitle = image.Title != null && image.Title != ""
-                    ? image.Title
-                    : image.Files
-                        .OrderByDescending(file => NaturalSort.Key(file.Basename))
-                        .Select(file => file.Basename)
-                        .FirstOrDefault(),
-            });
-
-            return descendingQuery
-                .OrderBy(item => (item.Image.Title == null || item.Image.Title == "") && item.Image.FileCount == 0 ? 1 : 0)
-                .ThenByDescending(item => NaturalSort.Key(item.DisplayTitle))
-                .ThenByDescending(item => item.Image.Id)
-                .Select(item => item.Image);
-        }
-
-        var ascendingQuery = query.Select(image => new
-        {
-            Image = image,
-            DisplayTitle = image.Title != null && image.Title != ""
-                ? image.Title
-                : image.Files
-                    .OrderBy(file => NaturalSort.Key(file.Basename))
-                    .Select(file => file.Basename)
-                    .FirstOrDefault(),
-        });
-
-        return ascendingQuery
-            .OrderBy(item => (item.Image.Title == null || item.Image.Title == "") && item.Image.FileCount == 0 ? 1 : 0)
-            .ThenBy(item => NaturalSort.Key(item.DisplayTitle))
-            .ThenBy(item => item.Image.Id)
-            .Select(item => item.Image);
-    }
+    // Images with neither a title nor a file sort last both ways: a null key is last ascending, an empty one
+    // last descending. Each direction's key has its own index (IX_images_display_title and
+    // IX_images_display_title_desc), so the first page reads an index instead of sorting every image.
+    internal static IQueryable<Image> ApplyDisplayTitleSort(IQueryable<Image> query, bool desc)
+        => desc
+            ? query.OrderByDescending(image => NaturalSort.Key(ImageDisplayTitle.Key(image.Title, image.MinPath) ?? "")).ThenByDescending(image => image.Id)
+            : query.OrderBy(image => NaturalSort.Key(ImageDisplayTitle.Key(image.Title, image.MinPath))).ThenBy(image => image.Id);
 
     private static IQueryable<Image> ApplyFileModTimeSort(IQueryable<Image> query, bool desc)
     {
@@ -3042,6 +3258,39 @@ public class ImageRepository : IImageRepository
         };
     }
 
+    /// <summary>
+    /// Keeps the images with a file in the folder of <paramref name="criterion"/> or below it, or leaves them out.
+    /// The images of a small folder are resolved to ids. For a larger one, joining the files by folder id is fastest
+    /// when nothing else is needed from the image rows, because the totals then come from an index. A page, a search
+    /// or another condition reads those rows anyway, and testing the paths kept on them costs less than the join.
+    /// IsLargeFolder is null when there is no folder condition, or its number of images is not clear.
+    /// </summary>
+    private async Task<(IQueryable<Image> Query, bool? IsLargeFolder)> ApplyFolderCriterionAsync(IQueryable<Image> query, StringCriterion? criterion, bool readsImageRows, CancellationToken ct)
+    {
+        if (!IsFolderCriterion(criterion))
+            return (query, null);
+        var under = criterion!.Modifier == CriterionModifier.UnderPath;
+        var folderFiles = await FolderFiles.FindAsync(_db, [FilterHelpers.NormalizeFolderPathValue(criterion.Value)], ct);
+        var inFolder = folderFiles.Among(_db.ImageFiles.Where(file => file.ImageId != null)).Select(file => file.ImageId!.Value);
+        // Only counted against the limit, so any of them will do; the constant only tells EF Core that this is intended.
+        var ids = await inFolder.OrderBy(_ => 1).Take(FolderImageLimit + 1).ToArrayAsync(ct);
+        if (ids.Length <= FolderImageLimit)
+            return (under ? query.Where(image => ids.Contains(image.Id)) : query.Where(image => !ids.Contains(image.Id)), false);
+        // An image can have several files in the folder, so half the limit in different images counts as
+        // large. That can skip the check for a folder of slightly fewer images than FilterFirstLimit, which only costs time.
+        bool? isLarge = ids.Distinct().Count() > FolderImageLimit / 2 ? true : null;
+        if (readsImageRows)
+            return (ApplyPathCriterion(query, criterion), isLarge);
+        // Leaving out must stay NOT EXISTS: PostgreSQL cannot turn NOT IN into an anti-join.
+        return (under ? query.Where(image => inFolder.Contains(image.Id)) : query.Where(image => !inFolder.Any(id => id == image.Id)), isLarge);
+    }
+
+    private bool ReadsOnlySomeImages(Cove.Core.Auth.CovePrincipal? principal)
+        => _db.CurrentShareLinkIdForReadOptimization is not null || principal?.ReadRestrictedEntityKinds.Contains(EntityKinds.Image) == true;
+
+    private static bool IsFolderCriterion(StringCriterion? criterion)
+        => criterion is { Modifier: CriterionModifier.UnderPath or CriterionModifier.NotUnderPath };
+
     private static IQueryable<Image> ApplyPathCriterion(IQueryable<Image> query, StringCriterion? criterion)
     {
         if (criterion == null) return query;
@@ -3049,7 +3298,9 @@ public class ImageRepository : IImageRepository
         var value = criterion.Value.Replace("\\", "/");
         var pattern = $"%{value}%";
         var exactPattern = $"%\n{value}\n%";
-        var folder = NormalizeFolderPath(value);
+        var folder = FilterHelpers.NormalizeFolderPathValue(value);
+        if (FilesystemPaths.PathComparison == StringComparison.OrdinalIgnoreCase)
+            folder = folder.ToLowerInvariant();
         var folderExactNeedle = $"\n{folder}\n";
         var folderDescendantNeedle = $"\n{folder}{(folder.EndsWith('/') ? "" : "/")}";
 
@@ -3062,9 +3313,9 @@ public class ImageRepository : IImageRepository
             CriterionModifier.MatchesRegex => query.Where(i => i.FileSearchText != null && Regex.IsMatch(i.FileSearchText.Trim('\n'), value, RegexOptions.IgnoreCase | RegexOptions.Multiline)),
             CriterionModifier.NotMatchesRegex => query.Where(i => i.FileSearchText == null || !Regex.IsMatch(i.FileSearchText.Trim('\n'), value, RegexOptions.IgnoreCase | RegexOptions.Multiline)),
             CriterionModifier.UnderPath when FilesystemPaths.PathComparison == StringComparison.OrdinalIgnoreCase => query.Where(i => i.FileSearchText != null
-                && (i.FileSearchText.ToLower().Contains(folderExactNeedle.ToLower()) || i.FileSearchText.ToLower().Contains(folderDescendantNeedle.ToLower()))),
+                && (i.FileSearchText.ToLower().Contains(folderExactNeedle) || i.FileSearchText.ToLower().Contains(folderDescendantNeedle))),
             CriterionModifier.NotUnderPath when FilesystemPaths.PathComparison == StringComparison.OrdinalIgnoreCase => query.Where(i => i.FileSearchText == null
-                || (!i.FileSearchText.ToLower().Contains(folderExactNeedle.ToLower()) && !i.FileSearchText.ToLower().Contains(folderDescendantNeedle.ToLower()))),
+                || (!i.FileSearchText.ToLower().Contains(folderExactNeedle) && !i.FileSearchText.ToLower().Contains(folderDescendantNeedle))),
             CriterionModifier.UnderPath => query.Where(i => i.FileSearchText != null
                 && (i.FileSearchText.Contains(folderExactNeedle) || i.FileSearchText.Contains(folderDescendantNeedle))),
             CriterionModifier.NotUnderPath => query.Where(i => i.FileSearchText == null
@@ -3074,15 +3325,6 @@ public class ImageRepository : IImageRepository
             _ => query,
         };
     }
-
-    private static string NormalizeFolderPath(string value)
-    {
-        var normalized = value.Replace("\\", "/").Trim();
-        while (normalized.Length > 1 && normalized.EndsWith('/') && !(normalized.Length == 3 && normalized[1] == ':'))
-            normalized = normalized[..^1];
-        return normalized;
-    }
-
 }
 
 public class GroupRepository : IGroupRepository
@@ -3127,9 +3369,8 @@ public class GroupRepository : IGroupRepository
 
     public async Task<int> CountAsync(CancellationToken ct = default) => await _db.Groups.CountAsync(ct);
 
-    public async Task<(IReadOnlyList<Group> Items, int TotalCount)> FindAsync(GroupFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    private async Task<IQueryable<Group>> BuildQueryAsync(GroupFilter? filter, string? search, CancellationToken ct)
     {
-        using var relativeDates = RelativeDateEvaluation.Begin();
         ExpandedHierarchyCriterion? expandedTags = null;
         if (HierarchicalCriterionExpander.RequiresExpansion(filter?.TagsCriterion))
         {
@@ -3154,6 +3395,7 @@ public class GroupRepository : IGroupRepository
             // Advanced criteria
             query = EngagementQueryHelpers.ApplyRatingCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Group, filter.RatingCriterion);
             query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Group, filter.FavoriteCriterion);
+            query = EngagementQueryHelpers.ApplySaveForLaterCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Group, filter.SaveForLaterCriterion);
             query = FilterHelpers.ApplyInt(query, filter.DurationCriterion, g => g.Duration ?? 0);
 
             if (filter.KindCriterion != null)
@@ -3200,9 +3442,16 @@ public class GroupRepository : IGroupRepository
                     : query.Where(g => !builtInKeys.Contains(g.QuerySourceKey));
             }
             query = FilterHelpers.ApplyBool(query, filter.ShowInVideoListsCriterion, g => g.ShowInVideoLists);
+            // Only the group's own front image counts, not the item picture its card falls back to.
+            query = FilterHelpers.ApplyBool(query, filter.HasImageCriterion, g => g.FrontImageBlobId != null && g.FrontImageBlobId != string.Empty);
             query = FilterHelpers.ApplyNullableTimestamp(query, filter.LastResolvedAtCriterion, g => g.LastResolvedAt);
             query = FilterHelpers.ApplyInt(query, filter.SortOrderCriterion, g => g.SortOrder);
-            query = FilterHelpers.ApplyInt(query, filter.CachedItemCountCriterion, g => g.CachedItemCount ?? 0);
+            if (filter.CachedItemCountCriterion != null)
+            {
+                // A group whose items depend on the user has no shared count, so no value matches it.
+                query = _db.SharesGroupItemCounts ? query.Where(g => g.CachedItemCount != null) : query.Where(_ => false);
+                query = FilterHelpers.ApplyInt(query, filter.CachedItemCountCriterion, g => g.CachedItemCount ?? 0);
+            }
 
             // Count criteria
             query = FilterHelpers.ApplyInt(query, filter.ItemCountCriterion, g => g.GroupItems.Count);
@@ -3234,12 +3483,24 @@ public class GroupRepository : IGroupRepository
             query = query.ApplyCustomFieldCriteria(_db, CustomFieldEntityTypes.Group, filter.CustomFieldCriterion, filter.CustomFieldCriteria);
         }
         var groupBase = query;
-        var groupText = FullTextSearchHelpers.Apply(_db, groupBase, findFilter?.Q);
-        query = FullTextSearchHelpers.ApplyRelationalMatches(groupText, groupBase, findFilter?.Q,
+        var groupText = FullTextSearchHelpers.Apply(_db, groupBase, search);
+        query = FullTextSearchHelpers.ApplyRelationalMatches(groupText, groupBase, search,
             tagSelectors: [g => g.GroupTags.Where(gt => gt.Tag != null).Select(gt => gt.Tag!)]);
+        return query;
+    }
+
+    public async Task<(IReadOnlyList<Group> Items, int TotalCount)> FindAsync(GroupFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
+    {
+        using var relativeDates = RelativeDateEvaluation.Begin();
+        var query = await BuildQueryAsync(filter, findFilter?.Q, ct);
+        query = await FilterExpressionQuery.ApplyAsync(query, filter?.Expression, async (source, leaf) =>
+        {
+            var matches = await BuildQueryAsync(leaf, leaf.SearchText, ct);
+            return source.Where(item => matches.Any(match => match.Id == item.Id));
+        });
 
         var totalCount = await query.CountAsync(ct);
-        var multiSortRegistry = CreateGroupMultiSortRegistry();
+        var multiSortRegistry = CreateGroupMultiSortRegistry(_db.SharesGroupItemCounts);
         var sortClauses = multiSortRegistry.Normalize(findFilter?.Sorts);
         var primarySort = sortClauses.FirstOrDefault();
         var hasExplicitSort = sortClauses.Count > 0 || !string.IsNullOrWhiteSpace(findFilter?.Sort);
@@ -3256,7 +3517,7 @@ public class GroupRepository : IGroupRepository
             "sort_order" or "sortOrder" => desc
                 ? query.OrderByDescending(g => g.SortOrder).ThenByDescending(g => NaturalSort.Key(g.Name)).ThenByDescending(g => g.Id)
                 : query.OrderBy(g => g.SortOrder).ThenBy(g => NaturalSort.Key(g.Name)).ThenBy(g => g.Id),
-            "date" => desc ? query.OrderByDescending(g => g.Date ?? DateOnly.MinValue).ThenByDescending(g => g.Id) : query.OrderBy(g => g.Date ?? DateOnly.MinValue).ThenBy(g => g.Id),
+            "date" => ApplyGroupDateSort(query, desc),
             "rating" => EngagementQueryHelpers.ApplyRatingSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Group, desc),
             "created_at" => desc ? query.OrderByDescending(g => g.CreatedAt).ThenByDescending(g => g.Id) : query.OrderBy(g => g.CreatedAt).ThenBy(g => g.Id),
             "updated_at" or "updatedAt" => desc ? query.OrderByDescending(g => g.UpdatedAt).ThenByDescending(g => g.Id) : query.OrderBy(g => g.UpdatedAt).ThenBy(g => g.Id),
@@ -3274,7 +3535,7 @@ public class GroupRepository : IGroupRepository
             "segment_count" => ApplyGroupIntSort(query, g => g.GroupItems.Count(item => item.Kind == GroupItemKind.Segment), desc),
             "subgroup_count" => ApplyGroupIntSort(query, g => g.SubGroupRelations.Count, desc),
             "containing_group_count" => ApplyGroupIntSort(query, g => g.ContainingGroupRelations.Count, desc),
-            "cached_item_count" => ApplyGroupIntSort(query, g => g.CachedItemCount ?? 0, desc),
+            "cached_item_count" => ApplyGroupIntSort(query, SharedItemCountKey(_db.SharesGroupItemCounts), desc),
             "last_resolved_at" => desc ? query.OrderByDescending(g => g.LastResolvedAt ?? DateTime.MinValue).ThenByDescending(g => g.Id) : query.OrderBy(g => g.LastResolvedAt ?? DateTime.MaxValue).ThenBy(g => g.Id),
             "query_source_key" => desc ? query.OrderByDescending(g => NaturalSort.Key(g.QuerySourceKey ?? string.Empty)).ThenByDescending(g => g.Id) : query.OrderBy(g => NaturalSort.Key(g.QuerySourceKey ?? string.Empty)).ThenBy(g => g.Id),
             "show_in_video_lists" => desc ? query.OrderByDescending(g => g.ShowInVideoLists).ThenByDescending(g => g.Id) : query.OrderBy(g => g.ShowInVideoLists).ThenBy(g => g.Id),
@@ -3332,13 +3593,21 @@ public class GroupRepository : IGroupRepository
         };
     }
 
+    // Undated groups count as the oldest. The key is the one IX_groups_Date_undated_first covers, so the
+    // first page reads the index instead of sorting every group.
+    internal static IQueryable<Group> ApplyGroupDateSort(IQueryable<Group> query, bool desc)
+    {
+        var ordered = query.OrderByDate(g => g.Date, desc);
+        return desc ? ordered.ThenByDescending(g => g.Id) : ordered.ThenBy(g => g.Id);
+    }
+
     // Every single-sort key but random; each clause orders by the same value its single sort uses.
-    private static CompoundSortRegistry<Group> CreateGroupMultiSortRegistry()
+    internal static CompoundSortRegistry<Group> CreateGroupMultiSortRegistry(bool sharesItemCounts = true)
         => new(new Dictionary<string, Action<CompoundSortQuery<Group>, bool>>(StringComparer.OrdinalIgnoreCase)
         {
             ["sort_order"] = (compound, desc) => compound.Append(g => g.SortOrder, desc),
             ["name"] = (compound, desc) => compound.Append(g => g.Name, desc),
-            ["date"] = (compound, desc) => compound.Append(g => g.Date ?? DateOnly.MinValue, desc),
+            ["date"] = (compound, desc) => compound.Append(UndatedOldestOrdering.Key<Group>(g => g.Date), desc),
             ["rating"] = (compound, desc) => compound.AppendRating(desc),
             ["created_at"] = (compound, desc) => compound.Append(g => g.CreatedAt, desc),
             ["updated_at"] = (compound, desc) => compound.Append(g => g.UpdatedAt, desc),
@@ -3356,7 +3625,7 @@ public class GroupRepository : IGroupRepository
             ["segment_count"] = (compound, desc) => compound.Append(g => g.GroupItems.Count(item => item.Kind == GroupItemKind.Segment), desc),
             ["subgroup_count"] = (compound, desc) => compound.Append(g => g.SubGroupRelations.Count, desc),
             ["containing_group_count"] = (compound, desc) => compound.Append(g => g.ContainingGroupRelations.Count, desc),
-            ["cached_item_count"] = (compound, desc) => compound.Append(g => g.CachedItemCount ?? 0, desc),
+            ["cached_item_count"] = (compound, desc) => compound.Append(SharedItemCountKey(sharesItemCounts), desc),
             ["last_resolved_at"] = (compound, desc) => compound.Append(g => g.LastResolvedAt ?? (desc ? DateTime.MinValue : DateTime.MaxValue), desc),
             ["query_source_key"] = (compound, desc) => compound.Append(g => g.QuerySourceKey ?? string.Empty, desc),
             ["show_in_video_lists"] = (compound, desc) => compound.Append(g => g.ShowInVideoLists, desc),
@@ -3373,6 +3642,10 @@ public class GroupRepository : IGroupRepository
 
         return compound.Finish(g => g.Id, clauses[0].Direction == Core.Enums.SortDirection.Desc);
     }
+
+    // Groups without a shared count sort as 0. So do all groups for a user the stored counts may not be shown to.
+    private static System.Linq.Expressions.Expression<Func<Group, int>> SharedItemCountKey(bool sharesItemCounts)
+        => sharesItemCounts ? g => g.CachedItemCount ?? 0 : g => 0;
 
     private static IQueryable<Group> ApplyGroupIntSort(IQueryable<Group> query, System.Linq.Expressions.Expression<Func<Group, int>> selector, bool desc)
         => desc

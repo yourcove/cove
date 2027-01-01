@@ -37,11 +37,11 @@ READ_ONLY_POSTS = [
 
 SORTS = {
     "videos": ["updated_at", "created_at", "title", "date", "rating", "play_count", "last_played_at", "duration", "file_size", "file_mod_time", "path", "resolution", "bitrate", "tag_count", "performer_count", "studio", "organized", "random"],
-    "images": ["updated_at", "created_at", "date", "file_mod_time", "file_size", "resolution", "path", "title", "rating", "like_counter", "performer_count", "tag_count", "random"],
+    "images": ["updated_at", "created_at", "date", "file_mod_time", "file_size", "resolution", "path", "title", "rating", "like_counter", "performer_count", "face_count", "tag_count", "random"],
     "faces": ["suggestion_confidence", "updated", "created", "label", "performer_name", "detection_count", "appearance_count", "video_count", "image_count", "random"],
     "segments": ["updated_at", "created_at", "title", "video_title", "start_sec", "duration", "confidence", "kind", "tag_name", "performer", "random"],
     "spans": ["updated_at", "created_at", "title", "start_sec", "duration", "random"],
-    "performers": ["name", "rating", "video_count", "image_count", "latest_video_date", "total_file_size", "tag_count", "last_played_at", "play_count", "created_at", "random"],
+    "performers": ["name", "rating", "video_count", "image_count", "face_count", "latest_video_date", "total_file_size", "tag_count", "last_played_at", "play_count", "created_at", "random"],
     "tags": ["name", "rating", "tag_group", "video_count", "image_count", "performer_count", "latest_video_date", "total_file_size", "created_at", "random"],
     "studios": ["name", "rating", "video_count", "image_count", "latest_video_date", "total_file_size", "random"],
     "galleries": ["updated_at", "date", "path", "title", "rating", "like_counter", "image_count", "typical_resolution", "random"],

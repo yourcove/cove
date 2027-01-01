@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Threading.RateLimiting;
+using Cove.Core.Common;
 
 namespace Cove.Api.Services;
 
@@ -63,8 +64,18 @@ internal static class MetadataServerRequestPolicy
     /// </summary>
     internal const double PublishedLimitHeadroom = 0.9;
 
+    /// <summary>
+    /// What Cove calls itself when a server has no User-Agent of its own configured. HttpClient sends none
+    /// by default, and firewalls such as Cloudflare refuse requests without one.
+    /// </summary>
+    internal static readonly string DefaultUserAgent = $"Cove/{CoveVersion.Numeric} (+https://github.com/yourcove/cove)";
+
     private static readonly ConcurrentDictionary<(string Endpoint, int PerMinute), RateLimiter> Limiters = new();
     private static readonly ConcurrentDictionary<string, MetadataServerWindowPacer> Pacers = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Sends <paramref name="configured"/> as written, or <see cref="DefaultUserAgent"/> when it is blank.</summary>
+    internal static void SetUserAgent(HttpRequestMessage request, string? configured)
+        => request.Headers.TryAddWithoutValidation("User-Agent", string.IsNullOrWhiteSpace(configured) ? DefaultUserAgent : configured.Trim());
 
     internal static bool IsTransient(HttpStatusCode status)
         => status is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests || (int)status >= 500;

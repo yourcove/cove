@@ -21,6 +21,199 @@ namespace Cove.Tests;
 public class VideoEngagementControllerTests
 {
     [Fact]
+    public async Task LikedAt_RespectsVideoReadAccessInPerformerFiltersAndExpressions()
+    {
+        await using var scope = await CreateContextAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var db = scope.Context;
+        var video = new Video
+        {
+            Title = "Restricted",
+            VideoPerformers = [new VideoPerformer { Performer = new Performer { Name = "Visible" } }],
+        };
+        db.Add(video);
+        await db.SaveChangesAsync(ct);
+        scope.PrincipalAccessor.Set(CreatePrincipal(7, Permissions.PerformersRead));
+        var service = new UserEngagementService(db, scope.PrincipalAccessor);
+        await service.IncrementVideoLikeAsync(video.Id, ct);
+        var repository = new PerformerRepository(db);
+        var filter = new PerformerFilter { LikedAtCriterion = new TimestampCriterion { Modifier = CriterionModifier.NotNull } };
+        Assert.Single((await repository.FindAsync(filter, null, ct)).Items);
+
+        scope.PrincipalAccessor.Set(new CovePrincipal
+        {
+            UserId = 7,
+            Username = "user-7",
+            Kind = PrincipalKind.User,
+            Roles = new HashSet<string>(),
+            Permissions = new HashSet<string> { Permissions.PerformersRead },
+            ReadRestrictedEntityKinds = new HashSet<string> { EntityKinds.Performer },
+        });
+        Assert.Single((await repository.FindAsync(null, null, ct)).Items);
+        Assert.Empty((await repository.FindAsync(filter, null, ct)).Items);
+        var expression = new FilterExpression<PerformerFilter> { Children = [new() { Filter = filter }] };
+        Assert.Empty((await repository.FindAsync(null, null, ct, expression)).Items);
+    }
+
+    [Fact]
+    public async Task LikedAt_AttributesEachRemainingVideoLikeToPerformersAndGalleryImagesOnlyToGalleries()
+    {
+        await using var scope = await CreateContextAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var db = scope.Context;
+        var performer = new Performer { Name = "Credit" };
+        var gallery = new Gallery { Title = "Collection" };
+        var video = new Video
+        {
+            Title = "Video",
+            VideoPerformers = [new VideoPerformer { Performer = performer }],
+            VideoGalleries = [new VideoGallery { Gallery = gallery }],
+        };
+        var image = new Image
+        {
+            Title = "Image",
+            ImagePerformers = [new ImagePerformer { Performer = performer }],
+            ImageGalleries = [new ImageGallery { Gallery = gallery }],
+        };
+        db.AddRange(video, image);
+        await db.SaveChangesAsync(ct);
+        void SignIn(int id) => scope.PrincipalAccessor.Set(CreatePrincipal(id, Permissions.ImagesRead, Permissions.PerformersRead, Permissions.GalleriesRead));
+        SignIn(7);
+        var service = new UserEngagementService(db, scope.PrincipalAccessor);
+        var october = new DateTime(2024, 10, 1, 0, 0, 0, DateTimeKind.Utc);
+        var range = new TimestampCriterion
+        {
+            Modifier = CriterionModifier.Between, Value = october.ToString("o"), Value2 = october.AddDays(30).ToString("o"),
+        };
+        var performers = new PerformerRepository(db);
+        var galleries = new GalleryRepository(db);
+        async Task Check(int performerCount, int galleryCount)
+        {
+            var credits = await performers.FindAsync(new PerformerFilter { LikedAtCriterion = range }, null, ct);
+            var collections = await galleries.FindAsync(new GalleryFilter { LikedAtCriterion = range }, null, ct);
+            Assert.Equal(performerCount, credits.TotalCount);
+            Assert.Equal(galleryCount, collections.TotalCount);
+            Assert.Equal(performerCount, credits.Items.Count);
+            Assert.Equal(galleryCount, collections.Items.Count);
+        }
+
+        await service.AddHistoricalVideoLikeAsync(video.Id, october, ct);
+        await service.AddHistoricalVideoLikeAsync(video.Id, october.AddDays(2), ct);
+        await service.AddHistoricalVideoLikeAsync(video.Id, october.AddMonths(1), ct);
+        await Check(1, 1);
+        SignIn(9);
+        await Check(0, 0);
+        SignIn(7);
+        range.Modifier = CriterionModifier.NotBetween;
+        await Check(0, 0);
+        range.Modifier = CriterionModifier.Between;
+        await service.DeleteLikeAtAsync(AffinityHostType.Video, video.Id, october, ct);
+        await Check(1, 1);
+        await service.DeleteLikeAtAsync(AffinityHostType.Video, video.Id, october.AddDays(2), ct);
+        await Check(0, 0);
+        await service.AddHistoricalLikeAsync(AffinityHostType.Image, image.Id, october, ct);
+        await Check(0, 1);
+        await service.AddHistoricalVideoLikeAsync(video.Id, october, ct);
+        await Check(1, 1);
+        await service.ResetVideoLikeAsync(video.Id, ct);
+        await Check(0, 1);
+        await service.ResetImageLikeAsync(image.Id, ct);
+        await Check(0, 0);
+        range.Modifier = CriterionModifier.IsNull;
+        await Check(1, 1);
+    }
+
+    [Fact]
+    public async Task LikedAt_DistinguishesMediaWithTheSameIdAndCombinesWithLikes()
+    {
+        await using var scope = await CreateContextAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var db = scope.Context;
+        db.Images.Add(new Image { Id = 1, Title = "Image" });
+        db.Audios.Add(new Audio { Id = 1, Title = "Audio" });
+        db.TextDocuments.Add(new TextDocument { Id = 1, Title = "Text" });
+        await db.SaveChangesAsync(ct);
+        scope.PrincipalAccessor.Set(CreatePrincipal(7, Permissions.ImagesRead, Permissions.AudiosRead, Permissions.TextsRead));
+        var service = new UserEngagementService(db, scope.PrincipalAccessor);
+        var day = new DateTime(2024, 3, 1, 0, 0, 0, DateTimeKind.Utc);
+        await service.AddHistoricalLikeAsync(AffinityHostType.Image, 1, day, ct);
+        await service.AddHistoricalLikeAsync(AffinityHostType.Audio, 1, day.AddDays(1), ct);
+        await service.AddHistoricalLikeAsync(AffinityHostType.Text, 1, day.AddDays(2), ct);
+
+        TimestampCriterion At(int offset) => new() { Value = day.AddDays(offset).ToString("o") };
+        var images = new ImageRepository(db);
+        var filter = new ImageFilter { LikedAtCriterion = At(0), LikeCounterCriterion = new IntCriterion { Value = 1 } };
+        Assert.Equal(1, (await images.FindAsync(filter, null, ct)).TotalCount);
+        filter.LikeCounterCriterion.Value = 2;
+        Assert.Equal(0, (await images.FindAsync(filter, null, ct)).TotalCount);
+        var audio = await AudioFilterQuery.BuildAsync(db, new AudioFilter { LikedAtCriterion = At(1) }, null, ct: ct);
+        var texts = await TextDocumentFilterQuery.BuildAsync(db, new TextDocumentFilter { LikedAtCriterion = At(2) }, null, ct: ct);
+        Assert.True(await audio.AnyAsync(ct));
+        Assert.True(await texts.AnyAsync(ct));
+        Assert.False(await (await TextDocumentFilterQuery.BuildAsync(db, new TextDocumentFilter { LikedAtCriterion = At(1) }, null, ct: ct)).AnyAsync(ct));
+    }
+
+    [Fact]
+    public async Task LikedAt_MatchesAnyRemainingExplicitLikeForCurrentUser()
+    {
+        await using var scope = await CreateContextAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var db = scope.Context;
+        var video = new Video { Title = "History" };
+        db.Videos.Add(video);
+        await db.SaveChangesAsync(ct);
+        var service = new UserEngagementService(db, scope.PrincipalAccessor);
+        var repository = new VideoRepository(db);
+        var day = new DateTime(2024, 3, 1, 0, 0, 0, DateTimeKind.Utc);
+        async Task<int> Count(CriterionModifier modifier, DateTime? start = null, DateTime? end = null)
+        {
+            var filter = new VideoFilter
+            {
+                LikedAtCriterion = new TimestampCriterion { Modifier = modifier, Value = start?.ToString("o") ?? "", Value2 = end?.ToString("o") },
+            };
+            return (await repository.FindAsync(filter, null, ct)).TotalCount;
+        }
+
+        scope.PrincipalAccessor.Set(CreatePrincipal(9));
+        await service.AddHistoricalVideoLikeAsync(video.Id, day.AddDays(2), ct);
+        scope.PrincipalAccessor.Set(CreatePrincipal(7));
+        db.Interactions.Add(new Interaction
+        {
+            UserId = 7, HostType = InteractionHostType.Video, HostId = video.Id,
+            Kind = InteractionKind.DerivedLike, At = day,
+        });
+        await db.SaveChangesAsync(ct);
+        Assert.Equal(0, await Count(CriterionModifier.NotNull));
+        await service.AddHistoricalVideoLikeAsync(video.Id, day, ct);
+        Assert.Equal(1, await Count(CriterionModifier.Between, day, day.AddDays(1)));
+        Assert.Equal(1, await Count(CriterionModifier.Between, day.AddDays(-1), day));
+        await service.AddHistoricalVideoLikeAsync(video.Id, day.AddSeconds(-1), ct);
+        Assert.Equal(1, await Count(CriterionModifier.LessThan, day));
+        Assert.Equal(0, await Count(CriterionModifier.GreaterThan, day));
+        await service.AddHistoricalVideoLikeAsync(video.Id, day.AddDays(3), ct);
+        Assert.Equal(1, await Count(CriterionModifier.Equals, day));
+        Assert.Equal(0, await Count(CriterionModifier.NotEquals, day));
+        Assert.Equal(1, await Count(CriterionModifier.Between, day.AddDays(1), day));
+        Assert.Equal(0, await Count(CriterionModifier.NotBetween, day, day.AddDays(1)));
+        // Likes straddle the range, but only another user liked inside it.
+        Assert.Equal(0, await Count(CriterionModifier.Between, day.AddDays(1), day.AddDays(2)));
+        Assert.Equal(1, await Count(CriterionModifier.NotBetween, day.AddDays(1), day.AddDays(2)));
+        await service.DeleteLikeAtAsync(AffinityHostType.Video, video.Id, day, ct);
+        Assert.Equal(0, await Count(CriterionModifier.Between, day, day.AddDays(1)));
+        Assert.Equal(1, await Count(CriterionModifier.NotNull));
+        await service.DecrementVideoLikeAsync(video.Id, ct);
+        Assert.Equal(0, await Count(CriterionModifier.GreaterThan, day));
+        Assert.Equal(1, await Count(CriterionModifier.LessThan, day));
+        await service.ResetVideoLikeAsync(video.Id, ct);
+        Assert.Equal(1, await Count(CriterionModifier.IsNull));
+        Assert.Equal(1, await Count(CriterionModifier.NotEquals, day));
+        Assert.Equal(1, await Count(CriterionModifier.NotBetween, day, day.AddDays(1)));
+        await service.AddHistoricalVideoLikeAsync(video.Id, day.AddDays(1), ct);
+        Assert.Equal(1, await Count(CriterionModifier.GreaterThan, day));
+        Assert.Equal(0, await Count(CriterionModifier.Equals, day));
+    }
+
+    [Fact]
     public async Task DirectMediaLikes_RecordHistoryForImagesAudiosAndTexts()
     {
         await using var scope = await CreateContextAsync();
@@ -171,6 +364,62 @@ public class VideoEngagementControllerTests
         Assert.Contains(logger.Entries, entry =>
             entry is { Level: LogLevel.Trace, EventId.Id: 2706 }
             && entry.Message.Contains($"Applied RatingCreated rating for Video {videoId}; aspect=overall, value=80", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task GetById_ReturnsTheFileStreamDetails()
+    {
+        await using var scope = await CreateContextAsync();
+        var context = scope.Context;
+        var folder = new Folder { Path = "/library" };
+        var video = new Video { Title = "Probed Video" };
+        video.Files.Add(new VideoFile
+        {
+            Basename = "probed.mp4",
+            ParentFolder = folder,
+            Format = "mp4",
+            VideoCodec = "hevc",
+            Width = 7680,
+            Height = 3840,
+            Duration = 60,
+            ProbeMetadata = new VideoFileProbeMetadata
+            {
+                ProbeVersion = 3,
+                VideoCodecTag = "hvc1",
+                VideoProfile = "Main",
+                VideoLevel = 183,
+                BitDepth = 8,
+                IndexAtStart = true,
+                AudioTracks = [new VideoFileAudioTrack { Codec = "aac", Channels = 2, Language = "eng", IsDefault = true, IsOriginal = true, IsVisualImpaired = true }],
+                SubtitleTracks = [new VideoFileSubtitleTrack { Codec = "mov_text", IsForced = true, IsCommentary = true, IsDub = true, IsHearingImpaired = true }],
+            },
+        });
+        context.Videos.Add(video);
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        context.ChangeTracker.Clear();
+        scope.PrincipalAccessor.Set(CreatePrincipal(7));
+
+        var result = await CreateVideosController(context, scope.PrincipalAccessor).GetById(video.Id, CancellationToken.None);
+
+        var dto = Assert.IsType<VideoDto>(Assert.IsType<OkObjectResult>(result.Result).Value);
+        var probe = Assert.Single(dto.Files).Probe;
+        Assert.NotNull(probe);
+        Assert.Equal((3, "hvc1", "Main", 183, 8, true), (probe.ProbeVersion, probe.VideoCodecTag, probe.VideoProfile, probe.VideoLevel, probe.BitDepth, probe.IndexAtStart));
+        var track = Assert.Single(probe.AudioTracks!);
+        Assert.Equal(("aac", 2, "eng", true), (track.Codec, track.Channels, track.Language, track.IsDefault));
+        Assert.Equal((false, false, true, false, true), (track.IsCommentary, track.IsDub, track.IsOriginal, track.IsHearingImpaired, track.IsVisualImpaired));
+        var subtitle = Assert.Single(probe.SubtitleTracks!);
+        Assert.Equal(("mov_text", false, true), (subtitle.Codec, subtitle.IsDefault, subtitle.IsForced));
+        Assert.Equal((true, true, false, true, false), (subtitle.IsCommentary, subtitle.IsDub, subtitle.IsOriginal, subtitle.IsHearingImpaired, subtitle.IsVisualImpaired));
+
+        // Version 2 could take a chapter list for a subtitle track, so its mov_text lists are not shown.
+        var stored = await context.VideoFiles.SingleAsync(TestContext.Current.CancellationToken);
+        stored.ProbeMetadata.ProbeVersion = 2;
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        context.ChangeTracker.Clear();
+        result = await CreateVideosController(context, scope.PrincipalAccessor).GetById(video.Id, CancellationToken.None);
+        dto = Assert.IsType<VideoDto>(Assert.IsType<OkObjectResult>(result.Result).Value);
+        Assert.Null(Assert.Single(dto.Files).Probe!.SubtitleTracks);
     }
 
     [Fact]

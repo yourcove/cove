@@ -97,6 +97,8 @@ public class AuthController : ControllerBase
         try
         {
             var user = await _users.RedeemSetupTokenAsync(request.Token, request.Password, request.Username, CovePrincipal.Anonymous(ip, ua), ct);
+            // The password has changed: the old sessions must end even if the caller has gone away.
+            await _tokens.RevokeAllForUserAsync(user.Id, CancellationToken.None);
             var pair = await _tokens.IssueForUserAsync(user.Id, ip, ua, ct);
             WriteAccessCookie(pair.AccessToken, pair.AccessExpires);
             return Ok(ToLoginResponse(pair));
@@ -126,6 +128,8 @@ public class AuthController : ControllerBase
         try
         {
             var user = await _users.RedeemInviteAsync(request.Token, request.Password, request.Username, CovePrincipal.Anonymous(ip, ua), ct);
+            // The password has changed: the old sessions must end even if the caller has gone away.
+            await _tokens.RevokeAllForUserAsync(user.Id, CancellationToken.None);
             var pair = await _tokens.IssueForUserAsync(user.Id, ip, ua, ct);
             WriteAccessCookie(pair.AccessToken, pair.AccessExpires);
             return Ok(ToLoginResponse(pair));
@@ -375,7 +379,7 @@ public class AuthController : ControllerBase
     public sealed record ExternalLinkCodeRequest(string? Code);
 
     [HttpPost("refresh")]
-    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("auth-strict")]
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("auth-refresh")]
     [AllowAnonymous]
     public async Task<IActionResult> Refresh([FromBody] RefreshRequest request, CancellationToken ct)
     {
@@ -504,15 +508,37 @@ public class AuthController : ControllerBase
 
     [HttpPost("change-password")]
     [AllowWithoutPermission]
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("auth-strict")]
     public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest req, CancellationToken ct)
     {
         var p = _principalAccessor.Current;
         if (p?.UserId is not int userId)
             return Unauthorized(new { code = "UNAUTHORIZED" });
+        // The lockout refuses the password here too, or a stolen session, which keeps working during
+        // the lockout, could go on guessing it. The password is not checked, so the answer says nothing about it.
+        var user = await _users.GetAsync(userId, ct);
+        if (user?.IsLocked == true)
+        {
+            await _audit.LogAsync(AuditActions.PasswordChange, AuditOutcomes.Fail, p,
+                "user", userId.ToString(CultureInfo.InvariantCulture), new { reason = "locked" }, ct);
+            return BadRequest(new { code = "ACCOUNT_LOCKED", message = "Too many incorrect passwords. Wait 15 minutes, then try again." });
+        }
         var ok = await _users.VerifyPasswordAsync(userId, req.CurrentPassword, ct);
-        if (!ok) return BadRequest(new { code = "INVALID_PASSWORD", message = "Current password is incorrect." });
+        if (!ok)
+        {
+            // Count it like a failed sign-in, so a stolen session cannot be used to guess the password
+            // without limit. As in Login, an account without a password is not counted.
+            var hasPassword = user?.HasPassword == true;
+            if (hasPassword)
+                await _users.RecordLoginFailureAsync(userId, ct);
+            await _audit.LogAsync(AuditActions.PasswordChange, AuditOutcomes.Fail, p,
+                "user", userId.ToString(CultureInfo.InvariantCulture), new { reason = hasPassword ? "bad_password" : "no_password" }, ct);
+            return BadRequest(new { code = "INVALID_PASSWORD", message = "Current password is incorrect." });
+        }
         await _users.ChangePasswordAsync(userId, req.NewPassword, p, ct);
-        await _tokens.RevokeAllForUserAsync(userId, ct);
+        // The current password was right, so clear earlier wrong ones as a sign-in does.
+        await _users.RecordLoginSuccessAsync(userId, GetRequestIp(), CancellationToken.None);
+        await _tokens.RevokeAllForUserAsync(userId, CancellationToken.None);
         ClearAccessCookie();
         return Ok(new { message = "Password changed; please log in again." });
     }

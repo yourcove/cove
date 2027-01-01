@@ -161,6 +161,7 @@ export function RawSegmentListRow({
 
   return (
     <div
+      data-result-item
       onClick={selecting ? (event) => onToggle(toggleOptionsFromEvent(event)) : undefined}
       className={`video-card group relative cursor-pointer px-4 ${density.rowPaddingClassName} transition-colors ${selected ? "bg-accent/10" : "hover:bg-surface/40"}`}
     >
@@ -193,7 +194,9 @@ export function RawSegmentListRow({
             ) : null}
             <div className="min-w-0">
               <div className="flex min-w-0 items-center gap-1.5">
-                <div className="truncate text-sm font-medium text-foreground">{title}</div>
+                <div className="truncate text-sm font-medium text-foreground" title={title}>
+                  {title}
+                </div>
                 {faceName?.suggested ? <SuggestedNameMarker /> : null}
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-secondary">
@@ -207,7 +210,9 @@ export function RawSegmentListRow({
         </div>
         <div className="hidden text-xs text-secondary lg:block">{formatSegmentRange(item.startSec, item.endSec)}</div>
         <div className="min-w-0 text-xs text-secondary lg:text-sm">
-          <div className="truncate text-foreground">{item.videoTitle}</div>
+          <div className="truncate text-foreground" title={item.videoTitle}>
+            {item.videoTitle}
+          </div>
           {canReadVideos || faceRoute ? (
             <div className="mt-1 flex flex-wrap items-center gap-2">
               {canReadVideos ? (

@@ -13,6 +13,13 @@ A tag has a name and can have a description, aliases, parent relationships, a ta
 
 Ordinary relationships tag an entire video, image, gallery, audio item, text document, group, performer, or studio where supported. Contextual tag applications can instead describe an occurrence—such as a performer within a video—or a host range. A raw segment can also point to a tag while preserving its own timing and source.
 
+A tag on a performer's occurrence is also a tag of the video, image, audio item, or text document:
+
+- When you add a tag to a performer's occurrence, Cove adds it to the item. The item then appears on the tag's page and in **Tags** filters.
+- When you remove a tag from the item, Cove removes it from all performer occurrences in that item.
+- When you remove a tag from a performer's occurrence, the item keeps the tag. Remove it from the item too if it no longer applies.
+- When a scrape or import replaces the item's tags, Cove keeps the tags that a performer's occurrence has.
+
 ## Identity and lifecycle
 
 Renaming a tag keeps its relationships because records refer to tag identity, not display text. Merging or deleting a tag can affect many library records and should be reviewed as a vocabulary change. Provider remote IDs help reconnect imported metadata to the same external concept.

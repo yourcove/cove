@@ -91,11 +91,15 @@ public sealed partial class TagProvenanceService(
         var removedTagIds = previous.Except(current).ToArray();
         if (removedTagIds.Length > 0)
         {
+            // A person taking a tag off an item takes it off the performers' occurrences there too, including
+            // those of performers the person cannot see: an occurrence's tag is always a tag of the item.
+            var removesOccurrenceTags = normalizedSourceKey == "user";
             var candidateApplications = await _db.TagApplications
+                .IgnoreQueryFilters()
                 .Where(application => application.HostType == hostType
                     && application.HostId == hostId
-                    && application.ContextType == null
-                    && application.ContextId == null
+                    && ((application.ContextType == null && application.ContextId == null)
+                        || (removesOccurrenceTags && application.ContextType == PerformerOccurrenceTags.ContextType))
                     && removedTagIds.Contains(application.TagId))
                 .ToListAsync(cancellationToken);
             // A source recorded earlier in the same save (a scrape that attached the tag before a hand edit
@@ -110,7 +114,8 @@ public sealed partial class TagProvenanceService(
                     && application.ContextId == null
                     && removedTagIds.Contains(application.TagId)));
             var removedApplications = candidateApplications
-                .Where(application => application.SourceKey == normalizedSourceKey
+                .Where(application => application.ContextType != null
+                    || application.SourceKey == normalizedSourceKey
                     || (normalizedSourceKey == "user"
                         && !SourceKeyConventions.IsExtensionSource(application.SourceKey)))
                 .ToArray();

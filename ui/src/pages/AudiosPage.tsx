@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { audios, system } from "../api/client";
 import {
@@ -7,7 +7,14 @@ import {
   NoDownloaderFoundError,
   type UrlDownloadMode,
 } from "../utils/createFromUrlDownload";
-import type { Audio, AudioCreate, AudioFilterCriteria, DownloaderMatch, FilterExpression } from "../api/types";
+import type {
+  Audio,
+  AudioCreate,
+  AudioFilterCriteria,
+  DownloaderMatch,
+  FilterExpression,
+  FindFilter,
+} from "../api/types";
 import { CreateModalActions, EditModal, Field, TextArea, TextInput } from "../components/EditModal";
 import { ListPage, type DisplayMode } from "../components/ListPage";
 import { CustomFieldsEditor } from "../components/shared";
@@ -17,6 +24,7 @@ import { useAuth } from "../auth/AuthContext";
 import { canWriteEntity } from "../auth/visibility";
 import { useEntityEngagementBatch } from "../hooks/useEntityEngagementBatch";
 import { usePrefetchBookmarkStates } from "../state/bookmarkStates";
+import { useAudioQueueNavigation } from "../hooks/useAudioQueueNavigation";
 import { useListUrlState } from "../hooks/useListUrlState";
 import { useInfiniteListData } from "../hooks/useInfiniteListData";
 import { useMultiSelect } from "../hooks/useMultiSelect";
@@ -75,11 +83,8 @@ export function AudiosPage({ onNavigate }: Props) {
     [objectFilter],
   );
   const hasObjectFilter = Object.keys(backendObjectFilter).length > 0 || Boolean(filterExpression?.children.length);
-  const listData = useInfiniteListData<Audio>({
-    queryKey: ["audios", filter, backendObjectFilter, filterExpression],
-    filter,
-    chunkSize: defaultState.filter.perPage ?? 40,
-    queryPage: (nextFilter) =>
+  const queryPage = useCallback(
+    (nextFilter: FindFilter) =>
       hasObjectFilter
         ? audios.findFiltered({
             findFilter: nextFilter,
@@ -87,11 +92,26 @@ export function AudiosPage({ onNavigate }: Props) {
             filterExpression,
           })
         : audios.find(nextFilter),
+    [backendObjectFilter, filterExpression, hasObjectFilter],
+  );
+  const listData = useInfiniteListData<Audio>({
+    queryKey: ["audios", filter, backendObjectFilter, filterExpression],
+    filter,
+    chunkSize: defaultState.filter.perPage ?? 40,
+    queryPage,
   });
 
   const items = listData.items;
   const totalCount = listData.totalCount;
   const isLoading = listData.isLoading;
+  const { openAudio, navigateFromList } = useAudioQueueNavigation({
+    items,
+    filter,
+    totalCount,
+    infinitePageSize: listData.infinitePageSize,
+    queryPage,
+    onNavigate,
+  });
   const { engagementById } = useEntityEngagementBatch(
     "audio",
     items.map((item) => item.id),
@@ -234,6 +254,7 @@ export function AudiosPage({ onNavigate }: Props) {
             getTitle={getAudioDisplayTitle}
             getImageUrl={(audio) => audio.imagePath ?? undefined}
             getRoute={(audio) => ({ page: "audio", id: audio.id })}
+            onNavigate={navigateFromList}
             queryKey="audios"
           />
         ) : displayMode === "list" ? (
@@ -244,7 +265,7 @@ export function AudiosPage({ onNavigate }: Props) {
             selectedIds={selectedIds}
             selecting={selecting}
             onToggle={toggle}
-            onNavigate={onNavigate}
+            onNavigate={navigateFromList}
             infinitePageSize={listData.infinitePageSize}
             hasNextPage={listData.infiniteQuery.hasNextPage}
             isFetchingNextPage={listData.infiniteQuery.isFetchingNextPage}
@@ -267,10 +288,8 @@ export function AudiosPage({ onNavigate }: Props) {
                 selected={selectedIds.has(audio.id)}
                 selecting={selecting}
                 onSelect={(toggleOptions) => toggle(audio.id, toggleOptions)}
-                onClick={(toggleOptions) =>
-                  selecting ? toggle(audio.id, toggleOptions) : onNavigate({ page: "audio", id: audio.id })
-                }
-                onNavigate={onNavigate}
+                onClick={(toggleOptions) => (selecting ? toggle(audio.id, toggleOptions) : openAudio(audio.id))}
+                onNavigate={navigateFromList}
               />
             )}
           />

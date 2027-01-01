@@ -3,7 +3,21 @@ export type ServerAvailability = "available" | "unavailable" | "reconnecting";
 export const API_REQUEST_TIMEOUT_MS = 15_000;
 const SERVER_PROBE_TIMEOUT_MS = 4_000;
 
+// The server's request timeout setting, which arrives with the system status. Null means no limit.
+let requestTimeoutMs: number | null = API_REQUEST_TIMEOUT_MS;
+
+/** Applies the server's setting to requests that start from now on; 0 means no limit. */
+export function setRequestTimeoutSeconds(seconds: number | undefined): void {
+  requestTimeoutMs = seconds === undefined ? API_REQUEST_TIMEOUT_MS : seconds === 0 ? null : seconds * 1000;
+}
+
+/** The limit for a request known to be slow: its own, or the setting's when that is longer. */
+export function requestTimeoutAtLeast(timeoutMs: number): number | null {
+  return requestTimeoutMs === null ? null : Math.max(timeoutMs, requestTimeoutMs);
+}
+
 export interface ServerAwareFetchOptions extends RequestInit {
+  /** Left out, the request timeout setting applies; null means no limit. */
   timeoutMs?: number | null;
 }
 
@@ -124,7 +138,7 @@ export async function serverAwareFetch(
   input: RequestInfo | URL,
   options: ServerAwareFetchOptions = {},
 ): Promise<Response> {
-  const { timeoutMs = API_REQUEST_TIMEOUT_MS, signal: callerSignal, ...init } = options;
+  const { timeoutMs = requestTimeoutMs, signal: callerSignal, ...init } = options;
   const requestSignal = input instanceof Request ? input.signal : null;
   const callerSignals = [requestSignal, callerSignal].filter((signal): signal is AbortSignal => signal != null);
   const requestController = new AbortController();
@@ -178,6 +192,7 @@ export async function runServerProbe({
 }
 
 export function resetServerAvailabilityForTests(): void {
+  setRequestTimeoutSeconds(undefined);
   serverEvidenceVersion += 1;
   connectionFailureConfirmation = null;
   setAvailability("available");

@@ -22,12 +22,32 @@ import { formatDuration } from "./shared";
 import {
   MetadataDiff,
   defaultDiffSelection,
+  scalarStatus,
   summarizeDiff,
   type DiffField,
   type DiffRecord,
   type DiffSelection,
 } from "./MetadataDiff";
 import { LoadedImage } from "./LoadedImage";
+import { provenanceLabels } from "./VideoTaggerReview";
+import { useCustomFieldDefinitions } from "../hooks/useCustomFieldDefinitions";
+import {
+  EDITABLE_FIELDS,
+  EditAnotherField,
+  customFieldEdit,
+  customFieldKey,
+  customFieldRender,
+  customFieldRows,
+  editableCustomFields,
+  fieldEdit,
+  fieldEditsRequest,
+  hasFieldEdit,
+  invalidEditMessages,
+  withCustomFieldEdit,
+  withFieldEdit,
+  type TaggerFieldEditing,
+  type TaggerFieldEdits,
+} from "./TaggerFieldEdits";
 
 /**
  * The review shell for a video merge: fold one or more removed videos into one kept video. Every entry
@@ -40,7 +60,7 @@ import { LoadedImage } from "./LoadedImage";
 const scalarLabels = {
   title: "Title",
   code: "Code",
-  details: "Description",
+  details: "Details",
   director: "Director",
   date: "Date",
   productionDate: "Production Date",
@@ -65,6 +85,8 @@ const MERGED_LABEL_PLURAL = "Merged videos";
 /** The library merge attaches the copies' files by default; the duplicate finder removes them by default. */
 export const ATTACH_FILES: VideoMergeFileHandling = { mode: "attach", deleteFiles: false, deleteGenerated: true };
 export const REMOVE_FILES: VideoMergeFileHandling = { mode: "remove", deleteFiles: false, deleteGenerated: true };
+
+type TaggerFieldEditsUpdate = (current: TaggerFieldEdits | undefined) => TaggerFieldEdits | undefined;
 
 export interface VideoMergeChoices {
   metadata: VideoMergeMetadata;
@@ -243,13 +265,12 @@ export function buildVideoMergeDiff(
     ...(!unavailableCovers.includes(coverUrl(video)) ? { cover: coverUrl(video) } : {}),
     ...Object.fromEntries(customKeys.map((key) => [`custom:${key}`, video.customFields?.[key] ?? null])),
   });
-  const provenanceOf = (video: Video) =>
-    Object.fromEntries(
-      (video.fieldProvenance ?? []).map((entry) => [
-        entry.fieldKey,
-        metadataServerLabel(entry.sourceKey, metadataServers),
-      ]),
-    );
+  const provenanceOf = (video: Video) => {
+    const labels = provenanceLabels(video, metadataServers);
+    // Stored under either name, while the row is named after the id it chooses.
+    const studio = labels.studio ?? labels.studio_id;
+    return studio ? { ...labels, studioId: studio } : labels;
+  };
   const record = (video: Video, label: string): DiffRecord => ({
     label,
     values: {
@@ -274,7 +295,11 @@ export function buildVideoMergeDiff(
     return typeof value === "string" ? value.trim() !== "" : value != null;
   };
   const combined = (): DiffRecord => {
-    const perVideo = sources.map((video) => ({ video, values: scalarValues(video), provenance: provenanceOf(video) }));
+    const perVideo = sources.map((video) => ({
+      video,
+      values: scalarValues(video),
+      provenance: provenanceOf(video),
+    }));
     const values: Record<string, unknown> = {};
     const provenance: Record<string, string | undefined> = {};
     for (const key of [...Object.keys(scalarLabels), ...customKeys.map((key) => `custom:${key}`)]) {
@@ -351,6 +376,58 @@ export function videoMergeMetadata(selection: DiffSelection, sources: Video[], t
     galleryIds: keys("galleries").map(Number),
     urls: keys("urls"),
     remoteIds: keys("remoteIds").map((key) => chosenRemoteIds.get(key)!),
+  };
+}
+
+/**
+ * Gives the comparison's rows the Tagger review's inputs. An input starts from the side that is selected, and
+ * what is typed in it replaces both. A custom field that neither side has gets a row while it is edited.
+ */
+function withEditing(
+  { fields, source, target }: ReturnType<typeof buildVideoMergeDiff>,
+  selection: DiffSelection,
+  kept: Video,
+  editing: TaggerFieldEditing,
+) {
+  const selected = (key: string) => (selection[key] === "source" ? source : target).values[key];
+  const definitions = new Map((editing.customFields ?? []).map((item) => [customFieldKey(item), item]));
+  const known = new Set(fields.map((field) => field.key));
+  const added = customFieldRows(kept, editing).filter(({ field }) => !known.has(field.key));
+  return {
+    source,
+    target: {
+      ...target,
+      values: { ...target.values, ...Object.fromEntries(added.map(({ field, current }) => [field.key, current])) },
+    },
+    fields: [
+      ...fields.map((field): DiffField => {
+        const editable = EDITABLE_FIELDS.find(({ key }) => (key === "studio" ? "studioId" : key) === field.key);
+        if (editable) {
+          const value = selected(field.key);
+          return {
+            ...field,
+            edit: fieldEdit(
+              kept,
+              editing,
+              editable.key,
+              field.label,
+              editable.key === "studio"
+                ? { studioId: (value as number | null) ?? undefined }
+                : { text: value as string | null },
+            ),
+          };
+        }
+        const definition = definitions.get(field.key);
+        if (!definition) return field;
+        return {
+          ...field,
+          label: definition.label || definition.key,
+          render: customFieldRender(definition),
+          edit: customFieldEdit(kept, editing, definition, selected(field.key) ?? null),
+        };
+      }),
+      ...added.map(({ field }) => field),
+    ],
   };
 }
 
@@ -689,6 +766,8 @@ export function VideoMergeReview({
   onClose,
   onConfirm,
   onFileHandlingChange,
+  initialEdits,
+  onEditsChange,
   titleId = "video-merge-title",
 }: {
   kept: Video;
@@ -711,6 +790,9 @@ export function VideoMergeReview({
   onConfirm: (choices: VideoMergeChoices) => Promise<unknown>;
   /** Lets the owner remember the files decision across a swap, which remounts the review. */
   onFileHandlingChange?: (next: VideoMergeFileHandling) => void;
+  /** Likewise for what the person typed: it describes the result, whichever video is kept. */
+  initialEdits?: TaggerFieldEdits;
+  onEditsChange?: (update: TaggerFieldEditsUpdate) => void;
   titleId?: string;
 }) {
   const sources = useMemo(
@@ -805,14 +887,35 @@ export function VideoMergeReview({
   const [selection, setSelection] = useState(() =>
     defaultDiffSelection(comparison.fields, comparison.source, comparison.target),
   );
-  const summary = useMemo(
-    () => summarizeDiff(comparison.fields, comparison.source, comparison.target, selection),
-    [comparison, selection],
-  );
+  const [edits, setEditsState] = useState(initialEdits);
+  const updateEdits = (update: TaggerFieldEditsUpdate) => {
+    setEditsState(update);
+    onEditsChange?.(update);
+  };
+  const [openEdits, setOpenEdits] = useState<ReadonlySet<string>>(() => new Set());
+  const customFieldDefinitions = useCustomFieldDefinitions("video").data;
+  const editing: TaggerFieldEditing = {
+    edits,
+    open: openEdits,
+    onOpenChange: (key, open) =>
+      setOpenEdits((keys) => new Set(open ? [...keys, key] : [...keys].filter((entry) => entry !== key))),
+    onEdit: (key, value) => updateEdits((current) => withFieldEdit(current, key, value)),
+    customFields: editableCustomFields(customFieldDefinitions),
+    onEditCustomField: (definition, change) =>
+      updateEdits((current) => withCustomFieldEdit(current, definition, change)),
+    idPrefix: "merge",
+  };
+  const invalidEdits = invalidEditMessages(edits);
+  const review = withEditing(comparison, selection, kept, editing);
+  const summary = summarizeDiff(review.fields, review.source, review.target, selection);
   const mutation = useMutation({
     meta: { suppressGlobalError: true },
     mutationFn: () =>
-      onConfirm({ metadata: videoMergeMetadata(selection, sources, kept), fileHandling, primaryFileId }),
+      onConfirm({
+        metadata: { ...videoMergeMetadata(selection, sources, kept), edits: fieldEditsRequest(edits) },
+        fileHandling,
+        primaryFileId,
+      }),
   });
   // Only asked when the copies' files would go: it says which markers would not follow them.
   const assessment = useQuery({
@@ -831,14 +934,16 @@ export function VideoMergeReview({
   // Until the check answers, a click could merge before the warning appears.
   const awaitingAssessment = fileHandling.mode === "remove" && assessment.isPending;
   const incoming = comparison.source;
+  const statusOf = (field: DiffField) => scalarStatus(field, review.source, review.target);
   const pick = (key: string) => (selection[key] === "source" ? incoming.values[key] : comparison.target.values[key]);
-  const resultTitle = pick("title") as string | null;
+  const resultTitle = edits?.title ?? (pick("title") as string | null);
   const resultStudioId = pick("studioId") as number | null;
-  const resultStudio =
-    resultStudioId == null
+  const resultStudio = hasFieldEdit(edits, "studio")
+    ? (edits?.studio?.name ?? null)
+    : resultStudioId == null
       ? null
       : ([kept, ...sources].find((video) => video.studioId === resultStudioId)?.studioName ?? "Studio");
-  const resultDate = pick("date") as string | null;
+  const resultDate = edits?.date ?? (pick("date") as string | null);
   const performerCount = (selection.performers as string[]).length;
   const removedFiles = sources.reduce((sum, video) => sum + video.files.length, 0);
   const remove = fileHandling.mode === "remove";
@@ -859,6 +964,7 @@ export function VideoMergeReview({
   });
   const keptTimelines = remove ? timelineWarnings(sources, assessments) : [];
   const dotClass: Record<string, string> = {
+    edited: "bg-accent",
     filled: "bg-green-400",
     listAdded: "bg-green-400",
     taken: "bg-amber-400",
@@ -984,7 +1090,17 @@ export function VideoMergeReview({
             onPrimaryFileChange={setPrimaryFileId}
           />
           <section aria-label="Fields" className="min-w-0">
-            <MetadataDiff {...comparison} value={selection} onChange={setSelection} disabled={mutation.isPending} />
+            <MetadataDiff {...review} value={selection} onChange={setSelection} disabled={mutation.isPending} />
+            <div className="mt-3 flex sm:justify-end">
+              <EditAnotherField
+                video={kept}
+                shown={review.fields
+                  .filter((field) => field.edit?.editor || !["identical", "unavailable"].includes(statusOf(field)))
+                  .map((field) => (field.key === "studioId" ? { ...field, key: "studio" } : field))}
+                editing={editing}
+                disabled={mutation.isPending}
+              />
+            </div>
           </section>
         </div>
         <div className="lg:hidden">
@@ -1006,6 +1122,11 @@ export function VideoMergeReview({
             {getApiValidationFailureDetail(mutation.error)}
           </p>
         )}
+        {invalidEdits.length > 0 && (
+          <p role="alert" className="text-sm text-amber-300">
+            {invalidEdits.join(" ")}
+          </p>
+        )}
         <div className="flex flex-wrap items-center gap-3">
           <p className="inline-flex items-center gap-1.5 text-xs text-secondary">
             <Info className="h-3.5 w-3.5" />
@@ -1021,7 +1142,7 @@ export function VideoMergeReview({
               Back
             </button>
             <button
-              disabled={mutation.isPending || awaitingAssessment}
+              disabled={mutation.isPending || awaitingAssessment || invalidEdits.length > 0}
               onClick={() => mutation.mutate()}
               className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-50 ${
                 remove && fileHandling.deleteFiles ? "bg-red-600 hover:bg-red-500" : "bg-accent hover:bg-accent-hover"

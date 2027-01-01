@@ -15,6 +15,14 @@ public sealed class NetVipsCodecTests
 {
     private static readonly IImageCodec Codec = new NetVipsCodec();
 
+    [Fact]
+    public void EachImageIsProcessedOnOneThread()
+    {
+        Codec.Identify(new MemoryStream(TestImages.Png(4, 4)));
+
+        Assert.Equal(1, NetVips.NetVips.Concurrency);
+    }
+
     // ---- Geometry ----
 
     /// <summary>Sizes ImageSharp's ResizeMode.Max produced, recorded before it was removed.</summary>
@@ -153,6 +161,47 @@ public sealed class NetVipsCodecTests
         using var stream = new MemoryStream(prefixed, writable: false) { Position = 5 };
 
         Assert.Equal(source.Pixels, Codec.DecodePixels<Rgba32>(stream).Pixels);
+    }
+
+    [Fact]
+    public async Task LoadAsync_CopiesAFileIntoManagedMemoryOnlyOnce()
+    {
+        // Incompressible, so the file is large enough to outweigh everything else that is allocated.
+        var data = TestImages.Encode(Noise(1024, 1024), "png");
+        using var stream = new FileLikeStream(data);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        using var image = await Codec.LoadAsync(stream, cancellationToken: TestContext.Current.CancellationToken);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal((1024, 1024), (image.Width, image.Height));
+        Assert.InRange(allocated, data.Length, data.Length * 5L / 4);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task LoadAsync_ReadsFromTheStreamPosition_InShortReads(bool canSeek)
+    {
+        var source = Noise(40, 30);
+        var png = TestImages.Encode(source, "png");
+        using var stream = new FileLikeStream([1, 2, 3, 4, 5, .. png], canSeek, maxRead: 700);
+        stream.ReadExactly(new byte[5]);
+
+        using var image = await Codec.LoadAsync(stream, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(source.Pixels, Codec.DecodePixels<Rgba32>(new MemoryStream(await SaveAsync(image, ImageOutput.Png))).Pixels);
+    }
+
+    [Fact]
+    public async Task LoadAsync_AcceptsAFileThatGotShorterAfterItWasOpened()
+    {
+        var png = TestImages.Encode(Noise(40, 30), "png");
+        using var stream = new FileLikeStream(png, reportedLength: png.Length + 5000);
+
+        using var image = await Codec.LoadAsync(stream, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal((40, 30), (image.Width, image.Height));
     }
 
     [Fact]
@@ -569,6 +618,55 @@ public sealed class NetVipsCodecTests
             }
         }
         return file;
+    }
+
+    private static PixelBuffer<Rgba32> Noise(int width, int height)
+    {
+        var random = new Random(1);
+        var pixels = new PixelBuffer<Rgba32>(width, height);
+        for (var i = 0; i < pixels.Pixels.Length; i++)
+            pixels.Pixels[i] = new Rgba32((byte)random.Next(256), (byte)random.Next(256), (byte)random.Next(256), 255);
+        return pixels;
+    }
+
+    /// <summary>
+    /// A stream that is not a <see cref="MemoryStream"/>, as an opened file is not. Its reads complete
+    /// synchronously, so a test can count what the caller allocates on its own thread.
+    /// </summary>
+    private sealed class FileLikeStream(byte[] data, bool canSeek = true, int maxRead = int.MaxValue, long? reportedLength = null) : Stream
+    {
+        private int _position;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => canSeek;
+        public override bool CanWrite => false;
+        public override long Length => canSeek ? reportedLength ?? data.Length : throw new NotSupportedException();
+        public override long Position
+        {
+            get => canSeek ? _position : throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(Span<byte> buffer)
+        {
+            var count = Math.Min(Math.Min(buffer.Length, maxRead), data.Length - _position);
+            data.AsSpan(_position, count).CopyTo(buffer);
+            _position += count;
+            return count;
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return new ValueTask<int>(Read(buffer.Span));
+        }
+
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private static byte[] RleBitmap(byte[] rle, Rgba32[] palette, int width, int height)

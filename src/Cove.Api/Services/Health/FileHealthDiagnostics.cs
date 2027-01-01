@@ -217,14 +217,17 @@ public sealed class FileHealthDiagnostics(CoveContext db, IScanFileValidator val
                         : $"The file ends {remaining} byte(s) into what would be another box header.";
                 break;
             }
+            var headerLength = (int)Math.Min(header.Length, remaining);
             stream.Position = offset;
-            await stream.ReadExactlyAsync(header.AsMemory(0, 8), ct);
+            await stream.ReadExactlyAsync(header.AsMemory(0, headerLength), ct);
             var size32 = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan(0, 4));
             var type = BoxType(header.AsSpan(4, 4));
-            if (complete && !IsPrintable(type))
+            var tail = complete ? ScanFileValidator.ClassifyIsoBmffTail(header.AsSpan(0, headerLength)) : ScanFileValidator.IsoBmffTail.Box;
+            if (tail != ScanFileValidator.IsoBmffTail.Box)
             {
                 trailing = remaining;
-                summary = $"The movie is complete; the last {N(remaining)} bytes after it are not a box, which Cove accepts.";
+                var what = tail == ScanFileValidator.IsoBmffTail.XmpText ? "XMP metadata text" : "not a box";
+                summary = $"The movie is complete; the last {N(remaining)} bytes after it are {what}, which Cove accepts.";
                 break;
             }
             var headerSize = 8;
@@ -238,7 +241,6 @@ public sealed class FileHealthDiagnostics(CoveContext db, IScanFileValidator val
                     summary = "The file ends inside an extended box header.";
                     break;
                 }
-                await stream.ReadExactlyAsync(header.AsMemory(8, 8), ct);
                 var size64 = BinaryPrimitives.ReadUInt64BigEndian(header.AsSpan(8, 8));
                 headerSize = 16;
                 if (size64 > long.MaxValue)
@@ -306,8 +308,6 @@ public sealed class FileHealthDiagnostics(CoveContext db, IScanFileValidator val
                 return "0x" + Convert.ToHexString(bytes);
         return Encoding.Latin1.GetString(bytes);
     }
-
-    private static bool IsPrintable(string type) => !type.StartsWith("0x", StringComparison.Ordinal);
 
     private async Task<(FileHealthFfprobeReading? Reading, string? Version)> ReadFfprobeAsync(string path, PathRedactor redactor, CancellationToken ct)
     {

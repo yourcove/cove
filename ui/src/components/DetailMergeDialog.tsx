@@ -1,6 +1,7 @@
+import { useOverlayFocus } from "../hooks/useOverlayFocus";
 import { QueryKey, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { GitMerge, Loader2, Search, X } from "lucide-react";
-import { useId, useMemo, useState, type ReactNode } from "react";
+import { useRef, useId, useMemo, useState, type ReactNode } from "react";
 import { MAX_REVIEWED_ITEMS } from "./MergeDialog";
 import { LoadedImage } from "./LoadedImage";
 import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
@@ -47,6 +48,8 @@ export function DetailMergeDialog({
   const [direction, setDirection] = useState<"intoCurrent" | "intoOther">("intoCurrent");
 
   useBodyScrollLock(open);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useOverlayFocus(open && !review, panelRef, onClose);
   const titleId = useId();
 
   // Clear the dialog when it closes so the next open starts fresh.
@@ -106,6 +109,8 @@ export function DetailMergeDialog({
     <div className="fixed inset-0 z-[110] flex items-center justify-center px-4">
       <div className="absolute inset-0 bg-black/70" onClick={onClose} />
       <div
+        ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -122,7 +127,11 @@ export function DetailMergeDialog({
                 : `Keep this ${entityType} and merge other matching entries into it, then remove them.`}
             </p>
           </div>
-          <button onClick={onClose} className="rounded p-1 text-secondary hover:bg-surface hover:text-foreground">
+          <button
+            aria-label="Close merge dialog"
+            onClick={onClose}
+            className="rounded p-1 text-secondary hover:bg-surface hover:text-foreground"
+          >
             <X className="h-5 w-5" />
           </button>
         </div>

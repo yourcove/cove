@@ -1,7 +1,8 @@
 import { useState, useMemo, useCallback, useEffect, useRef, lazy, Suspense } from "react";
 import { useEntityTags } from "../hooks/useEntityTags";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { entityEngagement, images } from "../api/client";
+import { useEntityEngagement } from "../hooks/useEntityEngagement";
+import { useQuery } from "@tanstack/react-query";
+import { images } from "../api/client";
 import type { EntityEngagement, FindFilter, Image, ImageFilterCriteria } from "../api/types";
 import { ListPage, type DisplayMode } from "../components/ListPage";
 import {
@@ -27,6 +28,7 @@ import { useAuth } from "../auth/AuthContext";
 import { canReadEntity, canWriteEntity } from "../auth/visibility";
 import { getImageDisplayTitle } from "../utils/imageDisplay";
 import { useWallColumns } from "../hooks/useWallColumns";
+import { splitFilterExpression } from "../utils/filterExpressionTree";
 import { withSeededRandomSort } from "../utils/seededRandomSort";
 import { WallMediaCard } from "../components/WallMediaCard";
 import {
@@ -41,7 +43,7 @@ import {
   getFeedMediaStyle,
 } from "../components/FeedCardFrame";
 import { NarrativeText } from "../components/NarrativeText";
-import { BookmarkButton } from "../components/BookmarkButton";
+import { CardBookmarkButton } from "../components/CardBookmarkButton";
 import { ScraperEntityTagger } from "../components/ScraperEntityTagger";
 import { RelatedEntityListView } from "../components/RelatedEntityListView";
 import { VirtualizedInfiniteList } from "../components/VirtualizedInfiniteList";
@@ -49,6 +51,7 @@ import { VirtualizedEntityGrid, VirtualizedWallColumns } from "../components/Vir
 import { useAppConfig } from "../state/AppConfigContext";
 import { IMAGE_MULTI_SORT_KEYS, IMAGE_SORT_OPTIONS } from "../components/imageSortOptions";
 import { usePaginatedImageLightbox } from "../hooks/usePaginatedImageLightbox";
+import { imagePreviewShortcut } from "../keyboard/resultNavigation";
 import { MediaAggregateMetadata } from "../components/MediaAggregateMetadata";
 
 const Lightbox = lazy(() => import("../components/Lightbox").then((module) => ({ default: module.Lightbox })));
@@ -110,6 +113,11 @@ export function ImagesPage({ onNavigate }: Props) {
   const canEngageImage = canReadEntity("image", hasPermission) && (user?.kind === "user" || user?.kind === "system");
 
   const hasObjectFilter = Object.keys(objectFilter).length > 0;
+  // The conditions as the API takes them: the combined ones travel next to the object filter, not inside it.
+  const filterConditions = useMemo(
+    () => (hasObjectFilter ? splitFilterExpression(objectFilter as ImageFilterCriteria) : {}),
+    [hasObjectFilter, objectFilter],
+  );
   const visualSearchActive = visualSimilarityAvailable && searchMode === "visual" && Boolean(filter.q?.trim());
   const infinitePageSize = filter.perPage === 0 || displayMode === "feed";
   const defaultInfiniteChunkSize =
@@ -234,19 +242,40 @@ export function ImagesPage({ onNavigate }: Props) {
     [defaultState.filter.perPage, filter, setDisplayMode, setFilter],
   );
 
+  // The aggregate request counts the matches once per filter. The pages then skip their own count, which
+  // reads every matching image again for each page. If the aggregate fails, the pages count again so paging
+  // still works without it.
+  const aggregateFilter = useMemo(() => ({ q: filter.q, page: 1, perPage: 0 }), [filter.q]);
+  const {
+    data: filteredAggregate,
+    isLoading: filteredAggregateLoading,
+    isError: filteredAggregateFailed,
+  } = useQuery({
+    queryKey: ["images", "aggregate", aggregateFilter, objectFilter],
+    queryFn: () =>
+      images.aggregate({
+        findFilter: aggregateFilter,
+        ...filterConditions,
+      }),
+    enabled: !visualSearchActive,
+  });
+  // A total the aggregate already delivered stays in use if a later refetch of it fails.
+  const countFromAggregate = !visualSearchActive && (filteredAggregate !== undefined || !filteredAggregateFailed);
+
   const queryImagesPage = useCallback(
-    (nextFilter: FindFilter) => {
+    (requestedFilter: FindFilter) => {
+      const nextFilter = countFromAggregate ? { ...requestedFilter, skipCount: true } : requestedFilter;
       if (visualSearchActive) {
         return visualSimilarity.searchImages({
           findFilter: nextFilter,
-          objectFilter: hasObjectFilter ? (objectFilter as ImageFilterCriteria) : undefined,
+          ...filterConditions,
         });
       }
       return hasObjectFilter
-        ? images.findFiltered({ findFilter: nextFilter, objectFilter: objectFilter as ImageFilterCriteria })
+        ? images.findFiltered({ findFilter: nextFilter, ...filterConditions })
         : images.find(nextFilter);
     },
-    [hasObjectFilter, objectFilter, visualSearchActive, visualSimilarity],
+    [countFromAggregate, filterConditions, hasObjectFilter, visualSearchActive, visualSimilarity],
   );
 
   const listData = useInfiniteListData<Image>({
@@ -254,7 +283,10 @@ export function ImagesPage({ onNavigate }: Props) {
     filter,
     chunkSize: infiniteChunkSize,
     queryPage: queryImagesPage,
+    separateTotal: countFromAggregate ? { count: filteredAggregate?.count } : undefined,
   });
+  // Paged lists wait for a total before paging by it; infinite scroll follows full pages.
+  const totalCountPending = !infinitePageSize && listData.totalCountUnknown;
 
   const items = listData.items;
   const totalCount = listData.totalCount;
@@ -285,16 +317,6 @@ export function ImagesPage({ onNavigate }: Props) {
     resetKey: selectionResetKey,
   });
   const selecting = selectedIds.size > 0;
-  const aggregateFilter = useMemo(() => ({ q: filter.q, page: 1, perPage: 0 }), [filter.q]);
-  const { data: filteredAggregate, isLoading: filteredAggregateLoading } = useQuery({
-    queryKey: ["images", "aggregate", aggregateFilter, objectFilter],
-    queryFn: () =>
-      images.aggregate({
-        findFilter: aggregateFilter,
-        objectFilter: hasObjectFilter ? (objectFilter as ImageFilterCriteria) : undefined,
-      }),
-    enabled: !visualSearchActive,
-  });
   const selectedIdList = useMemo(() => [...selectedIds].map(Number).sort((left, right) => left - right), [selectedIds]);
   const { data: selectedAggregate, isLoading: selectedAggregateLoading } = useQuery({
     queryKey: ["images", "aggregate", "selection", selectedIdList],
@@ -317,7 +339,7 @@ export function ImagesPage({ onNavigate }: Props) {
   const imageLightbox = usePaginatedImageLightbox({
     items,
     filter,
-    totalCount,
+    totalCount: listData.totalCountUnknown ? undefined : totalCount,
     infinitePageSize,
     queryPage: queryImagesPage,
     toLightboxImage,
@@ -349,14 +371,14 @@ export function ImagesPage({ onNavigate }: Props) {
         : (
             await images.findIds({
               findFilter: filter,
-              objectFilter: hasObjectFilter ? (objectFilter as ImageFilterCriteria) : undefined,
+              ...filterConditions,
             })
           ).ids;
       selectIds(ids);
     } finally {
       setSelectAllMatchingPending(false);
     }
-  }, [filter, hasObjectFilter, listData, objectFilter, selectIds, visualSearchActive]);
+  }, [filter, filterConditions, listData, selectIds, visualSearchActive]);
 
   return (
     <>
@@ -377,12 +399,14 @@ export function ImagesPage({ onNavigate }: Props) {
             <MediaAggregateMetadata fileSize={filteredAggregate?.fileSize} loading={false} />
           ) : undefined
         }
-        summaryLoading={!visualSearchActive && filteredAggregateLoading}
+        summaryLoading={totalCountPending || (!visualSearchActive && filteredAggregateLoading)}
         pageKey="images"
         filterMode="images"
         filter={filter}
         onFilterChange={handleFilterChange}
         totalCount={totalCount}
+        totalCountPending={totalCountPending}
+        totalCountIsLowerBound={infinitePageSize && listData.totalCountUnknown}
         isLoading={loading}
         error={listData.loadError}
         onRetry={() => {
@@ -405,6 +429,18 @@ export function ImagesPage({ onNavigate }: Props) {
         allowInfinitePageSize
         onNew={canWriteImage ? () => setShowCreate(true) : undefined}
         criteriaDefinitions={IMAGE_CRITERIA}
+        supportsFilterExpressions
+        previewCount={
+          visualSearchActive
+            ? undefined
+            : async (draft, signal) => {
+                const result = await images.findFiltered(
+                  { findFilter: { page: 1, perPage: 0, q: filter.q }, ...splitFilterExpression(draft) },
+                  signal,
+                );
+                return result.totalCount;
+              }
+        }
         objectFilter={objectFilter}
         onObjectFilterChange={setObjectFilter}
         wallColumnCount={wallColumnCount}
@@ -444,6 +480,7 @@ export function ImagesPage({ onNavigate }: Props) {
               renderItem={({ item: img }) => (
                 <ImageFeedCard
                   image={img}
+                  onPreview={() => imageLightbox.openImage(img.id)}
                   engagement={engagementById.get(img.id)}
                   onNavigate={onNavigate}
                   canEngage={canEngageImage}
@@ -470,6 +507,7 @@ export function ImagesPage({ onNavigate }: Props) {
         ) : displayMode === "list" ? (
           <RelatedEntityListView
             entityType="images"
+            onImagePreview={(image) => imageLightbox.openImage(image.id)}
             items={items}
             displayMode="list"
             selectedIds={selectedIds}
@@ -502,20 +540,7 @@ export function ImagesPage({ onNavigate }: Props) {
                   }
                   onNavigate({ page: "image", id: img.id });
                 }}
-                onPreview={(toggleOptions) => {
-                  if (selecting) {
-                    toggle(img.id, toggleOptions);
-                    return;
-                  }
-                  imageLightbox.openImage(img.id);
-                }}
-                onDetails={() => {
-                  if (selecting) {
-                    toggle(img.id);
-                    return;
-                  }
-                  onNavigate({ page: "image", id: img.id });
-                }}
+                onPreview={() => imageLightbox.openImage(img.id)}
                 onNavigate={onNavigate}
                 selected={selectedIds.has(img.id)}
                 onSelect={(toggleOptions) => toggle(img.id, toggleOptions)}
@@ -537,6 +562,7 @@ export function ImagesPage({ onNavigate }: Props) {
             renderItem={(img) => (
               <ImageWallCard
                 image={img}
+                onPreview={() => imageLightbox.openImage(img.id)}
                 onClick={(toggleOptions) =>
                   selecting ? toggle(img.id, toggleOptions) : onNavigate({ page: "image", id: img.id })
                 }
@@ -572,6 +598,7 @@ export function ImagesPage({ onNavigate }: Props) {
 
 function ImageFeedCard({
   image,
+  onPreview,
   engagement,
   onNavigate,
   canEngage,
@@ -580,6 +607,7 @@ function ImageFeedCard({
   selecting,
 }: {
   image: Image;
+  onPreview: () => void;
   engagement?: EntityEngagement;
   onNavigate: (route: any) => void;
   canEngage: boolean;
@@ -596,16 +624,11 @@ function ImageFeedCard({
   const mediaIsPortrait = Boolean(mediaStyle);
   const likeCount = engagement?.likeCount ?? 0;
   const visitCount = engagement?.pageVisitCount ?? 0;
-  const queryClient = useQueryClient();
-  const ratingMut = useMutation({
-    mutationFn: (value: number | undefined) =>
-      entityEngagement.setRating("image", image.id, { value: value ?? null, aspect: "overall" }),
-    onSuccess: (nextEngagement) => {
-      queryClient.setQueryData(["engagement", "image", image.id], nextEngagement);
-      queryClient.invalidateQueries({ queryKey: ["engagement", "image", "batch"] });
-    },
-  });
-  const ratingValue = ratingMut.data?.rating ?? engagement?.rating;
+  const {
+    rating: ratingValue,
+    setRating,
+    ratingPending,
+  } = useEntityEngagement("image", image.id, { enabled: false, fallbackRating: engagement?.rating });
   const openOrSelect = (toggleOptions?: MultiSelectToggleOptions) => {
     if (selecting) {
       onSelect?.(toggleOptions);
@@ -621,18 +644,12 @@ function ImageFeedCard({
       <RouteCardLinkOverlay
         route={{ page: "image", id: image.id }}
         onClick={openOrSelect}
+        onPreview={onPreview}
         label={`Open image ${displayTitle}`}
         disabled={selecting}
         selectionSafeZone
       />
-      {!selecting && (
-        <BookmarkButton
-          hostType="image"
-          hostId={image.id}
-          compact
-          className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
-        />
-      )}
+      {!selecting && <CardBookmarkButton hostType="image" hostId={image.id} />}
     </>
   );
 
@@ -650,12 +667,7 @@ function ImageFeedCard({
       }
       headerActions={
         <>
-          <FeedInlineRating
-            value={ratingValue}
-            onChange={(value) => ratingMut.mutate(value)}
-            readOnly={!canEngage}
-            pending={ratingMut.isPending}
-          />
+          <FeedInlineRating value={ratingValue} onChange={setRating} readOnly={!canEngage} pending={ratingPending} />
           <FeedActionPill>
             <ThumbsUp className={["h-3.5 w-3.5", likeCount > 0 ? "fill-accent text-accent" : ""].join(" ")} />
             {likeCount}
@@ -712,6 +724,7 @@ function ImageFeedCard({
       title={
         <button
           type="button"
+          {...imagePreviewShortcut(selecting ? undefined : onPreview)}
           onClick={(event) => {
             event.stopPropagation();
             openOrSelect(toggleOptionsFromEvent(event));
@@ -760,12 +773,14 @@ function ImageFeedCard({
 
 function ImageWallCard({
   image,
+  onPreview,
   onClick,
   selected,
   selecting,
   onSelect,
 }: {
   image: Image;
+  onPreview: () => void;
   onClick: BoundMultiSelectToggleHandler;
   selected?: boolean;
   selecting?: boolean;
@@ -787,18 +802,12 @@ function ImageWallCard({
       <RouteCardLinkOverlay
         route={{ page: "image", id: image.id }}
         onClick={onClick}
+        onPreview={onPreview}
         label={`Open image ${displayTitle}`}
         disabled={selecting}
         selectionSafeZone
       />
-      {!selecting && (
-        <BookmarkButton
-          hostType="image"
-          hostId={image.id}
-          compact
-          className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
-        />
-      )}
+      {!selecting && <CardBookmarkButton hostType="image" hostId={image.id} />}
     </WallMediaCard>
   );
 }

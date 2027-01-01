@@ -58,6 +58,9 @@ public class StudiosController(IStudioRepository studioRepo, MetadataServerServi
     {
         var findFilter = req.FindFilter ?? new FindFilter();
         var filter = req.ObjectFilter ?? new StudioFilter();
+        if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
+            return BadRequest(new { message = expressionError });
+        filter.Expression = req.FilterExpression;
         var (items, totalCount) = await studioRepo.FindAsync(filter, findFilter, ct);
         var usageCountsByStudioId = await LoadStudioUsageCountsAsync(items.Select(item => item.Id), ct);
         var dtos = await MapListToDtos(items, usageCountsByStudioId, ct);
@@ -240,6 +243,11 @@ public class StudiosController(IStudioRepository studioRepo, MetadataServerServi
     [RequiresEntityAccess(EntityKinds.Studio, Permissions.StudiosWrite, ActionArgumentName = "dto", PropertyName = "Ids")]
     public async Task<IActionResult> BulkUpdate([FromBody] BulkStudioUpdateDto dto, CancellationToken ct)
     {
+        // Save for Later belongs to the current user. Refuse it before anything else in the request is written.
+        var bookmarkUserId = 0;
+        if (dto.SaveForLater.HasValue && !BulkBookmarks.TryGetUserId(principalAccessor?.Current, AffinityHostType.Studio, out bookmarkUserId))
+            return Forbid();
+
         var studios = await db.Studios
             .Include(s => s.StudioTags)
             .Where(s => dto.Ids.Contains(s.Id))
@@ -268,6 +276,8 @@ public class StudiosController(IStudioRepository studioRepo, MetadataServerServi
             foreach (var studio in studios)
                 await engagementService.SetFavoriteAsync(AffinityHostType.Studio, studio.Id, dto.Favorite.Value, ct);
         }
+        if (dto.SaveForLater is bool saveForLater)
+            await BulkBookmarks.SetAsync(db, bookmarkUserId, AffinityHostType.Studio, studios.Select(item => item.Id), saveForLater, ct);
         return Ok(new BulkUpdateResult(studios.Select(studio => studio.Id).ToList()));
     }
 

@@ -13,6 +13,22 @@ public class CoveConfiguration
     public string? FfprobePath { get; set; }
     public string Host { get; set; } = "0.0.0.0";
     public int Port { get; set; } = 5073;
+
+    public const int DefaultRequestTimeoutSeconds = 15;
+    public const int MaxRequestTimeoutSeconds = 3600;
+
+    /// <summary>
+    /// How long the browser waits for a normal request, in seconds; 0 means no limit. Any other value is moved
+    /// into the range from the default to <see cref="MaxRequestTimeoutSeconds"/>. The database keeps its own limit.
+    /// </summary>
+    public int RequestTimeoutSeconds
+    {
+        get => _requestTimeoutSeconds;
+        set => _requestTimeoutSeconds = value == 0 ? 0 : Math.Clamp(value, DefaultRequestTimeoutSeconds, MaxRequestTimeoutSeconds);
+    }
+
+    private int _requestTimeoutSeconds = DefaultRequestTimeoutSeconds;
+
     // Default for a fresh install: leave ~3 logical processors free for the UI and the
     // rest of the system, and use the rest. On a typical 8-core/16-thread machine that
     // is 13; floored at 1 so low-core machines still work. Users can override this.
@@ -31,6 +47,12 @@ public class CoveConfiguration
     // file of that existing entity rather than creating a separate one. Only matches byte-identical files;
     // disable to force every new path to be treated as a brand-new entity.
     public bool EnableMoveDetection { get; set; } = true;
+    /// <summary>
+    /// Whether a scan reads the technical details of an unchanged video again when a new release reads more of
+    /// them or reads them better. A very large library can turn this off. The videos keep the version of their
+    /// details, so they catch up at the first scan after it is turned on again.
+    /// </summary>
+    public bool UpdateVideoDetailsAfterUpgrade { get; set; } = true;
     public List<string> VideoExtensions { get; set; } = [".m4v", ".mp4", ".mov", ".wmv", ".avi", ".mpg", ".mpeg", ".rmvb", ".rm", ".flv", ".asf", ".mkv", ".webm", ".f4v"];
     public List<string> ImageExtensions { get; set; } = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif"];
     public List<string> GalleryExtensions { get; set; } = [".zip", ".cbz"];
@@ -368,6 +390,7 @@ public class IdentifyDefaultsConfig
     public bool CreateTags { get; set; } = true;
     public bool CreatePerformers { get; set; } = true;
     public bool CreateStudios { get; set; } = true;
+    public bool MarkOrganized { get; set; }
     // The confidence, in percent, a candidate must reach before a research run applies it without a
     // person looking. One number replaces the three guards below.
     public int AutoApplyMinConfidence { get; set; } = 95;
@@ -420,6 +443,9 @@ public class MetadataServerInstance
     public string ApiKey { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public int MaxRequestsPerMinute { get; set; } = 240;
+
+    /// <summary>The User-Agent sent to this server; empty sends Cove's own.</summary>
+    public string UserAgent { get; set; } = string.Empty;
 }
 
 public static class CoveDefaultPaths

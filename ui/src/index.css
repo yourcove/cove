@@ -362,15 +362,8 @@ select {
   overflow: hidden;
 }
 
-.saved-filter-menu-panel {
-  width: max-content;
-  min-width: min(14rem, calc(100vw - 1rem));
-  max-width: min(32rem, calc(100vw - 1rem));
-}
-
 .saved-filter-name {
   min-width: 0;
-  max-width: 26rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2915,4 +2908,45 @@ html[data-component-style*="animated"] :is(button, a, [role="button"]).bg-accent
   html[data-layout*="detail-tabs"] .media-detail-layout-tabs-row button[aria-selected="true"] {
     background: color-mix(in srgb, var(--color-accent) 8%, transparent);
   }
+}
+
+/* Bypass long navigation and toolbars without consuming space in the pointer layout. */
+.keyboard-skip {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 200;
+  padding: 0.5rem 1rem;
+  border-radius: 0.5rem;
+  background: var(--color-surface);
+  color: var(--color-foreground);
+  transform: translateY(-200%);
+}
+.keyboard-skip:focus {
+  transform: none;
+}
+
+:where(button, a[href], [role="button"], [role="tab"], [role="menuitem"]):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+/* Overlay links are clipped around the corner controls. Outline the whole result instead. */
+[data-result-item]:has(:is([data-result-open], [data-result-select]):focus-visible) {
+  outline: 3px solid var(--color-accent);
+  outline-offset: -3px;
+}
+[data-result-item] [data-result-open]:focus-visible {
+  outline: none;
+}
+[data-result-item],
+[data-result-item] :focus-visible {
+  scroll-margin-block: min(28vh, 12rem) min(15vh, 6rem);
+}
+
+/* Only the card showing the original needs to paint outside the grid cell. */
+.video-card:has(.original-video-preview) {
+  contain: layout style !important;
+  overflow: visible !important;
+  z-index: 40;
 }

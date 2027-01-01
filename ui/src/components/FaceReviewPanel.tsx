@@ -23,6 +23,7 @@ import { DetailListToolbar, DetailListPagination } from "./DetailListToolbar";
 import { ListQueryState } from "./ListQueryState";
 import { FACE_PATH_CRITERION, FACE_PATH_MODIFIERS } from "./faceFilterCriteria";
 import { FaceMatchesView, isReviewCandidate, type FaceReviewTarget } from "./FaceMatchesView";
+import { markPerformerListsStale } from "./performerListInvalidation";
 
 const categories = {
   ready: {
@@ -86,7 +87,7 @@ export function FaceReviewPanel({
   onBusyChange?: (busy: boolean) => void;
 }) {
   const client = useQueryClient();
-  const { canGroupSuggestions, canReviewHeldFaces } = useFaceCapabilities();
+  const { canGroupSuggestions, canReviewHeldFaces, isSettled: capabilitiesSettled } = useFaceCapabilities();
   const [evidenceFace, setEvidenceFace] = useState<FaceReviewCandidate | null>(null);
   const list = useDetailListUrlState<"grid" | "list">({
     stateKey: "review",
@@ -101,12 +102,18 @@ export function FaceReviewPanel({
   // Old links to individual checks open the combined review.
   const issues = ["issues", "assignments", "held", "conflicts"].includes(list.searchMode);
   const requested = issues ? "conflicts" : (legacyModes[list.searchMode] ?? (list.searchMode as FaceReviewCategory));
+  // Only Ready to link depends on the provider. Loading a group before the provider is known could run a slow
+  // comparison for a group that is then replaced.
+  const waitingForCapabilities = requested === "ready" && !capabilitiesSettled;
   // Without a provider that can compare evidence nothing is Ready to link; every suggestion needs a look.
-  const category: FaceReviewCategory = requested === "ready" && !canGroupSuggestions ? "review" : requested;
+  const category: FaceReviewCategory =
+    requested === "ready" && capabilitiesSettled && !canGroupSuggestions ? "review" : requested;
   const mode = categories[category];
   // Needs a look holds faces the provider's evidence flagged, so each is picked on its own. Without such a
-  // provider it is simply every suggestion, which can be selected in bulk as before; linking rechecks each.
-  const individualOnly = category === "conflicts" || (category === "review" && canGroupSuggestions);
+  // provider it is simply every suggestion, which can be selected in bulk as before; linking rechecks each. Until
+  // the provider is known the faces may be flagged ones, so bulk selection waits.
+  const individualOnly =
+    category === "conflicts" || (category === "review" && (canGroupSuggestions || !capabilitiesSettled));
   const { filter, setFilter } = list;
   const pathFilter = list.objectFilter.pathCriterion as Partial<StringCriterion> | undefined;
   const path = typeof pathFilter?.value === "string" ? pathFilter.value.trim() || undefined : undefined;
@@ -116,18 +123,24 @@ export function FaceReviewPanel({
   const query = useDetailListQuery<FaceReviewCandidate>({
     queryKey: ["faces", "review", performerId, category, path, pathModifier],
     filter,
-    queryFn: ({ page, perPage, sort, direction, q }) =>
-      faces.review(performerId, {
-        category,
-        page,
-        perPage,
-        // A sort another group offered falls back to this group's own.
-        sort: sort && sortAvailable(category, sort) ? sort : mode.sort,
-        direction,
-        q: q?.trim() || undefined,
-        path,
-        pathModifier,
-      }),
+    enabled: !waitingForCapabilities,
+    queryFn: ({ page, perPage, sort, direction, q }, context) =>
+      faces.review(
+        performerId,
+        {
+          category,
+          page,
+          perPage,
+          // A sort another group offered falls back to this group's own.
+          sort: sort && sortAvailable(category, sort) ? sort : mode.sort,
+          direction,
+          q: q?.trim() || undefined,
+          path,
+          pathModifier,
+        },
+        // A comparison can run for minutes, so leaving the group or the review stops it.
+        { signal: context?.signal },
+      ),
   });
   const { items, totalCount } = query.data;
   const selection = useReviewSelection(
@@ -151,6 +164,7 @@ export function FaceReviewPanel({
       for (const id of [...request.faceIds, ...(request.rejectFaceIds ?? []), ...(request.overrideRejectFaceIds ?? [])])
         void client.invalidateQueries({ queryKey: ["face", id] });
       void client.invalidateQueries({ queryKey: ["performer", performerId] });
+      markPerformerListsStale(client);
       await client.invalidateQueries({
         predicate: (q) => q.queryKey[0] === "faces" || (q.queryKey[0] === "face" && q.queryKey[2] === "similar"),
       });
@@ -340,13 +354,16 @@ export function FaceReviewPanel({
           </button>
         </div>
       </div>
-      {issues ? (
+      {waitingForCapabilities ? (
+        <p className="text-sm text-secondary">Loading faces for review...</p>
+      ) : issues ? (
         <div className="space-y-4">
           {canGroupSuggestions && (
             <AssignmentReview
               initiallyOpen={list.searchMode === "assignments"}
               key={performerId}
               performerId={performerId}
+              onNavigate={onNavigate}
             />
           )}
           {canReviewHeldFaces && (

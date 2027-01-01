@@ -223,6 +223,7 @@ public class ThumbnailService(
         DeleteFilesByPattern(Path.Combine(LegacySegmentPreviewDir, bucket), $"{videoId}_t*.webp");
         DeleteFileIfExists(GetVrCardPath(videoId));
         DeleteFileIfExists(GetVrPreviewPath(videoId));
+        DeleteFilesByPattern(Path.Combine(config.GeneratedPath, SubtitleTrackService.DirectoryName), $"{videoId}_*.vtt");
         return Task.CompletedTask;
     }
 
@@ -831,17 +832,32 @@ public class ThumbnailService(
             || (trimmed.StartsWith("<?xml", StringComparison.OrdinalIgnoreCase) && trimmed.Contains("<svg", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static async Task WriteImageThumbnailAsync(Stream sourceStream, Stream outputStream, int maxDimension, ImageThumbnailOutput thumbnailOutput, CancellationToken ct)
+    private static Task WriteImageThumbnailAsync(Stream sourceStream, Stream outputStream, int maxDimension, ImageThumbnailOutput thumbnailOutput, CancellationToken ct)
+        => WriteImageThumbnailAsync(
+            ImageCodec.Default,
+            sourceStream,
+            outputStream,
+            maxDimension,
+            thumbnailOutput.ContentType == "image/png" ? ImageOutput.Png : ImageOutput.Jpeg(ImageThumbnailQuality),
+            ct);
+
+    internal static async Task WriteImageThumbnailAsync(IImageCodec codec, Stream sourceStream, Stream outputStream, int maxDimension, ImageOutput output, CancellationToken ct)
     {
+        var box = new PixelSize(maxDimension, maxDimension);
         if (sourceStream.CanSeek)
             sourceStream.Position = 0;
+        var header = await ReducedDecode.ReadHeaderAsync(codec, sourceStream, ct);
+        ImageLoadOptions options = header is not null && (header.Width > maxDimension || header.Height > maxDimension)
+            ? ReducedDecode.ToFit(header, ImageGeometry.FitWithin(header.DisplaySize, box))
+            : default;
 
-        using var image = await ImageCodec.Default.LoadAsync(sourceStream, cancellationToken: ct);
+        using var image = await codec.LoadAsync(sourceStream, options, ct);
         image.AutoOrient();
-        if (image.Width > maxDimension || image.Height > maxDimension)
-            image.Resize(ImageGeometry.FitWithin(new PixelSize(image.Width, image.Height), new PixelSize(maxDimension, maxDimension)));
+        // A reduced decode rounds its size, so fitting that instead could change the thumbnail by a pixel.
+        var size = header?.DisplaySize ?? new PixelSize(image.Width, image.Height);
+        if (size.Width > maxDimension || size.Height > maxDimension)
+            image.Resize(ImageGeometry.FitWithin(size, box));
 
-        var output = thumbnailOutput.ContentType == "image/png" ? ImageOutput.Png : ImageOutput.Jpeg(ImageThumbnailQuality);
         await image.SaveAsync(outputStream, output, ct);
     }
 
@@ -2106,7 +2122,7 @@ public class ThumbnailService(
 
     /// <summary>Get the H.264 encoder to use for generation, honoring the configured hardware
     /// acceleration preference. The probe result is cached, but the cache is keyed on the
-    /// relevant settings (ffmpeg path + hardware-acceleration mode) so changing those in
+    /// ffmpeg path and the hardware-acceleration mode, so changing the mode in
     /// Settings takes effect immediately, without restarting Cove.</summary>
     private string GetH264Encoder()
     {

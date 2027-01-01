@@ -1,7 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ExtensionTabContribution } from "../api/types";
 import { GalleryDetailPage } from "../pages/GalleryDetailPage";
+
+const extensionState = vi.hoisted(() => ({ loaded: true, tabs: [] as ExtensionTabContribution[] }));
 
 const { mockGalleries, mockImages, mockVideos, mockEntityImages, mockSetRating, mockGoBack } = vi.hoisted(() => ({
   mockGalleries: {
@@ -74,15 +77,22 @@ vi.mock("../hooks/useBackNavigation", () => ({
   }),
 }));
 
-vi.mock("../components/useExtensionTabs", () => ({
-  useExtensionTabs: (_entityType: string, tabs: unknown[]) => ({
-    allTabs: tabs,
-    renderExtensionTab: () => null,
-  }),
-}));
+vi.mock("../extensions/ExtensionLoader", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../extensions/ExtensionLoader")>();
+  return {
+    ...actual,
+    useExtensions: () => ({
+      ...actual.useExtensions(),
+      loaded: extensionState.loaded,
+      getTabsForPage: () => extensionState.tabs,
+      resolveComponent: () => () => <p>Extension tab content</p>,
+    }),
+  };
+});
 
 vi.mock("../router/RouteRegistry", () => ({
   ExtensionSlot: () => null,
+  useHasExtensionSlot: () => false,
 }));
 
 vi.mock("../auth/AuthContext", () => ({
@@ -211,6 +221,8 @@ function renderPage() {
 
 describe("GalleryDetailPage", () => {
   beforeEach(() => {
+    extensionState.loaded = true;
+    extensionState.tabs = [];
     window.history.replaceState(null, "", "/gallery/21");
     mockGalleries.getLikeCount.mockResolvedValue(0);
     mockConfig.interface = undefined;
@@ -303,6 +315,25 @@ describe("GalleryDetailPage", () => {
 
     fireEvent.click(within(tabs).getByRole("tab", { name: /file info/i }));
     expect(await screen.findByText("C:/galleries/summer-set")).toBeInTheDocument();
+  });
+
+  it("truncates the heading name itself when the name has recorded sources", async () => {
+    mockGalleries.get.mockResolvedValue(
+      buildGallery({
+        fieldProvenance: [
+          { fieldKey: "title", sourceKey: "user", value: "Summer Set", createdAt: "2026-05-01T12:00:00Z" },
+        ],
+      }),
+    );
+    mockImages.find.mockResolvedValue({ items: [], totalCount: 0 });
+    mockVideos.find.mockResolvedValue({ items: [], totalCount: 0 });
+
+    renderPage();
+
+    const heading = await screen.findByRole("heading", { level: 1 });
+    expect(heading).toHaveAttribute("title", "Summer Set");
+    // The sources wrapper is an inline-flex box, which the heading's own ellipsis cannot shorten.
+    expect(within(heading).getByText("Summer Set")).toHaveClass("min-w-0", "truncate");
   });
 
   it("opens a directly visited gallery on the first configured tab", async () => {
@@ -433,5 +464,40 @@ describe("GalleryDetailPage", () => {
 
     expect(await screen.findByText("Gallery not found")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps an extension tab from the URL while extensions are still loading", async () => {
+    window.history.replaceState(null, "", "/gallery/21?tab=ext%3Acuts");
+    mockGalleries.get.mockResolvedValue(buildGallery({ videoCount: 1 }));
+    mockImages.find.mockResolvedValue({ items: [], totalCount: 0 });
+    mockVideos.find.mockResolvedValue({ items: [], totalCount: 0 });
+    extensionState.loaded = false;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const page = () => (
+      <QueryClientProvider client={queryClient}>
+        <GalleryDetailPage id={21} onNavigate={vi.fn()} />
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(page());
+    await screen.findByRole("tablist", { name: "Detail tabs" });
+    expect(screen.queryByRole("tab", { name: "Cuts" })).not.toBeInTheDocument();
+    expect(window.location.search).toBe("?tab=ext%3Acuts");
+
+    extensionState.loaded = true;
+    extensionState.tabs = [
+      {
+        key: "cuts",
+        label: "Cuts",
+        pageType: "gallery",
+        extensionId: "test",
+        componentName: "Cuts",
+      } as ExtensionTabContribution,
+    ];
+    rerender(page());
+
+    expect(await screen.findByRole("tab", { name: "Cuts" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Extension tab content")).toBeInTheDocument();
+    expect(window.location.search).toBe("?tab=ext%3Acuts");
   });
 });

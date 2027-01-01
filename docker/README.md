@@ -128,7 +128,8 @@ All Cove configuration can be overridden via environment variables using the `CO
 | `COVE__Postgres__ConnectionString` | — | PostgreSQL connection string; the target database must have pgvector available |
 | `COVE__GeneratedPath` | `/generated` | Path for thumbnails/previews |
 | `COVE__CachePath` | `/cache` | Temporary cache path |
-| `COVE__FfmpegPath` | auto-detected | Custom FFmpeg binary path |
+| `COVE__FfmpegPath` | auto-detected | Custom FFmpeg binary path; overrides `ffmpegPath` and `ffprobePath` in `cove-config.json` |
+| `COVE__FfprobePath` | next to FFmpeg | Custom FFprobe binary path; overrides `ffprobePath` in `cove-config.json` |
 | `COVE__Auth__Enabled` | `false` | Enable authentication |
 | `COVE__Telemetry__Logs__Enabled` | `false` | Export logs over OTLP |
 | `COVE__Telemetry__Traces__Enabled` | `false` | Export request traces over OTLP |
@@ -136,6 +137,20 @@ All Cove configuration can be overridden via environment variables using the `CO
 | `COVE__Telemetry__Endpoint` | — | OTLP endpoint; overrides `OTEL_EXPORTER_OTLP_ENDPOINT` |
 | `COVE__Telemetry__ServiceName` | `cove` | Service name reported to the telemetry backend |
 | `COVE__TranscodeHardwareAcceleration` | `none` | Hardware accel: `none`, `nvenc`, `vaapi`, `qsv` |
+
+Except for the FFmpeg and FFprobe paths, saved settings take precedence: once Cove has written `cove-config.json` to `/config`, the values in that file replace those of the environment variables for every setting it contains.
+
+### Memory
+
+Both images set `MALLOC_MMAP_THRESHOLD_` and `MALLOC_TRIM_THRESHOLD_` to `131072`. With these values, Cove returns memory to the system after it processes large images. Do not remove them. If you run Cove on Linux without Docker, set both variables in the environment that starts Cove. The underscore at the end is part of each name.
+
+### Reverse proxies
+
+Configure the reverse proxy to set `X-Forwarded-For` or add to it, so that Cove can tell clients apart in the sign-in rate limit and the audit log. In nginx, use `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`.
+
+Cove trusts a proxy on a private address without configuration. For a proxy on any other address, stop Cove, add the address or CIDR range to `knownProxies` under `security` in `cove-config.json`, and start Cove again.
+
+If a CDN sits in front of your proxy, configure your proxy to trust the CDN and pass on the client address. Do not add the address ranges of a CDN to `knownProxies`, because its other customers can send requests from them.
 
 ## Database Migrations
 

@@ -408,6 +408,38 @@ public sealed class FacePerformerPropagationServiceTests
     }
 
     [Fact]
+    public async Task ReconcileHost_LoadsOnlyItsOwnAssignmentsAndLeavesAVideoWithTheSameIdAlone()
+    {
+        var scopedLoads = new CommandCounter { Filter = "split_part(\"Key\", ':', 5) = ANY" };
+        await using var scope = await CreateContextAsync(scopedLoads);
+        var context = scope.Context;
+        var ct = TestContext.Current.CancellationToken;
+
+        var performer = new Performer { Name = "Alex" };
+        var face = new Face { Label = "Alex Face" };
+        var image = new Image { Id = 7001, Title = "Image" };
+        var video = new Video { Id = 7001, Title = "Clip" };
+        context.AddRange(performer, face, image, video);
+        await context.SaveChangesAsync(ct);
+        AddAppearance(context, face.Id, FaceAppearanceHostType.Image, image.Id, "ext:ai.faces");
+        AddAppearance(context, face.Id, FaceAppearanceHostType.Video, video.Id, "ext:ai.faces");
+        await context.SaveChangesAsync(ct);
+        var service = new FacePerformerPropagationService(context, new FieldProvenanceService(context));
+        await service.ApplyLinkChangeAsync(face.Id, null, performer.Id, ct);
+        face.PerformerId = performer.Id;
+        context.FaceAppearances.RemoveRange(await context.FaceAppearances.Where(item => item.HostType == FaceAppearanceHostType.Image).ToListAsync(ct));
+        await context.SaveChangesAsync(ct);
+
+        scopedLoads.Count = 0;
+        await service.ReconcileHostAsync(FaceAppearanceHostType.Image, image.Id, ct);
+        await context.SaveChangesAsync(ct);
+
+        Assert.Equal(1, scopedLoads.Count);
+        Assert.Empty(await ImagePerformerIdsAsync(context, image.Id, ct));
+        Assert.Equal([$"performer-assignment:{face.Id}:{performer.Id}:video:{video.Id}"], await AssignmentKeysAsync(context, ct));
+    }
+
+    [Fact]
     public async Task ReconcileHosts_ChecksAFixedNumberOfQueriesRegardlessOfHostCount()
     {
         var small = await CountReconcileQueriesAsync(hostCount: 4);

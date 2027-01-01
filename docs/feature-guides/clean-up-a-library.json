@@ -89,6 +89,10 @@
         {
           "type": "paragraph",
           "text": "Choose the record to keep. Cove keeps its values and fills empty fields from the other record. It combines tags, performers, groups, ratings and play history. For videos, Cove attaches the other files to the record you keep unless you remove them."
+        },
+        {
+          "type": "paragraph",
+          "text": "To give a video your own value instead of one of the two, select the pencil on a field in the merge review and type it. If the videos have the same value or no value, use Edit another field."
         }
       ]
     },
@@ -131,6 +135,10 @@
         {
           "type": "note",
           "text": "If the report lists every file on a drive, stop. Reconnect the drive and repeat the dry run."
+        },
+        {
+          "type": "paragraph",
+          "text": "Clean skips a library folder, or a folder directly inside it, that is missing or empty. A disconnected drive looks the same. If you deleted a folder directly inside a library folder on purpose, open File Health. If May be offline is selected for the library folder, clear it first in Settings. Run the Missing files check. Then select Folder was removed on the issue for that folder."
         },
         {
           "type": "paragraph",

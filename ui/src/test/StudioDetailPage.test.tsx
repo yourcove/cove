@@ -2,8 +2,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { videos, savedFilters } from "../api/client";
+import { galleries, images, savedFilters, videos } from "../api/client";
+import type { ExtensionTabContribution } from "../api/types";
 import { StudioDetailPage } from "../pages/StudioDetailPage";
+
+const extensionState = vi.hoisted(() => ({ loaded: true, tabs: [] as ExtensionTabContribution[] }));
 
 const mocks = vi.hoisted(() => ({
   studioGet: vi.fn(),
@@ -76,14 +79,19 @@ vi.mock("../hooks/useEntityEngagement", () => ({
 vi.mock("../hooks/useBackNavigation", () => ({
   useBackNavigation: () => ({ backLabel: "Back to Studios", goBack: vi.fn() }),
 }));
-vi.mock("../components/useExtensionTabs", () => ({
-  useExtensionTabs: (_entityType: string, tabs: unknown[]) => ({
-    allTabs: tabs,
-    renderExtensionTab: () => null,
-    extensionCounts: [],
-  }),
-}));
-vi.mock("../router/RouteRegistry", () => ({ ExtensionSlot: () => null }));
+vi.mock("../extensions/ExtensionLoader", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../extensions/ExtensionLoader")>();
+  return {
+    ...actual,
+    useExtensions: () => ({
+      ...actual.useExtensions(),
+      loaded: extensionState.loaded,
+      getTabsForPage: () => extensionState.tabs,
+      resolveComponent: () => () => <p>Extension tab content</p>,
+    }),
+  };
+});
+vi.mock("../router/RouteRegistry", () => ({ ExtensionSlot: () => null, useHasExtensionSlot: () => false }));
 vi.mock("../hooks/useDocumentTitle", () => ({ useDocumentTitle: () => {} }));
 vi.mock("../components/BulkSelectionActions", () => ({ BulkSelectionActions: () => null }));
 vi.mock("../components/Rating", () => ({
@@ -98,6 +106,8 @@ vi.mock("../components/CoverImageDialog", () => ({ CoverImageDialog: () => null 
 
 describe("StudioDetailPage", () => {
   beforeEach(() => {
+    extensionState.loaded = true;
+    extensionState.tabs = [];
     mocks.studioGet.mockReset().mockResolvedValue(buildStudio());
     mocks.setFavorite.mockReset();
     localStorage.clear();
@@ -247,6 +257,57 @@ describe("StudioDetailPage", () => {
     );
   });
 
+  it.each([
+    ["Galleries", galleries],
+    ["Images", images],
+  ])("combines filters on the %s tab within the studio", async (tab, api) => {
+    const expression = {
+      operator: "OR",
+      children: ["/a", "/b"].map((value) => ({ filter: { pathCriterion: { value, modifier: "UNDER_PATH" } } })),
+    };
+    window.history.replaceState(
+      null,
+      "",
+      `/studio/25?tab=${tab.toLowerCase()}&filters=${encodeURIComponent(JSON.stringify({ _filterExpression: expression }))}`,
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <StudioDetailPage id={25} onNavigate={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(api.aggregate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          objectFilter: { studiosCriterion: { value: [], modifier: "INCLUDES", requiredIds: [25] } },
+          filterExpression: expression,
+        }),
+      ),
+    );
+  });
+
+  it.each(["galleries", "images"])("offers another path condition on the %s tab", async (tab) => {
+    const user = userEvent.setup();
+    const pathFilter = { pathCriterion: { value: "/a", modifier: "UNDER_PATH" } };
+    window.history.replaceState(
+      null,
+      "",
+      `/studio/25?tab=${tab}&filters=${encodeURIComponent(JSON.stringify(pathFilter))}`,
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <StudioDetailPage id={25} onNavigate={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: /^Filters/ }));
+    await user.click(await screen.findByRole("tab", { name: /^Path/ }));
+
+    expect(await screen.findByRole("button", { name: "Add another Path" })).toBeInTheDocument();
+  });
+
   it("offers the matching saved-filter library on every relation tab", async () => {
     const user = userEvent.setup();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -272,8 +333,56 @@ describe("StudioDetailPage", () => {
       await user.click(await screen.findByTitle("Saved filters"));
 
       expect(savedFilters.list).toHaveBeenCalledWith(mode);
+      await user.click(screen.getByRole("button", { name: "Manage" }));
       expect(screen.getByText("Set current as default")).toBeInTheDocument();
       expect(screen.getByText("Save current filter")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Close saved filters" }));
     }
+  });
+
+  it("keeps an extension tab from the URL while extensions are still loading", async () => {
+    window.history.replaceState(null, "", "/studio/25?tab=ext%3Acuts");
+    extensionState.loaded = false;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const page = () => (
+      <QueryClientProvider client={queryClient}>
+        <StudioDetailPage id={25} onNavigate={vi.fn()} />
+      </QueryClientProvider>
+    );
+
+    const { rerender } = render(page());
+    await screen.findByRole("tablist", { name: "Detail tabs" });
+    expect(screen.queryByRole("tab", { name: "Cuts" })).not.toBeInTheDocument();
+    expect(window.location.search).toBe("?tab=ext%3Acuts");
+
+    extensionState.loaded = true;
+    extensionState.tabs = [
+      {
+        key: "cuts",
+        label: "Cuts",
+        pageType: "studio",
+        extensionId: "test",
+        componentName: "Cuts",
+      } as ExtensionTabContribution,
+    ];
+    rerender(page());
+
+    expect(await screen.findByRole("tab", { name: "Cuts" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Extension tab content")).toBeInTheDocument();
+    expect(window.location.search).toBe("?tab=ext%3Acuts");
+  });
+
+  it("leaves an extension tab that no extension offers once extensions have loaded", async () => {
+    window.history.replaceState(null, "", "/studio/25?tab=ext%3Acuts");
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <StudioDetailPage id={25} onNavigate={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByRole("tablist", { name: "Detail tabs" });
+    await waitFor(() => expect(window.location.search).toBe(""));
   });
 });

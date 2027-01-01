@@ -18,7 +18,7 @@ public record FfmpegCapabilities(
 public interface IFfmpegCapabilities
 {
     /// <summary>Returns the cached capabilities, probing once per ffmpeg binary. Pass refresh=true to
-    /// force a re-probe (e.g. after the user changes the ffmpeg path).</summary>
+    /// force a re-probe (e.g. after the ffmpeg binary was replaced).</summary>
     FfmpegCapabilities Get(bool refresh = false);
 }
 

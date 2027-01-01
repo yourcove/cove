@@ -2007,6 +2007,13 @@ test("every actionable command shows inherited options and generic examples", as
     { command: ["texts", "show"], example: "cove-cli texts show 42 --profile personal" },
     { command: ["segments", "list"], example: "cove-cli segments list --video 42" },
     { command: ["segments", "show"], example: "cove-cli segments show 42 --profile personal" },
+    { command: ["duplicates", "search"], example: "cove-cli duplicates search --wait" },
+    { command: ["duplicates", "list"], example: "cove-cli duplicates list --limit 50 --json" },
+    { command: ["duplicates", "groups"], example: "--sort-by reclaimable" },
+    { command: ["duplicates", "auto-select"], example: "cove-cli duplicates auto-select" },
+    { command: ["duplicates", "keep"], example: "12 --video 101" },
+    { command: ["duplicates", "resolve"], example: "--action merge --file-handling attach --yes --wait" },
+    { command: ["duplicates", "ignore"], example: "cove-cli duplicates ignore" },
     { command: ["extensions", "install"], example: "cove-cli extensions install core.zip faces.zip --trust-unverified --profile personal" },
   ];
   for (const testCase of cases) {

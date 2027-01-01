@@ -1,3 +1,4 @@
+import { useOverlayFocus } from "../hooks/useOverlayFocus";
 import {
   useCallback,
   useEffect,
@@ -28,7 +29,7 @@ import type {
   AudioFilterCriteria,
   EntityEngagement,
   Face,
-  FaceAppearance,
+  FaceAppearanceGroup,
   FieldProvenance,
   Gallery,
   Group,
@@ -58,6 +59,7 @@ import {
   User,
   Film,
   Box,
+  Image as ImageIcon,
   Images as ImagesIcon,
   Heart,
   AlertTriangle,
@@ -83,7 +85,8 @@ import { getGalleryDisplayTitle } from "../utils/galleryDisplay";
 import { faceDisplayName } from "../utils/faceDisplay";
 import { fullscreenContainerFor } from "../utils/fullscreenPortal";
 import { getAudioDisplayTitle, getTextDisplayTitle, pickPrimaryTextFile } from "../utils/audioTextDisplay";
-import { BookmarkButton } from "./BookmarkButton";
+import { CardBookmarkButton } from "./CardBookmarkButton";
+import { CARD_CONTROL_VISIBILITY } from "./cardControls";
 import { useOptionalAppConfig } from "../state/AppConfigContext";
 import { SegmentPreviewMedia } from "./SegmentPreviewMedia";
 import { toggleOptionsFromEvent, type MultiSelectToggleOptions } from "../hooks/useMultiSelect";
@@ -123,7 +126,7 @@ interface EntityTileDragHandleProps {
 }
 
 interface EntityTileFrameProps {
-  route: { page: string; id: number; detailTab?: string };
+  route: { page: string; id: number; detailTab?: string; appearanceView?: "suspicious" };
   label: string;
   onClick: (options?: MultiSelectToggleOptions) => void;
   media: ReactNode;
@@ -191,6 +194,7 @@ export function EntityTileFrame({
 }: EntityTileFrameProps) {
   return (
     <div
+      data-result-item
       onClick={selecting ? (event) => onClick(toggleOptionsFromEvent(event)) : undefined}
       className={`entity-card group relative flex h-full cursor-pointer flex-col overflow-hidden rounded-lg border bg-card text-left transition-colors ${selected ? "border-accent ring-2 ring-accent" : "border-border hover:border-accent/60"} ${isDragging ? "opacity-50" : ""} ${isOver ? "outline outline-2 outline-accent" : ""} ${className}`}
     >
@@ -295,7 +299,10 @@ export function PerformerPreviewGrid({
                 </div>
               )}
             </div>
-            <span className="text-xs text-accent group-hover/perf:underline truncate w-full font-medium">
+            <span
+              className="text-xs text-accent group-hover/perf:underline truncate w-full font-medium"
+              title={performer.name}
+            >
               {performer.name}
             </span>
           </a>
@@ -353,7 +360,12 @@ export function GalleryPreviewList({
               )}
             </div>
             <div className="min-w-0 flex-1">
-              <div className="truncate text-xs font-medium text-accent">{gallery.title || `Gallery ${gallery.id}`}</div>
+              <div
+                className="truncate text-xs font-medium text-accent"
+                title={gallery.title || `Gallery ${gallery.id}`}
+              >
+                {gallery.title || `Gallery ${gallery.id}`}
+              </div>
               {gallery.date && <div className="truncate text-[10px] text-muted">{gallery.date}</div>}
             </div>
           </a>
@@ -416,7 +428,9 @@ function EntityLinkList({
             className="flex items-center gap-2 rounded px-1.5 py-1 text-xs font-medium text-accent transition-colors hover:bg-card-hover hover:underline"
           >
             <EntityLinkIcon page={page} color={item.color} />
-            <span className="min-w-0 truncate">{item.label}</span>
+            <span className="min-w-0 truncate" title={item.label}>
+              {item.label}
+            </span>
           </a>
         );
       })}
@@ -445,7 +459,9 @@ function TagLinkList({ items, onNavigate }: { items: TagType[]; onNavigate?: (ro
               className="flex items-center gap-2 rounded px-1.5 py-1 text-xs font-medium text-accent transition-colors hover:bg-card-hover hover:underline"
             >
               <EntityLinkIcon page="tag" color={tag.color ?? tag.tagGroupColor} />
-              <span className="min-w-0 truncate">{tag.name}</span>
+              <span className="min-w-0 truncate" title={tag.name}>
+                {tag.name}
+              </span>
             </a>
           </TagMediaHover>
         );
@@ -555,7 +571,7 @@ function MediaCardPerformerBadges({
   performerItems,
   onNavigate,
 }: {
-  performerItems: PerformerSummary[];
+  performerItems: Pick<PerformerSummary, "id" | "name" | "imagePath">[];
   onNavigate?: (route: any) => void;
 }) {
   if (performerItems.length === 0) return null;
@@ -666,7 +682,7 @@ export function PopoverButton({
   /** Colour classes for the trigger button, for surfaces that do not follow the card palette. */
   buttonClassName?: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<boolean | "keyboard">(false);
   const buttonRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const enterTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -674,43 +690,60 @@ export function PopoverButton({
   const [popoverStyle, setPopoverStyle] = useState<React.CSSProperties>({});
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
 
-  const openNow = useCallback(() => {
-    clearTimeout(enterTimer.current);
-    clearTimeout(leaveTimer.current);
-    if (buttonRef.current) {
-      const rect = buttonRef.current.getBoundingClientRect();
-      const spaceBelow = window.innerHeight - rect.bottom;
-      const showBelow = preferBelow ? spaceBelow > 100 : rect.top < 220;
-      const style: React.CSSProperties = { position: "fixed", zIndex: 9999 };
-      if (showBelow) {
-        style.top = rect.bottom + 4;
-      } else {
-        style.bottom = window.innerHeight - rect.top + 4;
+  useOverlayFocus(open === "keyboard" && Boolean(children), popoverRef, () => setOpen(false));
+  useEffect(() => {
+    if (open !== "keyboard") return;
+    const dismissOutside = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !popoverRef.current?.contains(event.target) &&
+        !buttonRef.current?.contains(event.target)
+      )
+        setOpen(false);
+    };
+    document.addEventListener("pointerdown", dismissOutside, true);
+    return () => document.removeEventListener("pointerdown", dismissOutside, true);
+  }, [open]);
+  const openNow = useCallback(
+    (keyboard = false) => {
+      clearTimeout(enterTimer.current);
+      clearTimeout(leaveTimer.current);
+      if (buttonRef.current) {
+        const rect = buttonRef.current.getBoundingClientRect();
+        const spaceBelow = window.innerHeight - rect.bottom;
+        const showBelow = preferBelow ? spaceBelow > 100 : rect.top < 220;
+        const style: React.CSSProperties = { position: "fixed", zIndex: 9999 };
+        if (showBelow) {
+          style.top = rect.bottom + 4;
+        } else {
+          style.bottom = window.innerHeight - rect.top + 4;
+        }
+        const centerX = rect.left + rect.width / 2;
+        const popWidth = wide ? 300 : 220;
+        // Content can widen the popover to its max-width class. Where that could cross the right edge,
+        // align it to the trigger's right edge instead so it grows leftward and stays beside the trigger.
+        const maxPopWidth = wide ? 360 : 280;
+        if (centerX + maxPopWidth / 2 > window.innerWidth - 8) {
+          style.right = Math.max(8, window.innerWidth - rect.right);
+        } else {
+          style.left = Math.max(8, centerX - popWidth / 2);
+        }
+        setPopoverStyle(style);
+        setPortalTarget(fullscreenContainerFor(buttonRef.current));
       }
-      const centerX = rect.left + rect.width / 2;
-      const popWidth = wide ? 300 : 220;
-      // Content can widen the popover to its max-width class. Where that could cross the right edge,
-      // align it to the trigger's right edge instead so it grows leftward and stays beside the trigger.
-      const maxPopWidth = wide ? 360 : 280;
-      if (centerX + maxPopWidth / 2 > window.innerWidth - 8) {
-        style.right = Math.max(8, window.innerWidth - rect.right);
-      } else {
-        style.left = Math.max(8, centerX - popWidth / 2);
-      }
-      setPopoverStyle(style);
-      setPortalTarget(fullscreenContainerFor(buttonRef.current));
-    }
-    setOpen(true);
-  }, [preferBelow, wide]);
+      setOpen(keyboard ? "keyboard" : true);
+    },
+    [preferBelow, wide],
+  );
 
   const handleMouseEnter = useCallback(() => {
     clearTimeout(leaveTimer.current);
-    enterTimer.current = setTimeout(openNow, 200);
-  }, [openNow]);
+    if (open !== "keyboard") enterTimer.current = setTimeout(openNow, 200);
+  }, [openNow, open]);
 
   const handleMouseLeave = useCallback(() => {
     clearTimeout(enterTimer.current);
-    leaveTimer.current = setTimeout(() => setOpen(false), 200);
+    leaveTimer.current = setTimeout(() => setOpen((current) => (current === "keyboard" ? current : false)), 200);
   }, []);
 
   useEffect(
@@ -726,11 +759,13 @@ export function PopoverButton({
       <button
         className={`flex items-center gap-1 px-1.5 py-1 ${buttonClassName} rounded text-xs transition-colors`}
         title={title}
-        aria-expanded={children ? open : undefined}
+        aria-label={title + " (" + count + ")"}
+        aria-expanded={children ? Boolean(open) : undefined}
         onClick={(e) => {
           e.stopPropagation();
           // Touch has no hover to leave, so a tap toggles: the first opens the list, the next closes it.
-          if (open) {
+          if (e.detail === 0 && open !== "keyboard") openNow(true);
+          else if (open) {
             clearTimeout(enterTimer.current);
             setOpen(false);
           } else openNow();
@@ -746,6 +781,9 @@ export function PopoverButton({
         createPortal(
           <div
             ref={popoverRef}
+            role={open === "keyboard" ? "dialog" : undefined}
+            aria-label={title}
+            tabIndex={-1}
             style={popoverStyle}
             className={`bg-surface border border-border rounded-lg shadow-2xl shadow-black/40 p-2.5 ${wide ? "min-w-[280px] max-w-[360px]" : "min-w-[180px] max-w-[min(280px,calc(100vw-1rem))]"} max-h-[320px] overflow-y-auto`}
             onClick={(e) => e.stopPropagation()}
@@ -770,7 +808,7 @@ export function VideosPopoverContent({ filter }: { filter: Record<string, string
     queryKey: ["videos-popover", filter],
     queryFn: () => videos.find({ perPage: 10, sort: "date", direction: "desc" }, filter),
   });
-  if (isLoading) return <p className="text-[11px] text-muted px-1">LoadingÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦</p>;
+  if (isLoading) return <p className="text-[11px] text-muted px-1">Loading...</p>;
   const items = data?.items ?? [];
   if (items.length === 0) return <p className="text-[11px] text-muted px-1">No videos</p>;
   return (
@@ -786,7 +824,9 @@ export function VideosPopoverContent({ filter }: { filter: Record<string, string
               (e.target as HTMLImageElement).style.display = "none";
             }}
           />
-          <span className="text-[11px] text-foreground truncate">{s.title || "Untitled"}</span>
+          <span className="text-[11px] text-foreground truncate" title={s.title || "Untitled"}>
+            {s.title || "Untitled"}
+          </span>
         </div>
       ))}
       {(data?.totalCount ?? 0) > 10 && (
@@ -803,7 +843,7 @@ export function ImagesPopoverContent({ filter }: { filter: Record<string, string
     queryKey: ["images-popover", filter],
     queryFn: () => images.find({ perPage: 10, sort: "created_at", direction: "desc" }, filter),
   });
-  if (isLoading) return <p className="text-[11px] text-muted px-1">LoadingÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦</p>;
+  if (isLoading) return <p className="text-[11px] text-muted px-1">Loading...</p>;
   const items = data?.items ?? [];
   if (items.length === 0) return <p className="text-[11px] text-muted px-1">No images</p>;
   return (
@@ -844,7 +884,9 @@ export function AudiosPopoverContent({ filter }: { filter: AudioFilterCriteria }
       {items.map((audio) => (
         <div key={audio.id} className="flex items-center gap-2 px-1 py-0.5 rounded hover:bg-card">
           <Headphones className="h-3.5 w-3.5 flex-shrink-0 text-muted" />
-          <span className="truncate text-[11px] text-foreground">{getAudioDisplayTitle(audio)}</span>
+          <span className="truncate text-[11px] text-foreground" title={getAudioDisplayTitle(audio)}>
+            {getAudioDisplayTitle(audio)}
+          </span>
         </div>
       ))}
       {(data?.totalCount ?? 0) > 10 && (
@@ -870,7 +912,9 @@ export function TextsPopoverContent({ filter }: { filter: TextFilterCriteria }) 
       {items.map((text) => (
         <div key={text.id} className="flex items-center gap-2 px-1 py-0.5 rounded hover:bg-card">
           <FileText className="h-3.5 w-3.5 flex-shrink-0 text-muted" />
-          <span className="truncate text-[11px] text-foreground">{getTextDisplayTitle(text)}</span>
+          <span className="truncate text-[11px] text-foreground" title={getTextDisplayTitle(text)}>
+            {getTextDisplayTitle(text)}
+          </span>
         </div>
       ))}
       {(data?.totalCount ?? 0) > 10 && (
@@ -887,7 +931,7 @@ export function PerformersPopoverContent({ filter }: { filter: Record<string, st
     queryKey: ["performers-popover", filter],
     queryFn: () => performers.find({ perPage: 10, sort: "name", direction: "asc" }, filter),
   });
-  if (isLoading) return <p className="text-[11px] text-muted px-1">LoadingÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦</p>;
+  if (isLoading) return <p className="text-[11px] text-muted px-1">Loading...</p>;
   const items = data?.items ?? [];
   if (items.length === 0) return <p className="text-[11px] text-muted px-1">No performers</p>;
   return <PerformerPreviewGrid performers={items} />;
@@ -906,7 +950,7 @@ export function GalleriesPopoverContent({
     queryKey: ["galleries-popover", filter],
     queryFn: () => galleries.find({ perPage: 10, sort: "title", direction: "asc" }, filter),
   });
-  if (isLoading) return <p className="text-[11px] text-muted px-1">LoadingÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦</p>;
+  if (isLoading) return <p className="text-[11px] text-muted px-1">Loading...</p>;
   const items = data?.items ?? [];
   if (items.length === 0) return <p className="text-[11px] text-muted px-1">No galleries</p>;
   return <GalleryPreviewList galleries={items} onNavigate={onNavigate} />;
@@ -919,7 +963,7 @@ export function StudiosPopoverContent({ filter }: { filter: Record<string, strin
     queryKey: ["studios-popover", filter],
     queryFn: () => studios.find({ perPage: 10, sort: "name", direction: "asc" }, filter),
   });
-  if (isLoading) return <p className="text-[11px] text-muted px-1">LoadingÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦</p>;
+  if (isLoading) return <p className="text-[11px] text-muted px-1">Loading...</p>;
   const items = data?.items ?? [];
   if (items.length === 0) return <p className="text-[11px] text-muted px-1">No studios</p>;
   return (
@@ -945,7 +989,9 @@ export function StudiosPopoverContent({ filter }: { filter: Record<string, strin
             ) : (
               <Building2 className="w-4 h-4 text-muted flex-shrink-0" />
             )}
-            <span className="text-[11px] text-accent hover:underline truncate">{s.name}</span>
+            <span className="text-[11px] text-accent hover:underline truncate" title={s.name}>
+              {s.name}
+            </span>
           </a>
         );
       })}
@@ -963,7 +1009,7 @@ export function GroupsPopoverContent({ filter }: { filter: Record<string, string
     queryKey: ["groups-popover", filter],
     queryFn: () => groups.find({ perPage: 10, sort: "name", direction: "asc" }, filter),
   });
-  if (isLoading) return <p className="text-[11px] text-muted px-1">LoadingÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦</p>;
+  if (isLoading) return <p className="text-[11px] text-muted px-1">Loading...</p>;
   const items = data?.items ?? [];
   if (items.length === 0) return <p className="text-[11px] text-muted px-1">No groups</p>;
   return (
@@ -983,7 +1029,9 @@ export function GroupsPopoverContent({ filter }: { filter: Record<string, string
           ) : (
             <Layers className="w-4 h-4 text-muted flex-shrink-0" />
           )}
-          <span className="text-[11px] text-foreground truncate">{g.name}</span>
+          <span className="text-[11px] text-foreground truncate" title={g.name}>
+            {g.name}
+          </span>
         </div>
       ))}
       {(data?.totalCount ?? 0) > 10 && (
@@ -1100,7 +1148,8 @@ export function PerformerBadge({
         const rect = badgeRef.current.getBoundingClientRect();
         const s: React.CSSProperties = { position: "fixed", zIndex: 9999 };
         const spaceBelow = window.innerHeight - rect.bottom;
-        if (spaceBelow > 180) {
+        // Room for the portrait and a name that wraps to a few lines.
+        if (spaceBelow > 260) {
           s.top = rect.bottom + 4;
         } else {
           s.bottom = window.innerHeight - rect.top + 4;
@@ -1162,7 +1211,7 @@ export function PerformerBadge({
                 </div>
               )}
             </div>
-            <p className="text-xs text-foreground font-medium text-center truncate">{performer.name}</p>
+            <p className="text-xs text-foreground font-medium text-center wrap-anywhere">{performer.name}</p>
           </div>,
           document.body,
         )}
@@ -1238,7 +1287,9 @@ export function EntityRefBadge({
         )}
       </div>
       <div className="min-w-0">
-        <div className="truncate text-sm font-medium text-foreground">{label}</div>
+        <div className="truncate text-sm font-medium text-foreground" title={label}>
+          {label}
+        </div>
         {sublabel ? <div className="mt-0.5 truncate text-xs text-secondary">{sublabel}</div> : null}
       </div>
     </a>
@@ -1363,6 +1414,7 @@ export function VideoCard({
 
   return (
     <div
+      data-result-item
       onClick={selecting ? (event) => onClick(toggleOptionsFromEvent(event)) : undefined}
       className={`video-card relative cursor-pointer group rounded border bg-card overflow-hidden flex flex-col h-full ${selected ? "ring-2 ring-accent border-accent" : "border-border"}`}
     >
@@ -1376,6 +1428,7 @@ export function VideoCard({
       <VideoPreviewThumbnail
         video={video}
         fit={videoPreviewObjectFit}
+        originalPreview={!selecting}
         enableScrubbing={!selecting}
         onScrubClick={
           onNavigate ? (seconds) => onNavigate({ page: "video", id: video.id, seekTo: seconds }) : undefined
@@ -1384,14 +1437,7 @@ export function VideoCard({
         {(selected !== undefined || selecting) && (
           <CardSelectionToggle selected={selected} selecting={selecting} onToggle={onSelect} />
         )}
-        {!selecting && (
-          <BookmarkButton
-            hostType="video"
-            hostId={video.id}
-            compact
-            className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
-          />
-        )}
+        {!selecting && <CardBookmarkButton hostType="video" hostId={video.id} />}
         <StudioCardOverlay
           studioId={video.studioId}
           studioName={video.studioName}
@@ -1415,7 +1461,7 @@ export function VideoCard({
               e.stopPropagation();
               onQuickView();
             }}
-            className="absolute bottom-1 left-1 z-10 opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded bg-black/60 text-white hover:bg-black/80"
+            className={`absolute bottom-1 left-1 z-10 rounded bg-black/60 p-1 text-white hover:bg-black/80 pointer-coarse:p-1.5 ${CARD_CONTROL_VISIBILITY}`}
             title="Quick View"
           >
             <Eye className="w-3.5 h-3.5" />
@@ -1448,7 +1494,11 @@ export function VideoCard({
           </p>
           <div className="mt-1 flex items-center gap-2 text-[11px] text-muted">
             {video.date && <span>{video.date}</span>}
-            {video.studioName && <span className="truncate">{video.studioName}</span>}
+            {video.studioName && (
+              <span className="truncate" title={video.studioName}>
+                {video.studioName}
+              </span>
+            )}
           </div>
         </div>
         <MediaCardPerformerBadges performerItems={video.performers} onNavigate={onNavigate} />
@@ -1508,10 +1558,15 @@ export function VideoTile({ video, onClick }: VideoTileProps) {
         <RatingBanner rating={undefined} />
       </div>
       <div className="pt-2">
-        <p className="card-title font-medium text-foreground line-clamp-2 group-hover:text-accent">
+        <p
+          className="card-title font-medium text-foreground line-clamp-2 group-hover:text-accent"
+          title={video.title || file?.basename || "Untitled"}
+        >
           {video.title || file?.basename || "Untitled"}
         </p>
-        <p className="mt-0.5 truncate text-xs text-secondary">{video.date || video.studioName || ""}</p>
+        <p className="mt-0.5 truncate text-xs text-secondary" title={video.date || video.studioName}>
+          {video.date || video.studioName || ""}
+        </p>
       </div>
     </a>
   );
@@ -1667,6 +1722,7 @@ export function PerformerTile({
             }
           />
           {engagement ? <RatingBanner rating={engagement.rating} /> : null}
+          {!selecting ? <CardBookmarkButton hostType="performer" hostId={performer.id} /> : null}
           {performer.favorite ? (
             <Heart className="absolute right-1.5 top-1.5 z-[5] h-4 w-4 fill-red-500 text-red-500 drop-shadow-md" />
           ) : null}
@@ -1675,7 +1731,10 @@ export function PerformerTile({
       body={
         <>
           <div className="flex min-w-0 items-start gap-2">
-            <p className="card-title min-w-0 flex-1 line-clamp-2 font-semibold text-foreground group-hover:text-accent">
+            <p
+              className="card-title min-w-0 flex-1 line-clamp-2 font-semibold text-foreground group-hover:text-accent"
+              title={performer.name}
+            >
               {performer.name}
             </p>
             {performer.country ? (
@@ -1919,6 +1978,7 @@ export function StudioTile({
             }
           />
           <RatingBanner rating={engagement?.rating} />
+          {!selecting ? <CardBookmarkButton hostType="studio" hostId={studio.id} /> : null}
           {studio.favorite ? (
             <Heart className="absolute right-1.5 top-1.5 z-[5] h-4 w-4 fill-red-500 text-red-500 drop-shadow-md" />
           ) : null}
@@ -1926,8 +1986,17 @@ export function StudioTile({
       }
       body={
         <>
-          <p className="card-title line-clamp-2 font-semibold text-foreground group-hover:text-accent">{studio.name}</p>
-          {studio.parentName ? <p className="truncate text-xs text-secondary">{studio.parentName}</p> : null}
+          <p
+            className="card-title line-clamp-2 font-semibold text-foreground group-hover:text-accent"
+            title={studio.name}
+          >
+            {studio.name}
+          </p>
+          {studio.parentName ? (
+            <p className="truncate text-xs text-secondary" title={studio.parentName}>
+              {studio.parentName}
+            </p>
+          ) : null}
         </>
       }
       footer={
@@ -2087,20 +2156,21 @@ export function ImageTile({
   const previewClick = onPreview ?? detailsClick;
   return (
     <div
+      data-result-item
       onClick={selecting ? (event) => onClick(toggleOptionsFromEvent(event)) : undefined}
       className={`entity-card group relative cursor-pointer overflow-hidden rounded-lg border bg-card text-left shadow-md shadow-black/20 flex flex-col h-full transition-colors ${selected ? "ring-2 ring-accent border-accent" : "border-border hover:border-accent/60"}`}
     >
-      {!onPreview ? (
-        <RouteCardLinkOverlay
-          route={{ page: "image", id: image.id }}
-          onClick={detailsClick}
-          label={`Open image ${displayTitle}`}
-          disabled={selecting}
-          selectionSafeZone={selected !== undefined || selecting}
-        />
-      ) : null}
+      <RouteCardLinkOverlay
+        route={{ page: "image", id: image.id }}
+        onClick={detailsClick}
+        onPreview={onPreview}
+        label={onPreview ? displayTitle : `Open image ${displayTitle}`}
+        disabled={selecting}
+        selectionSafeZone={selected !== undefined || selecting}
+      />
+      {/* Keep the thumbnail above the details link when pointer clicks open the lightbox. */}
       <div
-        className="card-media aspect-square overflow-hidden bg-surface relative"
+        className={`card-media aspect-square overflow-hidden bg-surface relative ${onPreview ? "z-[2]" : ""}`}
         onClick={selecting ? undefined : () => previewClick()}
       >
         <EntityMedia
@@ -2120,16 +2190,12 @@ export function ImageTile({
         {(selected !== undefined || selecting) && (
           <CardSelectionToggle selected={selected} selecting={selecting} onToggle={onSelect} />
         )}
-        {!selecting && (
-          <BookmarkButton
-            hostType="image"
-            hostId={image.id}
-            compact
-            className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
-          />
-        )}
+        {!selecting && <CardBookmarkButton hostType="image" hostId={image.id} />}
         {image.studioName && (
-          <div className="absolute top-1 right-1 text-[10px] bg-black/70 px-1 py-0.5 rounded text-white truncate max-w-[80%]">
+          <div
+            className="absolute top-1 right-1 text-[10px] bg-black/70 px-1 py-0.5 rounded text-white truncate max-w-[80%]"
+            title={image.studioName}
+          >
             {image.studioName}
           </div>
         )}
@@ -2139,7 +2205,7 @@ export function ImageTile({
               e.stopPropagation();
               onQuickView();
             }}
-            className="absolute bottom-1 left-1 z-10 opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded bg-black/60 text-white hover:bg-black/80"
+            className={`absolute bottom-1 left-1 z-10 rounded bg-black/60 p-1 text-white hover:bg-black/80 pointer-coarse:p-1.5 ${CARD_CONTROL_VISIBILITY}`}
             title="Quick View"
           >
             <Eye className="w-3.5 h-3.5" />
@@ -2147,18 +2213,12 @@ export function ImageTile({
         )}
       </div>
       <div className="card-body border-t border-border/50 p-2 flex-1 flex flex-col gap-1">
-        {!selecting && onPreview ? (
-          <a
-            {...createRouteLinkProps<HTMLAnchorElement>({ page: "image", id: image.id }, detailsClick)}
-            className="relative z-10 card-title font-semibold text-foreground line-clamp-2 group-hover:text-accent"
-          >
-            {displayTitle}
-          </a>
-        ) : (
-          <p className="card-title font-semibold text-foreground line-clamp-2 group-hover:text-accent">
-            {displayTitle}
-          </p>
-        )}
+        <p
+          className="card-title font-semibold text-foreground line-clamp-2 group-hover:text-accent"
+          title={displayTitle}
+        >
+          {displayTitle}
+        </p>
       </div>
       {hasFooter && (
         <>
@@ -2336,14 +2396,7 @@ export function GalleryTile({
             )}
           />
           <RatingBanner rating={engagement?.rating} />
-          {!selecting ? (
-            <BookmarkButton
-              hostType="gallery"
-              hostId={gallery.id}
-              compact
-              className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
-            />
-          ) : null}
+          {!selecting ? <CardBookmarkButton hostType="gallery" hostId={gallery.id} /> : null}
           <StudioCardOverlay
             studioId={gallery.studioId}
             studioName={gallery.studioName}
@@ -2354,7 +2407,9 @@ export function GalleryTile({
       }
       body={
         <div className="min-w-0">
-          <p className="card-title line-clamp-2 font-semibold text-foreground group-hover:text-accent">{title}</p>
+          <p className="card-title line-clamp-2 font-semibold text-foreground group-hover:text-accent" title={title}>
+            {title}
+          </p>
           {gallery.date ? <p className="mt-0.5 truncate text-xs text-secondary">{formatDate(gallery.date)}</p> : null}
         </div>
       }
@@ -2508,7 +2563,9 @@ function GroupItemPreviewRow({
   const content = (
     <>
       <GroupItemPreviewMedia item={item} kind={kind} />
-      <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-foreground">{title}</span>
+      <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-foreground" title={title}>
+        {title}
+      </span>
       {rangeLabel ? <span className="shrink-0 text-[10px] text-muted">{rangeLabel}</span> : null}
     </>
   );
@@ -2710,14 +2767,7 @@ export function GroupTile({
             }
           />
           <RatingBanner rating={engagement?.rating} />
-          {!selecting ? (
-            <BookmarkButton
-              hostType="group"
-              hostId={group.id}
-              compact
-              className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
-            />
-          ) : null}
+          {!selecting ? <CardBookmarkButton hostType="group" hostId={group.id} /> : null}
           {group.kind === "dynamic" ? (
             <span className="absolute bottom-1 left-1 rounded bg-accent/90 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">
               Dynamic
@@ -2727,9 +2777,16 @@ export function GroupTile({
       }
       body={
         <>
-          <p className="card-title line-clamp-2 font-semibold text-foreground group-hover:text-accent">{group.name}</p>
+          <p
+            className="card-title line-clamp-2 font-semibold text-foreground group-hover:text-accent"
+            title={group.name}
+          >
+            {group.name}
+          </p>
           {group.date || group.studioName ? (
-            <p className="truncate text-xs text-secondary">{group.date || group.studioName}</p>
+            <p className="truncate text-xs text-secondary" title={group.date || group.studioName}>
+              {group.date || group.studioName}
+            </p>
           ) : null}
         </>
       }
@@ -2864,6 +2921,7 @@ export function AudioTile({ audio, engagement, selected, onSelect, selecting, on
 
   return (
     <article
+      data-result-item
       onClick={selecting ? (event) => onClick(toggleOptionsFromEvent(event)) : undefined}
       onMouseEnter={schedulePreview}
       onMouseLeave={stopPreview}
@@ -2900,14 +2958,7 @@ export function AudioTile({ audio, engagement, selected, onSelect, selecting, on
             <CardSelectionToggle selected={selected} selecting={selecting} onToggle={onSelect} />
           </div>
         ) : null}
-        {!selecting ? (
-          <BookmarkButton
-            hostType="audio"
-            hostId={audio.id}
-            compact
-            className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
-          />
-        ) : null}
+        {!selecting ? <CardBookmarkButton hostType="audio" hostId={audio.id} /> : null}
         <div data-audio-preview-ignore onMouseEnter={stopPreview}>
           <StudioCardOverlay
             studioId={audio.studioId}
@@ -2939,7 +2990,11 @@ export function AudioTile({ audio, engagement, selected, onSelect, selecting, on
           </h2>
           <div className="mt-1 flex items-center gap-2 text-[11px] text-muted">
             {audio.date ? <span>{audio.date}</span> : null}
-            {audio.studioName ? <span className="truncate">{audio.studioName}</span> : null}
+            {audio.studioName ? (
+              <span className="truncate" title={audio.studioName}>
+                {audio.studioName}
+              </span>
+            ) : null}
           </div>
         </div>
         <div data-audio-preview-ignore onMouseEnter={stopPreview}>
@@ -2999,6 +3054,7 @@ export function TextTile({ text, engagement, selected, onSelect, selecting, onCl
 
   return (
     <article
+      data-result-item
       onClick={selecting ? (event) => onClick(toggleOptionsFromEvent(event)) : undefined}
       className={`entity-card group relative flex h-full cursor-pointer flex-col overflow-hidden rounded-lg border bg-card text-left transition-colors ${selected ? "border-accent ring-2 ring-accent" : "border-border hover:border-accent/60"}`}
     >
@@ -3030,14 +3086,7 @@ export function TextTile({ text, engagement, selected, onSelect, selecting, onCl
         {selected !== undefined || selecting ? (
           <CardSelectionToggle selected={selected} selecting={selecting} onToggle={onSelect} />
         ) : null}
-        {!selecting ? (
-          <BookmarkButton
-            hostType="text"
-            hostId={text.id}
-            compact
-            className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
-          />
-        ) : null}
+        {!selecting ? <CardBookmarkButton hostType="text" hostId={text.id} /> : null}
         <StudioCardOverlay
           studioId={text.studioId}
           studioName={text.studioName}
@@ -3061,7 +3110,11 @@ export function TextTile({ text, engagement, selected, onSelect, selecting, onCl
           </h2>
           <div className="mt-1 flex items-center gap-2 text-[11px] text-muted">
             {text.date ? <span>{text.date}</span> : null}
-            {text.studioName ? <span className="truncate">{text.studioName}</span> : null}
+            {text.studioName ? (
+              <span className="truncate" title={text.studioName}>
+                {text.studioName}
+              </span>
+            ) : null}
           </div>
         </div>
         <MediaCardPerformerBadges performerItems={text.performers} onNavigate={onNavigate} />
@@ -3132,6 +3185,7 @@ export function TagTile({
       media={
         <>
           <RatingBanner rating={engagement?.rating} />
+          {!selecting ? <CardBookmarkButton hostType="tag" hostId={tag.id} /> : null}
           {favorite ? (
             <Heart className="absolute right-2 top-2 z-10 h-4 w-4 fill-red-500 text-red-500 drop-shadow" />
           ) : null}
@@ -3172,7 +3226,10 @@ export function TagTile({
       }
       body={
         <>
-          <h3 className="card-title truncate text-sm font-semibold text-foreground group-hover:text-accent">
+          <h3
+            className="card-title truncate text-sm font-semibold text-foreground group-hover:text-accent"
+            title={tag.name}
+          >
             {tag.name}
           </h3>
           {tag.tagGroupName ? (
@@ -3181,7 +3238,9 @@ export function TagTile({
                 className="h-2 w-2 rounded-full border border-border"
                 style={{ backgroundColor: tag.tagGroupColor ?? "transparent" }}
               />
-              <span className="truncate">{tag.tagGroupName}</span>
+              <span className="truncate" title={tag.tagGroupName}>
+                {tag.tagGroupName}
+              </span>
             </div>
           ) : null}
           {tag.description ? <p className="line-clamp-1 text-xs text-secondary">{tag.description}</p> : null}
@@ -3290,18 +3349,24 @@ export function FaceTile({
   face,
   onClick,
   detailTab,
+  appearanceView,
   selected,
   onSelect,
   selecting,
   selectionLabel,
+  hideName = false,
   children,
 }: {
   face: Face;
   onClick: (options?: MultiSelectToggleOptions) => void;
   /** Names the face in the selection toggle's accessible name. */
   selectionLabel?: string;
+  /** Leaves out the face's name and update date, for a grid whose `children` already say who the face is. */
+  hideName?: boolean;
   /** The face page tab the tile opens; defaults to the page's first tab. */
   detailTab?: string;
+  /** Opens the face on its suspicious appearances instead. */
+  appearanceView?: "suspicious";
   selected?: boolean;
   onSelect?: (options?: MultiSelectToggleOptions) => void;
   selecting?: boolean;
@@ -3311,7 +3376,7 @@ export function FaceTile({
 
   return (
     <EntityTileFrame
-      route={{ page: "face", id: face.id, detailTab }}
+      route={{ page: "face", id: face.id, detailTab: appearanceView ? "appearances" : detailTab, appearanceView }}
       label={`Open face ${title}`}
       onClick={onClick}
       selected={selected}
@@ -3319,7 +3384,8 @@ export function FaceTile({
       selecting={selecting}
       selectionLabel={selectionLabel}
       mediaClassName="aspect-square bg-surface/80"
-      bodyClassName="p-2.5"
+      // Only linked faces get the green line, so a page of unlinked faces under review stays neutral.
+      bodyClassName={hideName && face.performerId ? "border-t-emerald-500/50 p-2.5" : "p-2.5"}
       extensionClassName="border-t border-border/50 p-2.5"
       extensionBeforeFooter
       media={
@@ -3359,14 +3425,23 @@ export function FaceTile({
         </>
       }
       body={
-        <>
-          <h3 className="card-title truncate text-sm font-semibold text-foreground group-hover:text-accent">{title}</h3>
-          <div className="truncate text-xs text-secondary">
-            {face.performerId && face.performerName
-              ? `Updated ${formatDate(face.updatedAt)}`
-              : face.performerName || `Updated ${formatDate(face.updatedAt)}`}
-          </div>
-        </>
+        hideName ? (
+          children
+        ) : (
+          <>
+            <h3
+              className="card-title truncate text-sm font-semibold text-foreground group-hover:text-accent"
+              title={title}
+            >
+              {title}
+            </h3>
+            <div className="truncate text-xs text-secondary" title={face.performerId ? undefined : face.performerName}>
+              {face.performerId && face.performerName
+                ? `Updated ${formatDate(face.updatedAt)}`
+                : face.performerName || `Updated ${formatDate(face.updatedAt)}`}
+            </div>
+          </>
+        )
       }
       footer={
         <>
@@ -3396,7 +3471,7 @@ export function FaceTile({
         </>
       }
     >
-      {children}
+      {hideName ? null : children}
     </EntityTileFrame>
   );
 }
@@ -3461,7 +3536,9 @@ function FaceAppearancesPopoverContent({ faceId, hostType }: { faceId: number; h
                     (event.currentTarget as HTMLImageElement).style.display = "none";
                   }}
                 />
-                <span className="truncate text-[11px]">{label}</span>
+                <span className="truncate text-[11px]" title={label}>
+                  {label}
+                </span>
               </>
             )}
           </a>
@@ -3471,32 +3548,51 @@ function FaceAppearancesPopoverContent({ faceId, hostType }: { faceId: number; h
   );
 }
 
+/** Tells a video, a gallery and an image apart next to its title. */
+export function FaceAppearanceKindIcon({
+  kind,
+  className = "h-4 w-4 shrink-0 text-muted",
+}: {
+  kind: FaceAppearanceGroup["kind"];
+  className?: string;
+}) {
+  const Icon = kind === "video" ? Film : kind === "gallery" ? ImagesIcon : ImageIcon;
+  const label = kind === "video" ? "Video" : kind === "gallery" ? "Gallery" : "Image";
+  return (
+    <span role="img" aria-label={label} title={label} className="inline-flex shrink-0">
+      <Icon className={className} />
+    </span>
+  );
+}
+
 export function FaceAppearanceTile({
-  appearance,
+  group,
   onClick,
+  onNavigate,
   children,
 }: {
-  appearance: FaceAppearance;
+  group: FaceAppearanceGroup;
   onClick: () => void;
+  onNavigate?: (route: any) => void;
   /** Optional actions rendered below the card, e.g. correcting a face that is not really in this host. */
   children?: React.ReactNode;
 }) {
-  const hostLabel = appearance.title || `${appearance.hostType === "image" ? "Image" : "Video"} #${appearance.hostId}`;
-  const Icon = appearance.hostType === "image" ? ImagesIcon : Film;
+  const hostLabel = group.title;
+  const single = group.kind === "gallery" ? undefined : group.items[0]?.appearance;
 
   return (
     <EntityTileFrame
-      route={{ page: appearance.hostType, id: appearance.hostId }}
+      route={{ page: group.kind, id: group.id }}
       label={`Open ${hostLabel}`}
       onClick={onClick}
-      mediaClassName={appearance.hostType === "image" ? "aspect-square bg-surface/80" : "aspect-video bg-surface/80"}
+      mediaClassName={group.kind === "video" ? "aspect-video bg-surface/80" : "aspect-square bg-surface/80"}
       media={
         <>
           <div className="absolute inset-0 flex items-center justify-center text-muted">
-            <Icon className="h-10 w-10" />
+            <FaceAppearanceKindIcon kind={group.kind} className="h-10 w-10" />
           </div>
           <LoadedImage
-            src={appearance.thumbnailUrl}
+            src={group.thumbnailUrl}
             alt={hostLabel}
             className="relative h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
             loading="lazy"
@@ -3508,34 +3604,46 @@ export function FaceAppearanceTile({
       }
       body={
         <>
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-secondary">
-            <span className="inline-flex items-center gap-1 rounded border border-border bg-surface/70 px-1.5 py-0.5">
-              <Icon className="h-3 w-3" />
-              {appearance.hostType}
-            </span>
-            {appearance.hostType === "video" ? (
-              <span>{formatFaceAppearanceTimeRange(appearance)}</span>
-            ) : (
-              <span>Image appearance</span>
-            )}
+          <div className="flex min-w-0 items-center gap-1.5">
+            <FaceAppearanceKindIcon kind={group.kind} />
+            <h3
+              className="card-title truncate text-sm font-semibold text-foreground group-hover:text-accent"
+              title={hostLabel}
+            >
+              {hostLabel}
+            </h3>
           </div>
-          <h3 className="card-title truncate text-sm font-semibold text-foreground group-hover:text-accent">
-            {hostLabel}
-          </h3>
-          {appearance.topConfidence != null ? (
-            <div className="text-xs text-secondary">{Math.round(appearance.topConfidence * 100)}% confidence</div>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
+            {group.date ? <span>{formatDate(group.date)}</span> : null}
+            {group.kind === "video" ? <span>{formatFaceAppearanceTimeRange(group)}</span> : null}
+          </div>
+          <MediaCardPerformerBadges
+            performerItems={group.performers.map((performer) => ({
+              ...performer,
+              imagePath: performer.imagePath ?? undefined,
+            }))}
+            onNavigate={onNavigate}
+          />
+          {group.topConfidence != null ? (
+            <div className="text-xs text-secondary">{Math.round(group.topConfidence * 100)}% confidence</div>
           ) : null}
         </>
       }
       footer={
         <>
-          <CountPill icon={<Film className="w-3.5 h-3.5" />} count={appearance.frameSampleCount} title="Frames" />
-          <CountPill
-            icon={<Eye className="w-3.5 h-3.5" />}
-            count={appearance.retainedSpatialSampleCount}
-            title="Samples"
-          />
-          <CountPill icon={<Layers className="w-3.5 h-3.5" />} count={appearance.segmentCount} title="Segments" />
+          {single ? (
+            <>
+              <CountPill icon={<Film className="w-3.5 h-3.5" />} count={group.frameSampleCount} title="Frames" />
+              <CountPill
+                icon={<Eye className="w-3.5 h-3.5" />}
+                count={single.retainedSpatialSampleCount}
+                title="Samples"
+              />
+              <CountPill icon={<Layers className="w-3.5 h-3.5" />} count={single.segmentCount} title="Segments" />
+            </>
+          ) : (
+            <CountPill icon={<ImagesIcon className="w-3.5 h-3.5" />} count={group.hostCount} title="Images" />
+          )}
         </>
       }
     >
@@ -3544,7 +3652,7 @@ export function FaceAppearanceTile({
   );
 }
 
-function formatFaceAppearanceTimeRange(appearance: FaceAppearance) {
+function formatFaceAppearanceTimeRange(appearance: Pick<FaceAppearanceGroup, "firstSeenAtSec" | "lastSeenAtSec">) {
   const start = appearance.firstSeenAtSec == null ? null : formatFaceAppearanceTime(appearance.firstSeenAtSec);
   const end = appearance.lastSeenAtSec == null ? null : formatFaceAppearanceTime(appearance.lastSeenAtSec);
   return start && end && start !== end ? `${start} - ${end}` : (start ?? end ?? "Video appearance");
@@ -3632,6 +3740,7 @@ export function SegmentTile({
 
   return (
     <article
+      data-result-item
       onClick={selecting ? (event) => onClick(toggleOptionsFromEvent(event)) : undefined}
       className={`entity-card video-card group relative flex h-full flex-col overflow-hidden rounded border bg-card transition-all ${selected ? "border-accent ring-2 ring-accent" : "border-border hover:border-accent/60"}`}
     >
@@ -3681,11 +3790,14 @@ export function SegmentTile({
                 {...createNestedRouteLinkProps<HTMLAnchorElement>(faceRoute, onOpenFace)}
                 aria-label={`Open face ${title}${segment.titleIsSuggestion ? " (suggested)" : ""}`}
                 className="relative z-10 line-clamp-2 min-w-0 hover:text-accent hover:underline"
+                title={title}
               >
                 {title}
               </a>
             ) : (
-              <span className="line-clamp-2 min-w-0">{title}</span>
+              <span className="line-clamp-2 min-w-0" title={title}>
+                {title}
+              </span>
             )}
             {segment.titleIsSuggestion ? <SuggestedNameMarker /> : null}
           </div>
@@ -3699,7 +3811,9 @@ export function SegmentTile({
               {hostTitle}
             </a>
           ) : (
-            <div className="mt-1 truncate text-xs text-secondary">{hostTitle}</div>
+            <div className="mt-1 truncate text-xs text-secondary" title={hostTitle}>
+              {hostTitle}
+            </div>
           )}
         </div>
         {details.length > 0 ? <div className="truncate text-[11px] text-muted">{details.join(" · ")}</div> : null}

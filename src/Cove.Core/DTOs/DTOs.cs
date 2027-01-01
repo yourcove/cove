@@ -68,6 +68,13 @@ public record VideoDto(
 
     /// <summary>Open file health issues recorded for the video; non-positional for the same binary-compatibility reason.</summary>
     public int OpenHealthIssueCount { get; init; }
+
+    /// <summary>
+    /// The single-value fields that hold what a person entered (<c>title</c>, <c>code</c>, <c>details</c>,
+    /// <c>director</c>, <c>date</c>, <c>productionDate</c>, <c>studio</c>), which a metadata source does not
+    /// replace unless the person chooses so. Sent on lists and details; non-positional, see src/Cove.Sdk/README.md.
+    /// </summary>
+    public List<string>? HandEditedFields { get; init; }
 }
 
 /// <summary>How a VR video should be projected. <paramref name="FieldOfView"/> is the horizontal
@@ -90,6 +97,14 @@ public record VideoCreateDto(
     // Not positional, see src/Cove.Sdk/README.md.
     [PartialDate]
     public string? ProductionDate { get; init; }
+
+    /// <summary>
+    /// Fields in this request that a person did not enter, such as a title parsed from a file name. They are
+    /// saved, but not treated as hand-edited; see <see cref="VideoDto.HandEditedFields"/>.
+    /// Names: title, code, details, director, date, productionDate, studioId.
+    /// Not positional, see src/Cove.Sdk/README.md.
+    /// </summary>
+    public List<string>? GeneratedFields { get; init; }
 }
 
 public record VideoUpdateDto(
@@ -108,6 +123,14 @@ public record VideoUpdateDto(
     /// <summary>Sets the production date. Clear it with <c>"productionDate"</c> in <see cref="ClearFields"/>.</summary>
     [PartialDate]
     public string? ProductionDate { get; init; }
+
+    /// <summary>
+    /// Fields in this request that a person did not enter, such as a title parsed from a file name. They are
+    /// saved, but not treated as hand-edited; see <see cref="VideoDto.HandEditedFields"/>.
+    /// Names: title, code, details, director, date, productionDate, studioId.
+    /// Not positional, see src/Cove.Sdk/README.md.
+    /// </summary>
+    public List<string>? GeneratedFields { get; init; }
 }
 
 // ===== PERFORMER DTOs =====
@@ -715,6 +738,65 @@ public record VideoFileDto(int Id, string Path, string Basename, string Format,
     /// against the current shape (see the Compatibility / ABI section of src/Cove.Sdk/README.md).
     /// </summary>
     public string? SourceUnreadableReason { get; init; }
+
+    /// <summary>
+    /// Stream details the scanner read with ffprobe. List responses leave out the track lists. An init property
+    /// for the same reason as <see cref="SourceUnreadableReason"/>.
+    /// </summary>
+    public VideoFileProbeDto? Probe { get; init; }
+}
+
+/// <summary>
+/// Stream details of a video file. Each value is null when ffprobe did not report it or the file has not been
+/// probed by a scanner that reads it. Init properties, so values can be added without breaking extensions.
+/// </summary>
+public record VideoFileProbeDto
+{
+    public int ProbeVersion { get; init; }
+    public string? VideoCodecTag { get; init; }
+    public string? VideoProfile { get; init; }
+    public int? VideoLevel { get; init; }
+    public string? PixelFormat { get; init; }
+    public int? BitDepth { get; init; }
+    public string? ColorTransfer { get; init; }
+    public string? ColorPrimaries { get; init; }
+    public long? VideoBitRate { get; init; }
+    public string? FieldOrder { get; init; }
+    public bool? IndexAtStart { get; init; }
+    public List<VideoFileAudioTrackDto>? AudioTracks { get; init; }
+    public List<VideoFileSubtitleTrackDto>? SubtitleTracks { get; init; }
+}
+
+public record VideoFileAudioTrackDto
+{
+    public string Codec { get; init; } = string.Empty;
+    public string? Profile { get; init; }
+    public int? Channels { get; init; }
+    public string? ChannelLayout { get; init; }
+    public int? SampleRate { get; init; }
+    public long? BitRate { get; init; }
+    public string? Language { get; init; }
+    public string? Title { get; init; }
+    public bool IsDefault { get; init; }
+    public bool IsCommentary { get; init; }
+    public bool IsDub { get; init; }
+    public bool IsOriginal { get; init; }
+    public bool IsHearingImpaired { get; init; }
+    public bool IsVisualImpaired { get; init; }
+}
+
+public record VideoFileSubtitleTrackDto
+{
+    public string Codec { get; init; } = string.Empty;
+    public string? Language { get; init; }
+    public string? Title { get; init; }
+    public bool IsDefault { get; init; }
+    public bool IsForced { get; init; }
+    public bool IsCommentary { get; init; }
+    public bool IsDub { get; init; }
+    public bool IsOriginal { get; init; }
+    public bool IsHearingImpaired { get; init; }
+    public bool IsVisualImpaired { get; init; }
 }
 
 public record CaptionDto(int Id, string LanguageCode, string CaptionType, string Filename);
@@ -807,6 +889,11 @@ public record SegmentSpanDerivedQueryDto(
     double? MergeGapSec,
     double? MinDurationSec);
 
+public record SegmentSpanCombination(
+    bool MatchAny,
+    List<SegmentSpanSearchRequestDto> Included,
+    List<SegmentSpanSearchRequestDto> Excluded);
+
 public record SegmentSpanSearchRequestDto(
     int? Profile,
     SegmentSpanDerivedQueryDto? DerivedQuery,
@@ -854,7 +941,10 @@ public record SegmentSpanSearchRequestDto(
     int? Seed = null,
     int? TagDepth = null,
     int[]? VideoTagIds = null,
-    int? VideoTagDepth = null);
+    int? VideoTagDepth = null)
+{
+    public SegmentSpanCombination? Combination { get; init; }
+}
 
 public record SegmentSpanSearchResultItemDto(
     ResolvedSpan Span,
@@ -1314,7 +1404,11 @@ public record FaceHostFaceDto(
     // How many separate appearances (tracked face runs) this face has on THIS host, as opposed to the
     // library-wide AppearanceCount above. More than one means the face was detected as several distinct
     // runs here, which is what makes a within-host split meaningful.
-    int HostTrackCount = 1);
+    int HostTrackCount = 1)
+{
+    public string? SuggestedPerformerName { get; init; }
+    public string? PrimarySourceKey { get; init; }
+}
 
 /// <summary>
 /// One tracked appearance of a face on a single host, as reported by an <c>IFaceOccurrenceEditor</c>.
@@ -1364,9 +1458,25 @@ public record FaceNotPresentResultDto(
 /// Appearances of a face to move off it, and optionally the performer they really are. A host with no
 /// <see cref="FaceMoveAppearancesHostDto.GroupKeys"/> moves everything the face has there.
 /// </summary>
-public record FaceMoveAppearancesDto(IReadOnlyList<FaceMoveAppearancesHostDto> Moves, int? PerformerId = null);
+public record FaceMoveAppearancesDto(IReadOnlyList<FaceMoveAppearancesHostDto> Moves, int? PerformerId = null)
+{
+    /// <summary>
+    /// A face that an earlier part of the same move created and linked to <see cref="PerformerId"/>. A long move can be
+    /// sent in parts; the faces this part creates are combined into that one, so one person ends up with one new face.
+    /// Ignored when that face is no longer linked to the performer.
+    /// </summary>
+    public int? CombineWithFaceId { get; init; }
+}
 
-public record FaceMoveAppearancesHostDto(string HostType, int HostId, IReadOnlyList<string>? GroupKeys = null);
+public record FaceMoveAppearancesHostDto(string HostType, int HostId, IReadOnlyList<string>? GroupKeys = null)
+{
+    /// <summary>
+    /// The appearances that <see cref="GroupKeys"/> stood for when the user chose them. A key is only a number within a
+    /// file, so another analysis can give it to someone else. Nothing on the host moves unless the keys still name
+    /// exactly these.
+    /// </summary>
+    public IReadOnlyList<int>? AppearanceIds { get; init; }
+}
 
 public record FaceMoveAppearancesResultDto(IReadOnlyList<FaceMoveAppearancesOutcomeDto> Outcomes);
 
@@ -1647,6 +1757,19 @@ public record StatsDto(
     public IReadOnlyList<string> EstimatedCounts { get; init; } = [];
 }
 
+/// <summary>
+/// The library's file size and duration totals. Reading them scans every file, which takes seconds on a
+/// library with millions of files, so <c>GET /api/system/stats/files</c> serves them apart from the counts.
+/// </summary>
+public record StatsFileTotalsDto(
+    long VideoFileSize,
+    long ImageFileSize,
+    long AudioFileSize,
+    long TextFileSize,
+    long TotalFileSize,
+    double VideoDuration,
+    double AudioDuration);
+
 // ===== AUTH DTOs =====
 public record LoginRequest(string Username, string Password);
 public record LoginResponse(string Token, string Username);
@@ -1675,6 +1798,12 @@ public record SystemStatusDto(
     /// config, so it reaches users who cannot read the system configuration.
     /// </summary>
     public bool SfwMode { get; init; }
+
+    /// <summary>
+    /// How long the browser waits for a normal request, in seconds; 0 means no limit. Reported here so it
+    /// reaches users who cannot read the system configuration.
+    /// </summary>
+    public int RequestTimeoutSeconds { get; init; } = CoveConfiguration.DefaultRequestTimeoutSeconds;
 }
 
 public record CoveConfigDto
@@ -1686,6 +1815,8 @@ public record CoveConfigDto
     public int Port { get; init; } = 5073;
     /// <summary>Memory the managed database keeps for caching, in MB; applied on restart.</summary>
     public int DatabaseCacheMb { get; init; } = PostgresConfig.DefaultSharedBuffersMb;
+    /// <summary>How long the browser waits for a normal request, in seconds; 0 means no limit. Null keeps the current value.</summary>
+    public int? RequestTimeoutSeconds { get; init; }
     // Mirrors CoveConfiguration: fresh-install default leaves ~3 logical processors free.
     public int MaxParallelTasks { get; init; } = System.Math.Max(1, System.Environment.ProcessorCount - 3);
     public int MaxConcurrentDownloads { get; init; } = 3;
@@ -1694,7 +1825,9 @@ public record CoveConfigDto
     public List<DownloaderPathOverrideDto> DownloaderPathOverrides { get; init; } = [];
     public List<DownloaderSiteCredentialDto> DownloaderSiteCredentials { get; init; } = [];
     public bool CalculateMd5 { get; init; }
+    /// <summary>The ffmpeg Cove runs. Read-only: a settings save or config restore ignores it.</summary>
     public string? FfmpegPath { get; init; }
+    /// <summary>The ffprobe Cove runs. Read-only: a settings save or config restore ignores it.</summary>
     public string? FfprobePath { get; init; }
     public int MaxStreamingTranscodeSize { get; init; }
     // Unified hardware-acceleration policy: "off" | "auto" | "nvenc" | "qsv" | "vaapi" | "amf" | "videotoolbox".
@@ -1724,6 +1857,8 @@ public record CoveConfigDto
     public List<string> ExcludeImagePatterns { get; init; } = [];
     public List<string> ExcludeGalleryPatterns { get; init; } = [];
     public bool CreateGalleriesFromFolders { get; init; }
+    /// <summary>Whether a scan reads the technical details of unchanged videos again when a new release needs it. Omit it to keep the current choice.</summary>
+    public bool? UpdateVideoDetailsAfterUpgrade { get; init; }
     public bool WriteImageThumbnails { get; init; }
     public bool CreateImageClipsFromVideos { get; init; }
     public string GalleryCoverRegex { get; init; } = "(poster|cover|folder|board)\\.[^\\.]+$";
@@ -1978,6 +2113,7 @@ public record IdentifyDefaultsConfigDto
     public bool CreateTags { get; init; } = true;
     public bool CreatePerformers { get; init; } = true;
     public bool CreateStudios { get; init; } = true;
+    public bool MarkOrganized { get; init; }
     /// <summary>The confidence, in percent, a candidate must reach to be applied without a person looking.</summary>
     public int AutoApplyMinConfidence { get; init; } = 95;
     /// <summary>"first", "fill-gaps" or "merge": what happens when several servers hold the same scene.</summary>
@@ -2001,6 +2137,7 @@ public record MetadataServerDto
     public string ApiKey { get; init; } = "";
     public string Name { get; init; } = "";
     public int MaxRequestsPerMinute { get; init; } = 240;
+    public string UserAgent { get; init; } = "";
 }
 
 public record MetadataServerValidationResultDto(bool Valid, string Status, string? Username);
@@ -2336,6 +2473,8 @@ public record VideoMatchResultDto
     public string RunId { get; init; } = string.Empty;
     public DateTime EvaluatedAt { get; init; }
     public string Outcome { get; init; } = string.Empty;
+    /// <summary>The original outcome when rejections changed the displayed outcome.</summary>
+    public string? RunOutcome { get; init; }
     public double? BestConfidence { get; init; }
     /// <summary>The confidence a candidate had to reach in that run, 0 to 1.</summary>
     public double Threshold { get; init; }
@@ -2343,6 +2482,68 @@ public record VideoMatchResultDto
     public string? AppliedSource { get; init; }
     public string? AppliedRemoteId { get; init; }
     public string? Error { get; init; }
+    /// <summary>
+    /// The best match's records in the run's order of preference: the first that reaches a threshold is the
+    /// one to apply there, and the others that reach it are the same scene elsewhere. Null when the run left
+    /// no such choice, and empty when matches point at different scenes, so a person has to make it.
+    /// </summary>
+    public List<MatchServerRecordDto>? Records { get; init; }
+}
+
+/// <summary>Asks for the stored results of these videos, a page of a list at a time.</summary>
+public record VideoMatchResultsRequestDto
+{
+    public List<int> VideoIds { get; init; } = [];
+}
+
+/// <summary>How many of the matching videos have a stored result of one kind.</summary>
+public record ResearchBinDto
+{
+    /// <summary>One of VideoMatchOutcomes, NoStoredResult included.</summary>
+    public string Outcome { get; init; } = string.Empty;
+    /// <summary>How sure the best match is: the lowest whole percent of the range. Null without a confidence.</summary>
+    public int? FromPercent { get; init; }
+    public int Count { get; init; }
+}
+
+/// <summary>
+/// Which videos a Research run would take: those a filter matches, set against the metadata servers it
+/// would ask.
+/// </summary>
+public class VideoResearchScopeRequestDto : FilteredQueryRequest<VideoFilter>
+{
+    /// <summary>The metadata servers the run would ask, by endpoint.</summary>
+    public List<string> Endpoints { get; set; } = [];
+    /// <summary>Only videos no run has stored a result for, whatever result the filter asks for.</summary>
+    public bool WithoutResult { get; set; }
+}
+
+public record VideoResearchScopeDto
+{
+    /// <summary>The matching videos that are linked to none of the servers.</summary>
+    public List<int> VideoIds { get; init; } = [];
+    /// <summary>The matching videos that are linked to at least one of them.</summary>
+    public List<int> LinkedVideoIds { get; init; } = [];
+}
+
+/// <summary>
+/// The stored result a person reviewed, as it was shown to them. An import that carries it is refused when
+/// what it would save is no longer that.
+/// </summary>
+public record ReviewedResearchDto
+{
+    public string RunId { get; init; } = string.Empty;
+    /// <summary>The records the import takes, with the fields a stored result keeps of each.</summary>
+    public List<ReviewedResearchRecordDto> Records { get; init; } = [];
+}
+
+public record ReviewedResearchRecordDto
+{
+    public string Endpoint { get; init; } = string.Empty;
+    public string RemoteId { get; init; } = string.Empty;
+    public string? Title { get; init; }
+    public string? StudioName { get; init; }
+    public string? Date { get; init; }
 }
 
 public record VideoMatchResultCandidateDto
@@ -2355,6 +2556,20 @@ public record VideoMatchResultCandidateDto
     public string? Date { get; init; }
     public double Confidence { get; init; }
     public List<MatchSignalDto> Signals { get; init; } = [];
+    /// <summary>
+    /// When the candidate was last checked, if that was before the result's own run: that run did not ask its
+    /// server, or got no answer. Null when the run checked it.
+    /// </summary>
+    public DateTime? FoundAt { get; init; }
+    /// <summary>A person marked the candidate as not a match since the run. Not stored with it.</summary>
+    public bool Rejected { get; init; }
+    /// <summary>The video is linked to this record now. Not stored with it.</summary>
+    public bool Linked { get; init; }
+    /// <summary>
+    /// The questioned links this candidate is meant to take the place of. Given only while applying it would
+    /// remove no other link; null for a result stored before runs kept it.
+    /// </summary>
+    public List<MatchServerRecordDto>? ReplacesLinks { get; init; }
 }
 
 public record VideoMatchRejectionDto
@@ -2491,6 +2706,32 @@ public record MetadataServerVideoImportRequestDto
     // Links to another scene that this record takes the place of. Each is removed from the video
     // once this record is applied; a video is one scene.
     public List<MatchServerRecordDto>? ReplacesLinks { get; init; }
+    // Set when the record comes from a stored Research result: refuses the import when that result or a
+    // record it names is no longer what the person reviewed.
+    public ReviewedResearchDto? Reviewed { get; init; }
+    // Single values the person typed in the review. They win over this record and the others of the scene.
+    public VideoReviewEditsDto? Edits { get; init; }
+}
+
+/// <summary>
+/// Single values that a person typed in the review of a match or a merge, saved together with it. A field left out is
+/// not edited; an empty text clears it.
+/// </summary>
+public record VideoReviewEditsDto
+{
+    public string? Title { get; init; }
+    public string? Code { get; init; }
+    public string? Details { get; init; }
+    public string? Director { get; init; }
+    [PartialDate]
+    public string? Date { get; init; }
+    [PartialDate]
+    public string? ProductionDate { get; init; }
+    public int? StudioId { get; init; }
+    /// <summary>Clears "date", "productionDate" or "studioId".</summary>
+    public List<string>? ClearFields { get; init; }
+    /// <summary>Custom field values by key; null clears one. Custom fields that are not listed keep their values.</summary>
+    public Dictionary<string, object?>? CustomFields { get; init; }
 }
 
 public record MetadataServerEndpointDto(string Endpoint);
@@ -2552,6 +2793,8 @@ public record ApplyVideoScrapeAttemptDto(
     /// looking the scraped name up, when the studio mode is not "skip".
     /// </summary>
     public int? LinkedStudioId { get; init; }
+    /// <summary>Single values the person typed in the review of a video's scrape. They win over the scrape.</summary>
+    public VideoReviewEditsDto? Edits { get; init; }
 }
 
 public record ScrapeCollectionItemSelectionDto(string? Name, string? Action);
@@ -2825,6 +3068,8 @@ public record BulkVideoUpdateDto
     public BulkUpdateMode GalleryMode { get; init; } = BulkUpdateMode.Add;
     public List<VideoGroupInputDto>? GroupIds { get; init; }
     public BulkUpdateMode GroupMode { get; init; } = BulkUpdateMode.Add;
+    /// <summary>Saves every selected item for later for the current user (true) or removes them (false).</summary>
+    public bool? SaveForLater { get; init; }
 }
 
 public record BulkPerformerUpdateDto
@@ -2841,6 +3086,8 @@ public record BulkPerformerUpdateDto
     /// <inheritdoc cref="BulkVideoUpdateDto.CustomFields"/>
     public Dictionary<string, object?>? CustomFields { get; init; }
     public BulkUpdateMode CustomFieldMode { get; init; } = BulkUpdateMode.Add;
+    /// <summary>Saves every selected item for later for the current user (true) or removes them (false).</summary>
+    public bool? SaveForLater { get; init; }
 }
 
 public record BulkImageUpdateDto
@@ -2862,6 +3109,8 @@ public record BulkImageUpdateDto
     public BulkUpdateMode PerformerMode { get; init; } = BulkUpdateMode.Add;
     public List<int>? GalleryIds { get; init; }
     public BulkUpdateMode GalleryMode { get; init; } = BulkUpdateMode.Add;
+    /// <summary>Saves every selected item for later for the current user (true) or removes them (false).</summary>
+    public bool? SaveForLater { get; init; }
 }
 
 public record BulkGalleryUpdateDto
@@ -2881,6 +3130,8 @@ public record BulkGalleryUpdateDto
     public BulkUpdateMode TagMode { get; init; } = BulkUpdateMode.Add;
     public List<int>? PerformerIds { get; init; }
     public BulkUpdateMode PerformerMode { get; init; } = BulkUpdateMode.Add;
+    /// <summary>Saves every selected item for later for the current user (true) or removes them (false).</summary>
+    public bool? SaveForLater { get; init; }
 }
 
 public record BulkAudioUpdateDto
@@ -2900,6 +3151,8 @@ public record BulkAudioUpdateDto
     /// <inheritdoc cref="BulkVideoUpdateDto.CustomFields"/>
     public Dictionary<string, object?>? CustomFields { get; init; }
     public BulkUpdateMode CustomFieldMode { get; init; } = BulkUpdateMode.Add;
+    /// <summary>Saves every selected item for later for the current user (true) or removes them (false).</summary>
+    public bool? SaveForLater { get; init; }
 }
 
 public record BulkTextDocumentUpdateDto
@@ -2916,6 +3169,8 @@ public record BulkTextDocumentUpdateDto
     public BulkUpdateMode TagMode { get; init; } = BulkUpdateMode.Add;
     public List<int>? PerformerIds { get; init; }
     public BulkUpdateMode PerformerMode { get; init; } = BulkUpdateMode.Add;
+    /// <summary>Saves every selected item for later for the current user (true) or removes them (false).</summary>
+    public bool? SaveForLater { get; init; }
 }
 
 public record BulkStudioUpdateDto
@@ -2928,6 +3183,8 @@ public record BulkStudioUpdateDto
     public bool? Organized { get; init; }
     public List<int>? TagIds { get; init; }
     public BulkUpdateMode TagMode { get; init; } = BulkUpdateMode.Add;
+    /// <summary>Saves every selected item for later for the current user (true) or removes them (false).</summary>
+    public bool? SaveForLater { get; init; }
 }
 
 public record BulkTagUpdateDto
@@ -2946,6 +3203,8 @@ public record BulkTagUpdateDto
     public BulkUpdateMode ParentMode { get; init; } = BulkUpdateMode.Add;
     public List<int>? ChildIds { get; init; }
     public BulkUpdateMode ChildMode { get; init; } = BulkUpdateMode.Add;
+    /// <summary>Saves every selected item for later for the current user (true) or removes them (false).</summary>
+    public bool? SaveForLater { get; init; }
 }
 
 public record BulkGroupUpdateDto
@@ -2961,6 +3220,8 @@ public record BulkGroupUpdateDto
     public List<int>? TagIds { get; init; }
     public BulkUpdateMode TagMode { get; init; } = BulkUpdateMode.Add;
     public bool? ShowInVideoLists { get; init; }
+    /// <summary>Saves every selected item for later for the current user (true) or removes them (false).</summary>
+    public bool? SaveForLater { get; init; }
 }
 
 // ===== MERGE DTOs =====
@@ -3000,7 +3261,12 @@ public record VideoMergeMetadataDto(
     List<int>? GalleryIds = null,
     List<string>? Urls = null,
     List<VideoRemoteIdDto>? RemoteIds = null,
-    Dictionary<string, string>? CustomFields = null);
+    Dictionary<string, string>? CustomFields = null)
+{
+    // Not a positional parameter, for the reason given on VideoMergeDto.
+    /// <summary>What a person typed in the review. It wins over the choice of a side for the same field.</summary>
+    public VideoReviewEditsDto? Edits { get; init; }
+}
 public record PerformerMergeDto(int TargetId, List<int> SourceIds);
 public record TagMergeDto(int TargetId, List<int> SourceIds);
 public record StudioMergeDto(int TargetId, List<int> SourceIds);
@@ -3207,7 +3473,13 @@ public record IdentifyOptionsDto
     public bool? CreateTags { get; init; }
     public bool? CreatePerformers { get; init; }
     public bool? CreateStudios { get; init; }
-    public bool MarkOrganized { get; init; }
+    public bool MarkOrganized { get => MarkOrganizedChoice ?? false; init => MarkOrganizedChoice = value; }
+    /// <summary>
+    /// What the caller set <see cref="MarkOrganized"/> to. Null when it was not set, which uses the configured
+    /// default. Separate because shipped extensions bind to <see cref="MarkOrganized"/> as a plain bool.
+    /// </summary>
+    [JsonIgnore]
+    public bool? MarkOrganizedChoice { get; private init; }
     // No longer read: several plausible candidates now lower each other's confidence instead. Kept
     // because shipped extensions and saved requests set it.
     public bool SkipMultipleMatches { get; init; } = true;

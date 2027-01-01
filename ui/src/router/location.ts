@@ -15,6 +15,8 @@ export interface Route {
   /** Removals to open a video's trim editor with, from the `cut` parameter. */
   cut?: CutRange[];
   detailTab?: string;
+  /** Opens a face's appearances on the suspicious ones, from the `show` parameter. */
+  appearanceView?: "suspicious";
   spanKey?: string;
   profileId?: number;
   derivedQueryDescriptor?: SegmentDerivedQueryDescriptor;
@@ -410,6 +412,9 @@ export function buildRouteUrl(route: Route): string {
   if (route.detailTab) {
     params.set("tab", route.detailTab);
   }
+  if (route.appearanceView) {
+    params.set("show", route.appearanceView);
+  }
   if (route.seekTo != null && Number.isFinite(route.seekTo) && route.seekTo >= 0) {
     params.set("t", String(route.seekTo));
   }
@@ -776,6 +781,9 @@ function applyRouteSearch(route: Route, search?: string): Route {
 
   if (detailTab) {
     nextRoute = { ...nextRoute, detailTab };
+  }
+  if (route.page === "face" && params.get("show") === "suspicious") {
+    nextRoute = { ...nextRoute, appearanceView: "suspicious" };
   }
 
   const cut = parseCutParam(params.get("cut"));

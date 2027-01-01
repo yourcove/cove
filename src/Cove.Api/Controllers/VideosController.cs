@@ -35,6 +35,11 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
     // batch in which several related entities are contended in turn.
     internal const int MetadataImportNameConflictAttempts = 3;
 
+    // The stored results of one page of a list; the list's own pages are far smaller.
+    private const int MatchResultsLimit = 1000;
+
+    private ConflictObjectResult ReviewOutdated(string message) => Conflict(new { code = "RESEARCH_RESULT_REPLACED", message });
+
     private bool CanReadFiles => principalAccessor?.Current?.Has(Permissions.FilesRead) == true;
     private bool HasUserScopedEngagement => principalAccessor?.Current?.UserId != null;
     internal static string GetVisibleBasename(string path, string basename) => string.IsNullOrWhiteSpace(basename) ? System.IO.Path.GetFileName(path) : basename;
@@ -74,7 +79,8 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         var tagIdsByVideo = await EffectiveTagDtoLoader.LoadIdsAsync(db, AffinityHostType.Video, items.Select(video => video.Id), ct);
         var favorites = await EngagementQueryHelpers.GetCatalogFavoritesAsync(db, ct);
         var customFieldValues = await customFields.GetValuesAsync(CustomFieldEntityTypes.Video, items.Select(video => video.Id), ct);
-        var dtos = await AttachHealthAsync(items.Select(video => MapListToDto(video, favorites, GetCustomFields(customFieldValues, video.Id), tagIdsByVideo)).ToList(), ct);
+        var handEdited = await VideoHandEdits.LoadAsync(db, items, ct);
+        var dtos = await AttachHealthAsync(items.Select(video => MapListToDto(video, favorites, GetCustomFields(customFieldValues, video.Id), tagIdsByVideo, handEdited)).ToList(), ct);
         return Ok(new PaginatedResponse<VideoDto>(dtos, totalCount, page, perPage));
     }
 
@@ -230,10 +236,11 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         var customFieldValues = await customFields.GetValuesAsync(CustomFieldEntityTypes.Video, videoIds, ct);
         var tagIdsByVideo = await EffectiveTagDtoLoader.LoadIdsAsync(db, AffinityHostType.Video, videoIds, ct);
         var favorites = await EngagementQueryHelpers.GetCatalogFavoritesAsync(db, ct);
+        var handEdited = await VideoHandEdits.LoadAsync(db, videoLookup.Values, ct);
         var entries = rows.Select(row =>
         {
             if (row.Kind == "video" && videoLookup.TryGetValue(row.Id, out var video))
-            return new VideoListEntryDto("video", video.Id, MapListToDto(video, favorites, GetCustomFields(customFieldValues, video.Id), tagIdsByVideo));
+            return new VideoListEntryDto("video", video.Id, MapListToDto(video, favorites, GetCustomFields(customFieldValues, video.Id), tagIdsByVideo, handEdited));
             if (row.Kind == "compilation" && groupLookup.TryGetValue(row.Id, out var group))
                 return new VideoListEntryDto("compilation", group.Id, Group: MapCompilationGroupToDto(group, favorites));
             return null;
@@ -248,13 +255,16 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
     {
         if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
             return BadRequest(new { message = expressionError });
+        if (await ResolveExtensionLeavesAsync(req, ct) is { } failure)
+            return failure;
         // Results carry the caller's own favorites and ratings and depend on what they may read, so the cache is per caller.
         var principal = principalAccessor?.Current;
         var cacheKey = $"videos_find_{principal?.Kind}:{principal?.UserId}:{principal?.TokenId}:{principal?.Username}_{JsonSerializer.Serialize(req)}";
         // Extension providers may answer differently for the same caller over time (for example by
         // the user's mode in that extension), and nothing evicts this cache when they do.
         var canCache = !RelativeDateFilterJson.ContainsRelativeRule(req)
-            && (req.ObjectFilter?.ExtensionCriteria ?? []).Count == 0;
+            && (req.ObjectFilter?.ExtensionCriteria ?? []).Count == 0
+            && !FilterExpressionQuery.Contains(req.FilterExpression, leaf => leaf.ExtensionCriteria is { Count: > 0 });
         if (canCache && memoryCache.TryGetValue(cacheKey, out PaginatedResponse<VideoDto>? cachedResult) && cachedResult != null)
         {
             return Ok(cachedResult);
@@ -305,7 +315,8 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         var tagIdsByVideo = await EffectiveTagDtoLoader.LoadIdsAsync(db, AffinityHostType.Video, items.Select(video => video.Id), ct);
         var favorites = await EngagementQueryHelpers.GetCatalogFavoritesAsync(db, ct);
         var customFieldValues = await customFields.GetValuesAsync(CustomFieldEntityTypes.Video, items.Select(video => video.Id), ct);
-        var dtos = await AttachHealthAsync(items.Select(video => MapListToDto(video, favorites, GetCustomFields(customFieldValues, video.Id), tagIdsByVideo)).ToList(), ct);
+        var handEdited = await VideoHandEdits.LoadAsync(db, items, ct);
+        var dtos = await AttachHealthAsync(items.Select(video => MapListToDto(video, favorites, GetCustomFields(customFieldValues, video.Id), tagIdsByVideo, handEdited)).ToList(), ct);
         var result = new PaginatedResponse<VideoDto>(dtos, totalCount, findFilter.Page, findFilter.PerPage);
 
         if (canCache)
@@ -325,6 +336,8 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
     {
         if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
             return BadRequest(new { message = expressionError });
+        if (await ResolveExtensionLeavesAsync(req, ct) is { } failure)
+            return failure;
 
         var filter = req.ObjectFilter;
         if ((filter?.ExtensionCriteria ?? []).Count == 0)
@@ -354,6 +367,8 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
     {
         if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
             return BadRequest(new { message = expressionError });
+        if (await ResolveExtensionLeavesAsync(req, ct) is { } failure)
+            return failure;
 
         var filter = req.ObjectFilter ?? new VideoFilter();
         var findFilter = req.FindFilter ?? new FindFilter();
@@ -376,6 +391,24 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         return Ok(new VideoIdsDto(ids));
     }
 
+    private async Task<ObjectResult?> ResolveExtensionLeavesAsync(VideoFilteredQueryRequest req, CancellationToken ct)
+    {
+        try
+        {
+            foreach (var (leaf, candidates) in FilterExpressionQuery.ExtensionBranches(req.FilterExpression, f => f.ExtensionCriteria is { Count: > 0 }))
+            {
+                leaf.ExtensionMatchIds = null;
+                leaf.ExtensionMatchIds = [.. await ApplyExtensionCriteriaAsync(
+                    req.ObjectFilter ?? new VideoFilter(), req.FindFilter ?? new FindFilter(), candidates, ct, leaf.ExtensionCriteria)];
+            }
+            return null;
+        }
+        catch (Exception ex) when (ExtensionFilterProblem(ex) is { } problem)
+        {
+            return problem;
+        }
+    }
+
     private ObjectResult? ExtensionFilterProblem(Exception ex) => ex switch
     {
         ExtensionEntityFilterValidationException => UnprocessableEntity(new ProblemDetails { Title = "Invalid extension filter.", Detail = ex.Message }),
@@ -393,7 +426,8 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         VideoFilter filter,
         FindFilter findFilter,
         FilterExpression<VideoFilter>? filterExpression,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyList<ExtensionFilterCriterion>? criteria = null)
     {
         if (extensionFilters is null || principalAccessor?.Current is null)
             throw new InvalidOperationException("Extension filtering is unavailable.");
@@ -422,7 +456,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
 
         return await extensionFilters.ApplyAsync(
             "videos",
-            filter.ExtensionCriteria,
+            criteria ?? filter.ExtensionCriteria,
             [.. candidateIds.Where(authorizedIds.Contains)],
             principalAccessor.Current,
             ct);
@@ -507,6 +541,19 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             await tagProvenanceService.SyncTagSetAsync(AffinityHostType.Video, video.Id, [], dto.TagIds, cancellationToken: ct);
             await db.SaveChangesAsync(ct);
         }
+        var copied = VideoHandEdits.Snapshot.Empty;
+        if (dto.ParentVideoId is { } copiedId)
+        {
+            // What a sub-video takes over was not entered for it: the client copies the video it was made from,
+            // and the date and studio left out of the request come from the root video.
+            copied = VideoHandEdits.CopiedFrom(await db.Videos.AsNoTracking().SingleAsync(item => item.Id == copiedId, ct), video);
+            var values = VideoHandEdits.Capture(video);
+            if (dto.Date == null) copied = copied with { Date = values.Date };
+            if (dto.ProductionDate == null) copied = copied with { ProductionDate = values.ProductionDate };
+            if (dto.StudioId == null) copied = copied with { StudioId = values.StudioId };
+        }
+        await VideoHandEdits.RecordAsync(db, [(copied, video)], dto.GeneratedFields, ct);
+        await db.SaveChangesAsync(ct);
         if (dto.Rating.HasValue)
             await engagementService.SetVideoRatingAsync(video.Id, dto.Rating, cancellationToken: ct);
 
@@ -548,6 +595,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         }
         var previousTagIds = dto.TagIds != null ? video.VideoTags.Select(videoTag => videoTag.TagId).ToArray() : [];
         var clearFields = dto.ClearFields?.ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
+        var beforeEdit = VideoHandEdits.Capture(video);
 
         if (dto.Title != null) video.Title = string.IsNullOrWhiteSpace(dto.Title) ? null : dto.Title;
         if (dto.Code != null) video.Code = string.IsNullOrWhiteSpace(dto.Code) ? null : dto.Code;
@@ -619,6 +667,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
                 cancellationToken: ct);
         }
 
+        await VideoHandEdits.RecordAsync(db, [(beforeEdit, video)], dto.GeneratedFields, ct);
         await videoRepo.UpdateAsync(video, ct);
         if (dto.CustomFields != null && await customFields.SaveValuesAsync(CustomFieldEntityTypes.Video, id, dto.CustomFields, ct))
         {
@@ -788,6 +837,80 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         return result == null ? NoContent() : Ok(result);
     }
 
+    /// <summary>What the last research run found for each of these videos that has a stored result. Asks no server.</summary>
+    [HttpPost("match-results")]
+    public async Task<ActionResult<IReadOnlyList<VideoMatchResultDto>>> GetMatchResults([FromBody] VideoMatchResultsRequestDto dto, CancellationToken ct)
+    {
+        if (dto.VideoIds.Count > MatchResultsLimit)
+            return BadRequest(new { message = $"Ask for at most {MatchResultsLimit} videos at a time." });
+        return Ok(await new MatchEvidenceService(db).GetResultsAsync(dto.VideoIds, ct));
+    }
+
+    /// <summary>
+    /// How many of the videos a /find request matches have each kind of stored research result. The request's
+    /// own research criteria are ignored, so the counts stay put while one of them is chosen.
+    /// </summary>
+    [HttpPost("match-results/bins")]
+    public async Task<ActionResult<IReadOnlyList<ResearchBinDto>>> GetMatchResultBins([FromBody] VideoFilteredQueryRequest req, [FromServices] IVideoResearchBins bins, CancellationToken ct)
+    {
+        if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
+            return BadRequest(new { message = expressionError });
+        var filter = req.ObjectFilter ?? new VideoFilter();
+        filter.ResearchOutcomeCriterion = null;
+        filter.ResearchConfidenceCriterion = null;
+        filter.ResearchWaitingCriterion = null;
+        if (await ResolveExtensionLeavesAsync(req, ct) is { } failure)
+            return failure;
+
+        if ((filter.ExtensionCriteria ?? []).Count == 0)
+            return Ok(await bins.CountAsync(filter, req.FindFilter, req.FilterExpression, ct));
+
+        try
+        {
+            var matchingIds = await ApplyExtensionCriteriaAsync(filter, req.FindFilter ?? new FindFilter(), req.FilterExpression, ct);
+            // An empty list of ids would not narrow the filter at all.
+            return Ok(matchingIds.Count == 0 ? [] : await bins.CountAsync(new VideoFilter { Ids = [.. matchingIds] }, null, null, ct));
+        }
+        catch (Exception ex) when (ExtensionFilterProblem(ex) is { } problem)
+        {
+            return problem;
+        }
+    }
+
+    /// <summary>
+    /// The videos a research run over a /find request would take, apart by whether they are already linked to
+    /// one of the servers it would ask. Queues nothing.
+    /// </summary>
+    [HttpPost("research-scope")]
+    public async Task<ActionResult<VideoResearchScopeDto>> GetResearchScope([FromBody] VideoResearchScopeRequestDto req, CancellationToken ct)
+    {
+        var filter = req.ObjectFilter ?? new VideoFilter();
+        if (req.WithoutResult)
+        {
+            filter.ResearchOutcomeCriterion = new StringCriterion { Value = VideoMatchOutcomes.NoStoredResult };
+            filter.ResearchConfidenceCriterion = null;
+            filter.ResearchWaitingCriterion = null;
+        }
+
+        var found = await FindIds(new VideoFilteredQueryRequest { FindFilter = req.FindFilter, ObjectFilter = filter, FilterExpression = req.FilterExpression }, ct);
+        if ((found.Result as OkObjectResult)?.Value is not VideoIdsDto matching)
+            return found.Result!;
+
+        // A link can spell its server's address differently from the configuration.
+        var asked = req.Endpoints.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var spellings = (await db.Set<VideoRemoteId>().AsNoTracking().Select(link => link.Endpoint).Distinct().ToListAsync(ct))
+            .Where(endpoint => asked.Contains(metadataServerService.ConfiguredEndpointFor(endpoint)))
+            .ToList();
+        var linked = spellings.Count == 0
+            ? []
+            : (await db.Set<VideoRemoteId>().AsNoTracking().Where(link => spellings.Contains(link.Endpoint)).Select(link => link.VideoId).Distinct().ToListAsync(ct)).ToHashSet();
+        return Ok(new VideoResearchScopeDto
+        {
+            VideoIds = matching.Ids.Where(id => !linked.Contains(id)).ToList(),
+            LinkedVideoIds = matching.Ids.Where(linked.Contains).ToList(),
+        });
+    }
+
     /// <summary>Marks a candidate as not a match for the video. Later research runs and searches honour it.</summary>
     [HttpPost("{id:int}/match-rejections")]
     [RequiresPermission(Permissions.VideosWrite)]
@@ -807,6 +930,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         {
             db.VideoMatchRejections.Add(new VideoMatchRejection { VideoId = id, Endpoint = endpoint, RemoteId = remoteId });
             await db.SaveChangesAsync(ct);
+            await new MatchEvidenceService(db).UpdateForRejectionsAsync(id, ct);
         }
 
         return NoContent();
@@ -828,6 +952,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         {
             db.VideoMatchRejections.RemoveRange(rejections);
             await db.SaveChangesAsync(ct);
+            await new MatchEvidenceService(db).UpdateForRejectionsAsync(id, ct);
         }
 
         return NoContent();
@@ -871,10 +996,17 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
     [HttpPost("{id:int}/metadata-server/import")]
     [RequiresPermission(Permissions.VideosWrite)]
     [RequiresEntityAccess(EntityKinds.Video, Permissions.VideosWrite)]
+    [RequiresEntityAccess(EntityKinds.Studio, Permissions.StudiosRead, RouteValueName = null, ActionArgumentName = "dto", PropertyName = "Edits.StudioId", DeniedBehavior = EntityAccessDeniedBehavior.Forbidden)]
     public async Task<ActionResult<VideoDto>> ImportFromMetadataServer(int id, [FromBody] MetadataServerVideoImportRequestDto dto, CancellationToken ct)
     {
         var video = await videoRepo.GetByIdWithRelationsAsync(id, ct);
         if (video == null) return NotFound();
+        if (dto.Reviewed != null && await new MatchEvidenceService(db).FindReviewProblemAsync(id, dto, ct) is { } outdated)
+            return ReviewOutdated(outdated);
+        if (await VideoReviewEdits.ValidateAsync(db, dto.Edits, ct) is { } editError)
+            return BadRequest(new { code = "INVALID_EDIT", message = editError });
+        // Also keeps the same scene's records on other servers from filling a field the person cleared.
+        dto = VideoHandEdits.Protect(dto, VideoReviewEdits.FieldsOf(dto.Edits));
         IReadOnlyList<string> importWarnings;
 
         // Imports run concurrently (the tagger's Apply all sends several at once), and two that need the same
@@ -889,6 +1021,9 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             {
                 var imported = await metadataServerService.MergeVideoWithWarningsAsync(video, dto.Endpoint, dto.VideoId, dto, ct);
                 if (!imported.Imported) return NotFound();
+                // Fetching the record takes a while; a run or a rejection may have come in between.
+                if (dto.Reviewed != null && await new MatchEvidenceService(db).FindReviewProblemAsync(id, dto, ct) is { } replaced)
+                    return ReviewOutdated(replaced);
                 await db.SaveChangesAsync(ct);
                 importWarnings = imported.Warnings;
 
@@ -922,6 +1057,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
                 if (stored != null)
                 {
                     stored.Outcome = VideoMatchOutcomes.Applied;
+                    stored.RunOutcome = null;
                     stored.AppliedSource = dto.Endpoint;
                     stored.AppliedRemoteId = dto.VideoId;
                     await db.SaveChangesAsync(ct);
@@ -935,6 +1071,10 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
                 metadataServerService.ResetTrackedIdentityState();
                 video = await videoRepo.GetByIdWithRelationsAsync(id, ct);
                 if (video == null) return NotFound();
+            }
+            catch (ReviewedRecordChangedException exception)
+            {
+                return Conflict(new { code = "RESEARCH_RECORD_CHANGED", message = exception.Message });
             }
             catch (EntityNameConflictException exception)
             {
@@ -1089,7 +1229,9 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
 
         var customFieldValues = await customFields.GetValuesAsync(CustomFieldEntityTypes.Video, video.Id, cancellationToken);
         var favorites = await EngagementQueryHelpers.GetCatalogFavoritesAsync(db, cancellationToken);
-        return MapToDto(video, favorites, customFieldValues, engagement, preferUserSnapshot, effectiveTags, contextTagApplications, fieldProvenance, performerCounts);
+        var handEdited = await VideoHandEdits.LoadAsync(db, [video], cancellationToken);
+        return MapToDto(video, favorites, customFieldValues, engagement, preferUserSnapshot, effectiveTags, contextTagApplications, fieldProvenance, performerCounts)
+            with { HandEditedFields = handEdited.GetValueOrDefault(video.Id) ?? [] };
     }
 
     internal sealed class VideoListEntryKey : CustomFieldSortProjection
@@ -1161,7 +1303,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         group.QuerySourceKey,
         group.QueryJson,
         group.LastResolvedAt?.ToString("o"),
-        group.CachedItemCount,
+        db.SharesGroupItemCounts ? group.CachedItemCount : null,
         group.ShowInVideoLists,
         group.AllowedHostTypes,
         group.SortOrder
@@ -1179,6 +1321,55 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             ? EntityImageUrls.VideoScreenshot(ControllerContext.HttpContext, videoId, group.UpdatedAt, firstRange.StartSec)
             : null;
     }
+
+    private static VideoFileProbeDto? MapProbe(VideoFileProbeMetadata? metadata, bool includeTracks) => metadata == null ? null : new()
+    {
+        ProbeVersion = metadata.ProbeVersion,
+        VideoCodecTag = metadata.VideoCodecTag,
+        VideoProfile = metadata.VideoProfile,
+        VideoLevel = metadata.VideoLevel,
+        PixelFormat = metadata.PixelFormat,
+        BitDepth = metadata.BitDepth,
+        ColorTransfer = metadata.ColorTransfer,
+        ColorPrimaries = metadata.ColorPrimaries,
+        VideoBitRate = metadata.VideoBitRate,
+        FieldOrder = metadata.FieldOrder,
+        IndexAtStart = metadata.IndexAtStart,
+        AudioTracks = includeTracks
+            ? metadata.AudioTracks?.Select(track => new VideoFileAudioTrackDto
+            {
+                Codec = track.Codec,
+                Profile = track.Profile,
+                Channels = track.Channels,
+                ChannelLayout = track.ChannelLayout,
+                SampleRate = track.SampleRate,
+                BitRate = track.BitRate,
+                Language = track.Language,
+                Title = track.Title,
+                IsDefault = track.IsDefault,
+                IsCommentary = track.IsCommentary,
+                IsDub = track.IsDub,
+                IsOriginal = track.IsOriginal,
+                IsHearingImpaired = track.IsHearingImpaired,
+                IsVisualImpaired = track.IsVisualImpaired,
+            }).ToList()
+            : null,
+        SubtitleTracks = includeTracks && ScanVideoProcessor.HasReliableSubtitleTracks(metadata)
+            ? metadata.SubtitleTracks?.Select(track => new VideoFileSubtitleTrackDto
+            {
+                Codec = track.Codec,
+                Language = track.Language,
+                Title = track.Title,
+                IsDefault = track.IsDefault,
+                IsForced = track.IsForced,
+                IsCommentary = track.IsCommentary,
+                IsDub = track.IsDub,
+                IsOriginal = track.IsOriginal,
+                IsHearingImpaired = track.IsHearingImpaired,
+                IsVisualImpaired = track.IsVisualImpaired,
+            }).ToList()
+            : null,
+    };
 
     private VideoDto MapToDto(Video s, CatalogFavorites favorites, Dictionary<string, object>? customFieldValues = null, UserEngagementSnapshot? engagement = null, bool preferUserSnapshot = false, IReadOnlyDictionary<int, List<TagDto>>? effectiveTagsByVideoId = null, List<TagApplicationDto>? contextTagApplications = null, List<FieldProvenanceDto>? fieldProvenance = null, IReadOnlyDictionary<int, PerformerSummaryCounts>? performerCounts = null) => new(
         s.Id, s.Title, s.Code, s.Details, s.Director,
@@ -1205,6 +1396,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             f.Captions.Select(c => new CaptionDto(c.Id, c.LanguageCode, c.CaptionType, c.Filename)).ToList())
         {
             SourceUnreadableReason = f.IsSourceKnownUnreadable ? f.SourceUnreadableReason : null,
+            Probe = MapProbe(f.ProbeMetadata, includeTracks: true),
         }).ToList(),
         MapWholeVideoGroups(s),
         s.VideoGalleries.Where(sg => sg.Gallery != null).Select(sg => new GallerySummaryDto(sg.Gallery!.Id, sg.Gallery.Title, PartialDate.Format(sg.Gallery.Date, sg.Gallery.DatePrecision))).ToList(),
@@ -1226,7 +1418,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         ProductionDate = PartialDate.Format(s.ProductionDate, s.ProductionDatePrecision),
     };
 
-    private VideoDto MapListToDto(Video s, CatalogFavorites favorites, Dictionary<string, object>? customFieldValues = null, IReadOnlyDictionary<int, List<int>>? tagIdsByVideoId = null) => new(
+    private VideoDto MapListToDto(Video s, CatalogFavorites favorites, Dictionary<string, object>? customFieldValues = null, IReadOnlyDictionary<int, List<int>>? tagIdsByVideoId = null, IReadOnlyDictionary<int, List<string>>? handEditedFields = null) => new(
         s.Id, s.Title, s.Code, s.Details, s.Director,
         PartialDate.Format(s.Date, s.DatePrecision),
         s.Organized, s.IsVr, s.StudioId, s.Studio?.Name,
@@ -1251,6 +1443,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             [])
         {
             SourceUnreadableReason = f.IsSourceKnownUnreadable ? f.SourceUnreadableReason : null,
+            Probe = MapProbe(f.ProbeMetadata, includeTracks: false),
         }).ToList(),
         MapWholeVideoGroups(s),
         s.VideoGalleries.Where(sg => sg.Gallery != null).Select(sg => new GallerySummaryDto(sg.Gallery!.Id, sg.Gallery.Title, PartialDate.Format(sg.Gallery.Date, sg.Gallery.DatePrecision))).ToList(),
@@ -1269,6 +1462,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         Vr = ResolveVr(s),
         ProductionDate = PartialDate.Format(s.ProductionDate, s.ProductionDatePrecision),
         TagIds = tagIdsByVideoId?.GetValueOrDefault(s.Id) ?? [],
+        HandEditedFields = handEditedFields?.GetValueOrDefault(s.Id) ?? [],
     };
 
     private static List<TagDto> GetEffectiveTags(Video video, CatalogFavorites favorites, IReadOnlyDictionary<int, List<TagDto>>? effectiveTagsByVideoId)
@@ -1640,6 +1834,11 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
     [RequiresEntityAccess(EntityKinds.Group, Permissions.GroupsRead, RouteValueName = null, ActionArgumentName = "dto", PropertyName = "GroupIds.GroupId", DeniedBehavior = EntityAccessDeniedBehavior.Forbidden)]
     public async Task<IActionResult> BulkUpdate([FromBody] BulkVideoUpdateDto dto, CancellationToken ct)
     {
+        // Save for Later belongs to the current user. Refuse it before anything else in the request is written.
+        var bookmarkUserId = 0;
+        if (dto.SaveForLater.HasValue && !BulkBookmarks.TryGetUserId(principalAccessor?.Current, AffinityHostType.Video, out bookmarkUserId))
+            return Forbid();
+
         var videos = await db.Videos
             .Include(s => s.VideoTags)
             .Include(s => s.VideoPerformers)
@@ -1689,6 +1888,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             }
         }
 
+        var beforeEdits = videos.Select(video => (Before: VideoHandEdits.Capture(video), Video: video)).ToList();
         foreach (var video in videos)
         {
             var previousTagIds = dto.TagIds != null ? video.VideoTags.Select(videoTag => videoTag.TagId).ToArray() : [];
@@ -1759,6 +1959,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
                 MetadataCollectionUpdater.Touch(video);
         }
 
+        await VideoHandEdits.RecordAsync(db, beforeEdits, null, ct);
         await db.SaveChangesAsync(ct);
         if (dto.Rating.HasValue)
         {
@@ -1770,6 +1971,8 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             foreach (var video in videos)
                 await engagementService.SetFavoriteAsync(AffinityHostType.Video, video.Id, dto.Favorite.Value, ct);
         }
+        if (dto.SaveForLater is bool saveForLater)
+            await BulkBookmarks.SetAsync(db, bookmarkUserId, AffinityHostType.Video, videos.Select(item => item.Id), saveForLater, ct);
         return Ok(new BulkUpdateResult(videos.Select(video => video.Id).ToList()));
     }
 
@@ -1867,7 +2070,8 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         switch (result.Outcome)
         {
             case VideoMergeOutcome.InvalidMetadata:
-                return BadRequest(result.Error);
+                // As an object, because the UI shows only a message it can tell from a raw response body.
+                return BadRequest(new { message = result.Error });
             case VideoMergeOutcome.KeptVideoNotFound:
                 return NotFound("Target video not found");
             case VideoMergeOutcome.InvalidHierarchy:
@@ -2078,6 +2282,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             }
             db.Videos.Add(split);
             await db.SaveChangesAsync(ct);
+            await VideoHandEdits.RecordAsync(db, [(VideoHandEdits.CopiedFrom(source, split), split)], null, ct);
             if (dto.Metadata?.CustomFields is { } fields)
                 await customFields.SaveValuesAsync(CustomFieldEntityTypes.Video, split.Id, fields, ct);
             if (dto.Metadata?.TagIds is { Count: > 0 } tagIds && tagProvenanceService != null)

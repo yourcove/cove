@@ -42,6 +42,7 @@ function renderMenu() {
 
 async function openTransferDialog(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByTitle("Saved filters"));
+  await user.click(screen.getByRole("button", { name: "Manage" }));
   await user.click(screen.getByRole("button", { name: "Import / Export" }));
   return screen.getByRole("dialog", { name: "Import / Export saved filter" });
 }

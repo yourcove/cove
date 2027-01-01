@@ -80,6 +80,14 @@ public sealed partial class CoveClient
             payload: null,
             cancellationToken);
 
+    public Task<StatsFileTotalsDto> GetSystemStatsFileTotalsAsync(
+        CancellationToken cancellationToken = default)
+        => SendAsync<StatsFileTotalsDto>(
+            HttpMethod.Get,
+            WithCacheNonce("/api/system/stats/files"),
+            payload: null,
+            cancellationToken);
+
     public Task<SystemLogLevelStatus> GetSystemLogLevelAsync(
         CancellationToken cancellationToken = default)
         => SendAsync<SystemLogLevelStatus>(

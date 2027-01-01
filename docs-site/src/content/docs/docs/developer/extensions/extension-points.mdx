@@ -247,8 +247,8 @@ After the extension has validated the external protocol, call `CompleteAsync` wi
 `ExtensionIdentityAssertion`. The assertion contains the extension id, stable provider authority,
 exact case-sensitive subject, method, and display-only provider/account labels. Do not substitute a
 username or email for the authority's stable subject and do not trim or case-normalize that subject.
-Cove resolves only an identity that a user explicitly linked to an existing active, unlocked local
-account and returns a
+Cove resolves only an identity that a user explicitly linked to an existing active local
+account that has no lock without an end time (the temporary failed-login lockout does not prevent this) and returns a
 short-lived one-time code for a redirect to `/login#external_login_code=...`. Put the code in the URL
 fragment, not the query string, so browsers do not send it to Cove, reverse proxies, or access logs. The same browser
 redeems that code through Cove's generic auth API; only then does Cove recheck the account, issue

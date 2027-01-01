@@ -1,3 +1,5 @@
+import { useResultEscape } from "../hooks/useResultEscape";
+import { focusResults, resultItem, resultListProps } from "../keyboard/resultNavigation";
 import {
   useCallback,
   useEffect,
@@ -8,6 +10,13 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import {
+  composeFilters,
+  savedChips,
+  editableComposition,
+  withinExpressionLimits,
+} from "../utils/savedFilterComposition";
+import { ResearchIcon } from "./ResearchIcon";
 import { ViewInVrButton } from "./ViewInVrButton";
 import type { VrListSource } from "../vr/vrListRegistry";
 import {
@@ -100,7 +109,7 @@ import { MultiSortControl } from "./MultiSortControl";
 import { getWallColumnCountFromSizeLevel, getWallSizeLevelFromColumnCount, WallSizeControl } from "./WallSizeControl";
 import { useOptionalAppConfig } from "../state/AppConfigContext";
 
-export type DisplayMode = "grid" | "list" | "wall" | "tagger" | "graph" | "byGroup" | "feed" | "vertical";
+export type DisplayMode = "grid" | "list" | "wall" | "research" | "tagger" | "graph" | "byGroup" | "feed" | "vertical";
 
 export interface ListPageProps {
   title: string;
@@ -351,13 +360,45 @@ export function ListPage({
       ),
     [extensionCriteriaDefinitions],
   );
+  const composition = useMemo(
+    () =>
+      resolvedSavedFilterScope &&
+      (!resolvedSavedFilterScope.startsWith("ext:") || supportsFilterExpressions) &&
+      !objectFilter?.derivedSpanQuery &&
+      onObjectFilterChange
+        ? editableComposition(objectFilter ?? {}, mergedCriteriaDefinitions, supportsFilterExpressions)
+        : undefined,
+    [
+      resolvedSavedFilterScope,
+      supportsFilterExpressions,
+      mergedCriteriaDefinitions,
+      onObjectFilterChange,
+      objectFilter,
+    ],
+  );
+  const groups = composition?.groups ?? [];
+  const activeExtras = [
+    ...(extraFilterChips ?? []),
+    ...savedChips(groups, (group) => {
+      onObjectFilterChange?.(
+        composeFilters(
+          composition!.base,
+          groups.filter((other) => other !== group),
+        ),
+      );
+      onFilterChange({ ...filter, page: 1 });
+    }),
+  ];
+  const editorBase = composition?.base ?? objectFilter;
+  const fromEditor = (draft: Record<string, unknown>) =>
+    composeFilters(collapseExtensionCriteria(draft, objectFilter, multiIdExtensionFilterKeys), groups);
   const editorObjectFilter = useMemo(
     () =>
       migrateLegacyPerformerFavoriteCriterion(
-        expandExtensionCriteria(objectFilter ?? {}),
+        expandExtensionCriteria(editorBase ?? {}),
         mergedCriteriaDefinitions ?? [],
       ),
-    [mergedCriteriaDefinitions, objectFilter],
+    [mergedCriteriaDefinitions, editorBase],
   );
   const extensionSortOptions = useMemo(
     () =>
@@ -380,6 +421,7 @@ export function ListPage({
   );
 
   const perPage = filter.perPage ?? 25;
+  const searchFormRef = useRef<HTMLFormElement>(null);
   const previousSearchSortRef = useRef<PreviousSearchSort | null>(null);
   const switchToRelevance = useOptionalAppConfig()?.config?.ui.sortSearchesByRelevance ?? true;
   const infinitePageSize = allowInfinitePageSize && (perPage === 0 || infinitePageSizeOnly);
@@ -435,8 +477,10 @@ export function ListPage({
   const resultsChildren = reloading ? settledChildrenRef.current : children;
   const effectivePerPage = infinitePageSize ? Math.max(shownTotalCount, 1) : perPage;
   const totalPages = Math.max(1, Math.ceil(shownTotalCount / effectivePerPage));
-  const start = shownTotalCount > 0 ? (infinitePageSize ? 1 : (page - 1) * effectivePerPage + 1) : 0;
-  const end = infinitePageSize ? shownTotalCount : Math.min(page * effectivePerPage, shownTotalCount);
+  const pageStart = infinitePageSize ? 1 : (page - 1) * effectivePerPage + 1;
+  // The Research view can stand on a page its reviews have emptied.
+  const start = pageStart <= shownTotalCount ? pageStart : 0;
+  const end = infinitePageSize ? shownTotalCount : start && Math.min(page * effectivePerPage, shownTotalCount);
   const sortedSortOptions = useMemo(() => {
     const customSortOptions = createCustomFieldQueryDefinitions(customFieldDefinitions, "sortable").map(
       (definition) => ({
@@ -592,9 +636,33 @@ export function ListPage({
     [filter, onFilterChange, resolvedLoadState.status, totalCountPending, totalPages],
   );
 
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const previousResult = useRef<HTMLElement>(null);
+  useResultEscape(
+    showSelectionBar && (displayMode == null || displayMode === "grid") ? onSelectNone : undefined,
+    resultsRef,
+  );
+  const jumpToResults = useCallback(() => {
+    if (resultsRef.current?.ariaBusy !== "true") focusResults(resultsRef.current, previousResult.current);
+  }, []);
+
   // List-page keyboard shortcuts
   const listBindings = useMemo(
     () => [
+      { id: "list.focus.results", keys: "g r", surface: "list" as const, action: jumpToResults },
+      ...(showSelectionBar
+        ? [
+            {
+              id: "list.focus.selection",
+              keys: "s b",
+              surface: "list" as const,
+              action: () =>
+                selectionBarRef.current
+                  ?.querySelector<HTMLElement>("button:not(:disabled, [hidden]), a[href]")
+                  ?.focus(),
+            },
+          ]
+        : []),
       // "/" focuses search
       {
         id: "list.search",
@@ -634,6 +702,16 @@ export function ListPage({
                     keys: "v w",
                     surface: "list" as const,
                     action: () => onDisplayModeChange("wall"),
+                  },
+                ]
+              : []),
+            ...(availableDisplayModes.includes("research")
+              ? [
+                  {
+                    id: "list.view.research",
+                    keys: "v r",
+                    surface: "list" as const,
+                    action: () => onDisplayModeChange("research"),
                   },
                 ]
               : []),
@@ -753,6 +831,9 @@ export function ListPage({
       availableDisplayModes,
       cardSizeEntityType,
       goTo,
+      jumpToResults,
+      showSelectionBar,
+      selectionBarRef,
       keybindingOverrides,
       mergedCriteriaDefinitions,
       onDisplayModeChange,
@@ -777,6 +858,8 @@ export function ListPage({
     if (
       infinitePageSize ||
       totalCountPending ||
+      // Reviewing the last page empties it; the Research view keeps its rows and offers the ones left.
+      displayMode === "research" ||
       resolvedLoadState.status === "pending" ||
       resolvedLoadState.status === "error" ||
       page <= totalPages
@@ -785,19 +868,33 @@ export function ListPage({
     }
 
     onFilterChange({ ...filter, page: totalPages });
-  }, [filter, infinitePageSize, onFilterChange, page, resolvedLoadState.status, totalCountPending, totalPages]);
+  }, [
+    displayMode,
+    filter,
+    infinitePageSize,
+    onFilterChange,
+    page,
+    resolvedLoadState.status,
+    totalCountPending,
+    totalPages,
+  ]);
 
   return (
     <div className="list-page space-y-0">
+      <button type="button" className="keyboard-skip" onClick={jumpToResults}>
+        Skip to results
+      </button>
       <div ref={stickyToolbarSentinelRef} aria-hidden="true" />
       {/* From lg, the toolbar, filter chips and selection bar stay pinned under the navbar. Once scrolled past, the
           same elements condense in place: secondary controls hide (staying mounted) and a compact pager replaces the
           operations. The outer element keeps the expanded height while condensed so nothing below moves; it is
           transparent to the pointer outside the visible bar. Many dialogs and menus are rendered inside the bar
-          without a portal, so while one is open the wrapper is lifted above the navbar and every other overlay. */}
+          without a portal, so while one is open the wrapper is lifted above the navbar and every other overlay.
+          The lift spells out `[&:has(...)]` because the `has-[...]` variant adds an `:is()` inside `:has()`, and Firefox
+          then keeps the lift after a dialog is removed together with the element around it. */}
       <div
         ref={stickyToolbarRef}
-        className={`list-page-sticky ${toolbarPinnable ? "lg:sticky lg:z-40 lg:has-[:is(.fixed.inset-0,[role=dialog])]:z-[150]" : ""} ${toolbarCondensed ? "list-page-sticky-condensed pointer-events-none" : ""}`}
+        className={`list-page-sticky ${toolbarPinnable ? "lg:sticky lg:z-40 lg:[&:has(.fixed.inset-0,[role=dialog])]:z-[150]" : ""} ${toolbarCondensed ? "list-page-sticky-condensed pointer-events-none" : ""}`}
         style={{
           top: toolbarPinnable ? navHeight : undefined,
           height: toolbarCondensed && expandedToolbarHeight > 0 ? expandedToolbarHeight : undefined,
@@ -841,7 +938,9 @@ export function ListPage({
             <div className="list-page-controls flex min-w-0 flex-1 basis-0 flex-wrap items-center gap-2 max-sm:contents lg:flex-initial">
               {/* Search */}
               <ListSearchControl
+                ref={searchFormRef}
                 query={filter.q}
+                onFocusResults={jumpToResults}
                 onQueryChange={handleSearchChange}
                 placeholder={searchPlaceholder}
                 searchMode={searchMode}
@@ -863,9 +962,13 @@ export function ListPage({
               {/* Saved filters */}
               {resolvedSavedFilterScope && (
                 <SavedFilterMenu
+                  onBeginSave={() => searchFormRef.current?.requestSubmit()}
                   mode={resolvedSavedFilterScope}
                   currentFilter={filter}
                   currentObjectFilter={objectFilter}
+                  composition={composition}
+                  searchMode={searchMode}
+                  previewCount={previewCount}
                   currentUIOptions={{ ...savedFilterUIOptions, displayMode, zoomLevel }}
                   onApplyFilter={(nextFilter) => onFilterChange(withSeededRandomSort(filter, nextFilter))}
                   onApplyObjectFilter={onObjectFilterChange}
@@ -878,8 +981,7 @@ export function ListPage({
               {mergedCriteriaDefinitions && onObjectFilterChange && (
                 <FilterButton
                   activeCount={
-                    countActiveObjectFilters(mergedCriteriaDefinitions, editorObjectFilter) +
-                    (extraFilterChips?.length ?? 0)
+                    countActiveObjectFilters(mergedCriteriaDefinitions, editorObjectFilter) + activeExtras.length
                   }
                   onClick={() => {
                     setFilterDialogPreselect(undefined);
@@ -919,6 +1021,15 @@ export function ListPage({
                       title="Wall"
                     >
                       <Grid3X3 className="size-4" />
+                    </button>
+                  )}
+                  {availableDisplayModes.includes("research") && (
+                    <button
+                      onClick={() => onDisplayModeChange("research")}
+                      className={`${toolbarIconButtonClass} ${displayMode === "research" ? "bg-background/60 text-accent shadow-sm" : ""}`}
+                      title="Research"
+                    >
+                      <ResearchIcon className="size-4" />
                     </button>
                   )}
                   {availableDisplayModes.includes("tagger") && (
@@ -1087,10 +1198,10 @@ export function ListPage({
             {objectFilter &&
               onObjectFilterChange &&
               mergedCriteriaDefinitions &&
-              (Object.keys(editorObjectFilter).length > 0 || (extraFilterChips?.length ?? 0) > 0) && (
+              (Object.keys(editorObjectFilter).length > 0 || activeExtras.length > 0) && (
                 <ActiveObjectFilterChips
                   criteriaDefinitions={mergedCriteriaDefinitions}
-                  extraChips={extraFilterChips}
+                  extraChips={activeExtras}
                   objectFilter={editorObjectFilter}
                   customFilterSections={mergedCustomFilterSections}
                   onEdit={(target) => {
@@ -1140,7 +1251,7 @@ export function ListPage({
                       });
                     }
                     const next = removeObjectFilterChipTarget(editorObjectFilter, mergedCriteriaDefinitions, target);
-                    onObjectFilterChange(collapseExtensionCriteria(next, objectFilter, multiIdExtensionFilterKeys));
+                    onObjectFilterChange(fromEditor(next));
                     onFilterChange({ ...filter, page: 1 });
                   }}
                   onClearAll={
@@ -1183,7 +1294,7 @@ export function ListPage({
                 aria-label="Selection actions"
                 className={
                   selectionBarDocked
-                    ? "list-page-selection-dock fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] z-[45] flex flex-col gap-1.5 rounded-2xl border border-border bg-background px-3 py-2 shadow-2xl shadow-black/60 has-[:is(.fixed.inset-0,[role=dialog])]:z-[150]"
+                    ? "list-page-selection-dock fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] z-[45] flex flex-col gap-1.5 rounded-2xl border border-border bg-background px-3 py-2 shadow-2xl shadow-black/60 [&:has(.fixed.inset-0,[role=dialog])]:z-[150]"
                     : "grid grid-cols-1 items-center gap-2 bg-card/80 border border-border rounded-lg px-3 py-1.5 mx-1 mt-1 sm:grid-cols-[1fr_auto_1fr]"
                 }
               >
@@ -1277,6 +1388,15 @@ export function ListPage({
           <ListPageCardSizeContext.Provider value={cardSizeContextValue}>
             <div
               aria-busy={reloading || undefined}
+              ref={resultsRef}
+              tabIndex={-1}
+              aria-label={title + " results"}
+              role="region"
+              {...resultListProps}
+              onFocus={(event) => {
+                const item = resultItem(event.target);
+                if (item) previousResult.current = item;
+              }}
               className="list-page-content pt-3"
               style={{ "--card-min-width": `${cardMinWidthPx}px` } as React.CSSProperties}
             >
@@ -1316,12 +1436,18 @@ export function ListPage({
           activeFilter={editorObjectFilter}
           customSections={mergedCustomFilterSections}
           supportsFilterExpressions={supportsFilterExpressions}
-          previewCount={
-            previewCount
-              ? (draft, signal) =>
-                  previewCount(collapseExtensionCriteria(draft, objectFilter, multiIdExtensionFilterKeys), signal)
+          previewContext={[filter.q, groups]}
+          validateDraft={
+            groups.length
+              ? (draft) =>
+                  draft.derivedSpanQuery
+                    ? "Remove combined filters before generating new spans."
+                    : withinExpressionLimits(fromEditor(draft))
+                      ? undefined
+                      : "Too many conditions or nested groups with the selected saved filters."
               : undefined
           }
+          previewCount={previewCount ? (draft, signal) => previewCount(fromEditor(draft), signal) : undefined}
           subjectLabel={title.toLowerCase()}
           onApply={(f) => {
             if (pageKey) {
@@ -1335,7 +1461,7 @@ export function ListPage({
                 },
               });
             }
-            onObjectFilterChange(collapseExtensionCriteria(f, objectFilter, multiIdExtensionFilterKeys));
+            onObjectFilterChange(fromEditor(f));
             onFilterChange({ ...filter, page: 1 });
           }}
           preselectCriterion={filterDialogPreselect}

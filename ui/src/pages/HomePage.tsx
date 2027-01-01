@@ -1,4 +1,11 @@
 import {
+  useDashboardNavigation,
+  useDashboardTrack,
+  useDashboardTabStop,
+  navigateDashboardCards,
+  navigateDashboardLinks,
+} from "../hooks/useDashboardNavigation";
+import {
   useState,
   useRef,
   useEffect,
@@ -68,6 +75,8 @@ import {
 } from "lucide-react";
 import { createRouteLinkProps } from "../components/cardNavigation";
 import { useEntityEngagementBatch } from "../hooks/useEntityEngagementBatch";
+import { useAudioQueueNavigation } from "../hooks/useAudioQueueNavigation";
+import { useTextQueueNavigation } from "../hooks/useTextQueueNavigation";
 import { useVideoQueueNavigation } from "../hooks/useVideoQueueNavigation";
 import { readAuthenticatedUserHomePageContent } from "../utils/userUiPreferences";
 import { withSeededRandomSort } from "../utils/seededRandomSort";
@@ -143,6 +152,7 @@ import {
 } from "./segments/derivedQueryCriterion";
 import { readMultiIdCriterionDepth, readMultiIdCriterionIds } from "./segments/segmentCriteriaDefinitions";
 import { isApiNotFoundError } from "../utils/queryLoadState";
+import { splitFilterExpression } from "../utils/filterExpressionTree";
 import {
   dashboardPageQueryKey,
   dashboardPrincipalKey,
@@ -768,6 +778,9 @@ export function HomePage({ onNavigate, dashboardId }: Props) {
     await queryClient.invalidateQueries({ queryKey: ["dashboard-page"] });
   }, [queryClient]);
 
+  const dashboardNavigation = useDashboardNavigation(
+    !editingDashboard && !!dashboardQuery.data?.dashboard.widgets.some((widget) => widgetToContent(widget)),
+  );
   if (dashboardQuery.isLoading) return <DashboardSkeleton />;
   if (dashboardQuery.error || !dashboardQuery.data) {
     return <DashboardLoadError error={dashboardQuery.error} onRetry={() => dashboardQuery.refetch()} />;
@@ -838,7 +851,7 @@ export function HomePage({ onNavigate, dashboardId }: Props) {
         readOnly={readOnly}
       />
       <DashboardRowAlignmentProvider>
-        <div className={presentation === "canvas" ? "min-w-0" : "dashboard-widget-grid"}>
+        <div {...dashboardNavigation} className={presentation === "canvas" ? "min-w-0" : "dashboard-widget-grid"}>
           {dashboard.widgets.map((widget) => (
             <DashboardWidgetHost
               key={widget.instanceId}
@@ -981,6 +994,7 @@ function DashboardTabs({
 }) {
   const scroller = useRef<HTMLElement>(null);
   const currentLink = useRef<HTMLAnchorElement>(null);
+  const dashboardTabStop = useDashboardTabStop(current);
   useEffect(() => {
     const container = scroller.current;
     const link = currentLink.current;
@@ -1020,6 +1034,7 @@ function DashboardTabs({
     <nav
       ref={scroller}
       aria-label="Dashboards"
+      onKeyDown={disabled ? undefined : navigateDashboardLinks}
       data-fade-start={fade.start || undefined}
       data-fade-end={fade.end || undefined}
       className="dashboard-tabs-fade scrollbar-hide relative min-w-0 flex-1 overflow-x-auto sm:overflow-visible"
@@ -1038,6 +1053,7 @@ function DashboardTabs({
               <a
                 ref={isCurrent ? currentLink : undefined}
                 aria-current={isCurrent ? "page" : undefined}
+                {...dashboardTabStop(item.id)}
                 aria-disabled={disabled && !isCurrent ? true : undefined}
                 title={item.name}
                 {...createRouteLinkProps(route, () => {
@@ -2622,9 +2638,23 @@ function SavedFilterRecommendationRow({
     [hasObjectFilter, parsedObjectFilter],
   );
 
+  const queryAudioPage = useCallback(
+    (page: FindFilter) =>
+      hasObjectFilter ? audios.findFiltered({ findFilter: page, objectFilter: parsedObjectFilter }) : audios.find(page),
+    [hasObjectFilter, parsedObjectFilter],
+  );
+
+  const queryTextPage = useCallback(
+    (page: FindFilter) =>
+      hasObjectFilter ? texts.findFiltered({ findFilter: page, objectFilter: parsedObjectFilter }) : texts.find(page),
+    [hasObjectFilter, parsedObjectFilter],
+  );
+
   const queryImagePage = useCallback(
     (page: FindFilter) =>
-      hasObjectFilter ? images.findFiltered({ findFilter: page, objectFilter: parsedObjectFilter }) : images.find(page),
+      hasObjectFilter
+        ? images.findFiltered({ findFilter: page, ...splitFilterExpression(parsedObjectFilter) })
+        : images.find(page),
     [hasObjectFilter, parsedObjectFilter],
   );
 
@@ -2645,21 +2675,18 @@ function SavedFilterRecommendationRow({
         : (page: number) => tags.find({ ...findFilter, page }),
       galleries: hasObjectFilter
         ? (page: number) =>
-            galleries.findFiltered({ findFilter: { ...findFilter, page }, objectFilter: parsedObjectFilter })
+            galleries.findFiltered({
+              findFilter: { ...findFilter, page },
+              ...splitFilterExpression(parsedObjectFilter),
+            })
         : (page: number) => galleries.find({ ...findFilter, page }),
       groups: hasObjectFilter
         ? (page: number) =>
             groups.findFiltered({ findFilter: { ...findFilter, page }, objectFilter: parsedObjectFilter })
         : (page: number) => groups.find({ ...findFilter, page }),
       images: (page: number) => queryImagePage({ ...findFilter!, page }),
-      audios: hasObjectFilter
-        ? (page: number) =>
-            audios.findFiltered({ findFilter: { ...findFilter, page }, objectFilter: parsedObjectFilter })
-        : (page: number) => audios.find({ ...findFilter, page }),
-      texts: hasObjectFilter
-        ? (page: number) =>
-            texts.findFiltered({ findFilter: { ...findFilter, page }, objectFilter: parsedObjectFilter })
-        : (page: number) => texts.find({ ...findFilter, page }),
+      audios: (page: number) => queryAudioPage({ ...findFilter!, page }),
+      texts: (page: number) => queryTextPage({ ...findFilter!, page }),
       segments: async (page: number) => {
         if (segmentProfileId == null) return { items: [], totalCount: 0 };
         const criteria = readRawSegmentListFilter(parsedObjectFilter ?? {});
@@ -2763,6 +2790,8 @@ function SavedFilterRecommendationRow({
     segmentProfileId,
     perPage,
     queryVideoPage,
+    queryAudioPage,
+    queryTextPage,
     queryImagePage,
     queryClient,
     principalKey,
@@ -2783,13 +2812,30 @@ function SavedFilterRecommendationRow({
     engagementHostType ?? "video",
     engagementHostType ? items.map((item: any) => item.id) : [],
   );
+  // Each row opens its own kind of item with a queue; any other route passes through all three.
+  const { navigateFromList: navigateFromTexts } = useTextQueueNavigation({
+    items: mode === "texts" ? items : [],
+    filter: { ...findFilter, page: 1, perPage: items.length || perPage },
+    totalCount: itemQuery.totalCount,
+    infinitePageSize: false,
+    queryPage: queryTextPage,
+    onNavigate,
+  });
+  const { navigateFromList: navigateFromAudios } = useAudioQueueNavigation({
+    items: mode === "audios" ? items : [],
+    filter: { ...findFilter, page: 1, perPage: items.length || perPage },
+    totalCount: itemQuery.totalCount,
+    infinitePageSize: false,
+    queryPage: queryAudioPage,
+    onNavigate: navigateFromTexts,
+  });
   const { navigateFromList } = useVideoQueueNavigation({
     items: mode === "videos" ? items : [],
     filter: { ...findFilter, page: 1, perPage: items.length || perPage },
     totalCount: itemQuery.totalCount,
     infinitePageSize: false,
     queryPage: queryVideoPage,
-    onNavigate,
+    onNavigate: navigateFromAudios,
   });
   const imageLightbox = useDashboardImageLightbox({
     items: mode === "images" ? items : [],
@@ -3179,6 +3225,8 @@ function RecommendationRowShell({
 
   const pageCount = paged ? pagedPageCount : pageDestinations.length;
   const activePage = paged ? pagedPage : currentPage;
+  const pageTabStop = useDashboardTabStop(activePage);
+  const pendingCard = useDashboardTrack(scrollRef, rows, pagedStart);
 
   // Line card rows up with the other card-grid widgets in this dashboard row: measure this widget's
   // natural row heights (with any alignment lifted), report them, and apply the group maximum.
@@ -3227,6 +3275,16 @@ function RecommendationRowShell({
     });
   };
   const scroll = (dir: "left" | "right") => goToPage(activePage + (dir === "left" ? -1 : 1));
+  const handleTrackKey = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    navigateDashboardCards(event, (index, direction) => {
+      if (!paged || (direction > 0 ? !hasNext : !hasPrevious)) return;
+      // The final page overlaps its predecessor. Keep the absolute index across that change.
+      const target = pagedStart + index + direction * rows;
+      if (target >= loadedCount) return;
+      pendingCard.current = Math.max(0, target);
+      goToPage(pagedPage + direction);
+    });
+  };
   const viewAllRoute = {
     page: viewAllPage,
     ...(viewAllId !== undefined ? { id: viewAllId } : {}),
@@ -3302,6 +3360,10 @@ function RecommendationRowShell({
             className="gap-2 overflow-hidden px-1"
             style={{ ...dashboardPagedTrackStyle(rows), ...dashboardCardWidthStyle(cardWidthPx), ...alignedTrackStyle }}
             data-dashboard-rows={rows}
+            data-result-list
+            role="group"
+            aria-label={header}
+            onKeyDown={handleTrackKey}
             data-dashboard-page={pagedPage}
             aria-busy={loading || undefined}
           >
@@ -3310,9 +3372,13 @@ function RecommendationRowShell({
         ) : (
           <div
             ref={scrollRef}
-            className="flex gap-2 overflow-x-auto scrollbar-hide scroll-smooth px-1"
+            className="flex gap-2 overflow-x-auto scrollbar-hide scroll-smooth focus-within:scroll-auto px-1"
             style={{ scrollSnapType: "x mandatory", ...dashboardCardWidthStyle(cardWidthPx), ...alignedTrackStyle }}
             data-dashboard-rows={rows}
+            data-result-list
+            role="group"
+            aria-label={header}
+            onKeyDown={handleTrackKey}
             aria-busy={loading || undefined}
           >
             {loading ? recommendationCardSkeletons(cardShape) : childArray}
@@ -3333,11 +3399,16 @@ function RecommendationRowShell({
 
       {/* Page dots */}
       {pageCount > 1 && pageCount <= MAX_CAROUSEL_DOTS && (
-        <div className="mx-auto flex max-w-full justify-start gap-1.5 overflow-x-auto px-1 mt-2 scrollbar-hide sm:justify-center sm:overflow-visible">
+        <div
+          onKeyDown={navigateDashboardLinks}
+          className="mx-auto flex max-w-full justify-start gap-1.5 overflow-x-auto px-1 mt-2 scrollbar-hide sm:justify-center sm:overflow-visible"
+        >
           {Array.from({ length: pageCount }, (_, i) => (
             <button
               key={paged ? i : pageDestinations[i]}
               onClick={() => goToPage(i)}
+              {...pageTabStop(i)}
+              aria-current={i === activePage ? "page" : undefined}
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full sm:h-1 sm:w-6"
               aria-label={`Go to carousel page ${i + 1}`}
             >

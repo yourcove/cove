@@ -1,10 +1,11 @@
 import { captureActionStatusSession } from "../state/actionStatus";
+import { ResearchIcon } from "./ResearchIcon";
 import { reportMutationFailure } from "../state/mutationFailure";
 import { reportBatchDownload } from "../utils/reportBatchDownload";
 import { VideoMergeEditor } from "./VideoMergeEditor";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Clapperboard, Download, Edit, FileVideoCamera, Loader2, Merge, Play, Search, Trash2 } from "lucide-react";
+import { Clapperboard, Download, Edit, FileVideoCamera, Loader2, Merge, Play, Trash2 } from "lucide-react";
 import type { BulkDeletionJobStart, BulkVideoUpdate, Video } from "../api/types";
 import { videos } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
@@ -16,6 +17,7 @@ import { AddToGroupAction } from "./AddToGroupAction";
 import { BulkEditDialog, VIDEO_BULK_FIELDS } from "./BulkEditDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ExtensionSelectionActions } from "./ExtensionSelectionActions";
+import { invalidateAfterBulkSaveForLater } from "../state/bookmarkStates";
 import {
   getBatchDownloadOptionsStorageKey,
   getUndownloadedSelectionItems,
@@ -148,12 +150,13 @@ export function VideoSelectionActions({
       const payload: BulkVideoUpdate = { ids: [...selectedIds], ...(values as Omit<BulkVideoUpdate, "ids">) };
       return videos.bulkUpdate(payload);
     },
-    onSuccess: () => {
+    onSuccess: (_result, values) => {
       setShowBulkEdit(false);
       onSelectNone();
       invalidate();
       // Ratings and favorites set here are the user's engagement, which cards read separately.
       queryClient.invalidateQueries({ queryKey: ["engagement", "video"] });
+      invalidateAfterBulkSaveForLater(queryClient, "video", values);
     },
   });
 
@@ -219,7 +222,7 @@ export function VideoSelectionActions({
           onClick={() => setShowIdentify(true)}
           className={`${actionClass} text-accent hover:text-accent-hover hover:bg-accent/10`}
         >
-          <Search className="w-3 h-3" />
+          <ResearchIcon className="w-3.5 h-3.5" />
           Research
         </button>
       )}

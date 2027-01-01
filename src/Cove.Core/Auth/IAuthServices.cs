@@ -25,6 +25,13 @@ public interface IUserService
     Task<UserDto> RedeemSetupTokenAsync(string token, string password, string? username, CovePrincipal? actor, CancellationToken ct = default);
     Task<UserUiPreferencesDto?> UpdateUiPreferencesAsync(int userId, UserUiPreferencesDto preferences, CovePrincipal? actor, CancellationToken ct = default);
     Task RecordLoginSuccessAsync(int userId, string? ip, CancellationToken ct = default);
+    /// <summary>
+    /// Records a sign-in that did not use the password. Unlike <see cref="RecordLoginSuccessAsync"/> it
+    /// must keep the failed-login count and lockout, which limit guesses at the password.
+    /// The default exists only for older implementations and clears both, so override it.
+    /// </summary>
+    Task RecordExternalLoginAsync(int userId, string? ip, CancellationToken ct = default)
+        => RecordLoginSuccessAsync(userId, ip, ct);
     Task RecordLoginFailureAsync(int userId, CancellationToken ct = default);
     Task UnlockAsync(int userId, CovePrincipal? actor, CancellationToken ct = default);
 }
@@ -56,7 +63,8 @@ public interface ITokenService
 }
 
 /// <summary>
-/// Resolves an already-linked external identity's Cove user to an active, unlocked principal.
+/// Resolves an already-linked external identity's Cove user to an active principal.
+/// The temporary failed-login lockout does not prevent this; a lock without an end time does.
 /// Cove remains responsible for local account state, roles, permissions, and content access.
 /// </summary>
 public interface IExistingUserPrincipalResolver
@@ -91,7 +99,16 @@ public sealed record UserDto(
     string? LastLoginIp,
     DateTime CreatedAt,
     IReadOnlyList<string> Roles,
-    UserUiPreferencesDto? UiPreferences);
+    UserUiPreferencesDto? UiPreferences)
+{
+    /// <summary>
+    /// Whether the account has a lock without an end time, which also refuses its sessions, API tokens
+    /// and external sign-in. <see cref="IsLocked"/> is also true during the temporary failed-login
+    /// lockout, which refuses only the password.
+    /// </summary>
+    [JsonIgnore]
+    public bool IsLockedIndefinitely { get; init; }
+}
 
 public sealed record UserThemePreferencesDto(
     string? ActiveThemeId,

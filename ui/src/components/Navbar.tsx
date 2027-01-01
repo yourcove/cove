@@ -1,13 +1,5 @@
 import { Settings, BarChart3, Activity, HelpCircle, Menu, X, ChevronDown } from "lucide-react";
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type MouseEvent,
-  type ReactNode,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { JobDrawer, useJobCount } from "./JobDrawer";
 import { GlobalSearch } from "./GlobalSearch";
 import { useRouteRegistry } from "../router/RouteRegistry";
@@ -45,45 +37,6 @@ const DETAIL_PARENT_PAGE: Record<string, string> = {
 
 const NAV_LINK_CLASS =
   "flex items-center gap-1.5 px-3 py-1.5 rounded text-sm font-medium whitespace-nowrap transition-colors cursor-pointer";
-
-/**
- * Items of the "More" overflow menu. The floating menu keeps its items focusable while it is measured, so
- * the mount effect can move focus into it; arrow keys, Home and End then move between the items.
- */
-function NavOverflowMenuItems({ children, onClose }: { children: ReactNode; onClose: () => void }) {
-  const listRef = useRef<HTMLDivElement>(null);
-
-  const menuItems = () => Array.from(listRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
-
-  useEffect(() => {
-    const items = menuItems();
-    (items.find((item) => item.getAttribute("aria-current") === "page") ?? items[0])?.focus();
-  }, []);
-
-  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const items = menuItems();
-    const index = items.indexOf(document.activeElement as HTMLElement);
-    let next: number | null = null;
-    if (event.key === "ArrowDown") next = (index + 1) % items.length;
-    else if (event.key === "ArrowUp") next = (index - 1 + items.length) % items.length;
-    else if (event.key === "Home") next = 0;
-    else if (event.key === "End") next = items.length - 1;
-    else if (event.key === "Escape" || event.key === "Tab") {
-      if (event.key === "Escape") event.preventDefault();
-      onClose();
-      return;
-    }
-    if (next === null || items.length === 0) return;
-    event.preventDefault();
-    items[next]?.focus();
-  };
-
-  return (
-    <div ref={listRef} onKeyDown={handleKeyDown}>
-      {children}
-    </div>
-  );
-}
 
 function shouldHandleClientNavigation(event: MouseEvent<HTMLAnchorElement>) {
   return (
@@ -220,11 +173,6 @@ export function Navbar({ currentPage, navigate }: NavbarProps) {
   const activeInOverflow = overflowNavItems.some(({ page }) => page === activePage);
   const showMoreMenu = moreMenuOpen && overflowNavItems.length > 0;
 
-  const closeMoreMenu = (restoreFocus: boolean) => {
-    setMoreMenuOpen(false);
-    if (restoreFocus) moreButtonRef.current?.focus();
-  };
-
   const handleAnchorNavigate = (event: MouseEvent<HTMLAnchorElement>, route: Route) => {
     if (!shouldHandleClientNavigation(event)) return;
     event.preventDefault();
@@ -256,6 +204,7 @@ export function Navbar({ currentPage, navigate }: NavbarProps) {
         <div className="flex min-w-0 items-center h-(--navbar-row-height)">
           {/* Logo */}
           <a
+            aria-label="Home"
             href={buildRouteUrl({ page: "home" })}
             onClick={(event) => handleAnchorNavigate(event, { page: "home" })}
             className="flex min-w-0 items-center gap-2 mr-6 cursor-pointer md:shrink-0"
@@ -340,32 +289,30 @@ export function Navbar({ currentPage, navigate }: NavbarProps) {
           <FloatingActionMenu
             open={showMoreMenu}
             anchorRef={moreButtonRef}
-            onClose={() => closeMoreMenu(false)}
+            onClose={() => setMoreMenuOpen(false)}
             className="min-w-44 p-1"
           >
-            <NavOverflowMenuItems onClose={() => closeMoreMenu(true)}>
-              {overflowNavItems.map(({ page, label, icon: Icon }) => (
-                <a
-                  key={page}
-                  role="menuitem"
-                  href={buildRouteUrl({ page })}
-                  onClick={(event) => {
-                    const clientNavigation = shouldHandleClientNavigation(event);
-                    handleAnchorNavigate(event, { page });
-                    if (clientNavigation) setMoreMenuOpen(false);
-                  }}
-                  aria-current={activePage === page ? "page" : undefined}
-                  className={`flex w-full items-center gap-2 rounded px-3 py-2 text-left text-sm font-medium transition ${
-                    activePage === page
-                      ? "text-accent bg-accent/10"
-                      : "text-secondary hover:bg-card-hover hover:text-foreground focus-visible:bg-card-hover focus-visible:text-foreground focus-visible:outline-none"
-                  }`}
-                >
-                  {Icon && <Icon className="w-4 h-4" />}
-                  {label}
-                </a>
-              ))}
-            </NavOverflowMenuItems>
+            {overflowNavItems.map(({ page, label, icon: Icon }) => (
+              <a
+                key={page}
+                role="menuitem"
+                href={buildRouteUrl({ page })}
+                onClick={(event) => {
+                  const clientNavigation = shouldHandleClientNavigation(event);
+                  handleAnchorNavigate(event, { page });
+                  if (clientNavigation) setMoreMenuOpen(false);
+                }}
+                aria-current={activePage === page ? "page" : undefined}
+                className={`flex w-full items-center gap-2 rounded px-3 py-2 text-left text-sm font-medium transition ${
+                  activePage === page
+                    ? "text-accent bg-accent/10"
+                    : "text-secondary hover:bg-card-hover hover:text-foreground focus-visible:bg-card-hover focus-visible:text-foreground focus-visible:outline-none"
+                }`}
+              >
+                {Icon && <Icon className="w-4 h-4" />}
+                {label}
+              </a>
+            ))}
           </FloatingActionMenu>
 
           {/* Spacer */}

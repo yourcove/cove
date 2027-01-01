@@ -40,10 +40,27 @@ public class DatabaseController(
             return BadRequest(new { message = "Backup path is required." });
 
         logger.LogWarning("Database restore initiated from {Path}", request.BackupPath);
-        var preRestoreBackup = await backupService.CreateBackupAsync("pre_restore", ct);
-        logger.LogInformation("Pre-restore database backup created at {Path}", preRestoreBackup.BackupPath);
-        await backupService.RestoreBackupAsync(request.BackupPath, ct);
-        return Ok(new RestoreBackupResultDto("Database restored successfully", request.BackupPath, preRestoreBackup.BackupPath));
+        string? recoveryPath = null;
+        try
+        {
+            var preRestoreBackup = await backupService.CreateBackupAsync("pre_restore", ct);
+            logger.LogInformation("Pre-restore database backup created at {Path}", preRestoreBackup.BackupPath);
+            recoveryPath = preRestoreBackup.BackupPath;
+            await backupService.RestoreBackupAsync(request.BackupPath, ct);
+            return Ok(new RestoreBackupResultDto("Database restored successfully", request.BackupPath, preRestoreBackup.BackupPath));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or NpgsqlException or System.Text.DecoderFallbackException)
+        {
+            logger.LogError(ex, "Database restore failed");
+            if (recoveryPath == null)
+                return StatusCode(503, new { message = "Restore blocked. Check pg_dump, database access and free space in the backup directory. Cove could not create the recovery backup." });
+
+            return UnprocessableEntity(new
+            {
+                message = "Restore failed. Check that the path points to a complete, trusted PostgreSQL dump compatible with this server. Check temporary disk space and the Cove logs for details.",
+                preRestoreBackupPath = recoveryPath,
+            });
+        }
     }
 
     [HttpPost("migrate")]
@@ -341,7 +358,11 @@ public class DatabaseController(
 
     [HttpPost("config/restore")]
     [RequiresPermission(Permissions.SystemRestore)]
-    public async Task<IActionResult> RestoreConfig([FromBody] RestoreBackupRequestDto request, CancellationToken ct)
+    public async Task<IActionResult> RestoreConfig(
+        [FromBody] RestoreBackupRequestDto request,
+        [FromServices] ICurrentPrincipalAccessor principals,
+        [FromServices] IAuditService audit,
+        CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.BackupPath))
             return BadRequest(new { message = "Config backup path is required." });
@@ -362,6 +383,8 @@ public class DatabaseController(
         {
             return BadRequest(new { message = ex.Message });
         }
+
+        await this.DenyTrustChangeUnlessOwnerAsync(configService, restored.Security, principals, audit, ct);
 
         await backupService.RestoreConfigBackupAsync(request.BackupPath, ct);
         // Apply to the running process the same way startup applies cove-config.json, so the restore

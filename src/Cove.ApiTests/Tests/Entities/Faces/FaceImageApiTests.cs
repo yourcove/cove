@@ -1,5 +1,6 @@
 using Cove.ApiTests.Infrastructure;
 using Cove.Core.DTOs;
+using Cove.Core.Interfaces;
 
 namespace Cove.ApiTests.Tests.Entities.Faces;
 
@@ -7,6 +8,28 @@ public sealed class FaceImageApiTests(
     ITestOutputHelper output,
     CoveApiTestFixture fixture) : ApiTest(output, fixture)
 {
+    [Fact]
+    [CoversEndpoint("POST", "/api/faces/identify")]
+    public async Task GivenOrientedPortrait_WhenMemberIdentifiesAnUnknownFace_ThenTheUprightBoxIsReturnedWithoutSavingTheFace()
+    {
+        // Arrange
+        var ct = TestContext.Current.CancellationToken;
+        var portrait = ApiTestImages.OrientedJpeg(320, 240, orientation: 6);
+
+        // Act
+        var result = await AsUser(ApiTestUsers.Eva).IdentifyFacesAsync(portrait, includeAnnotatedImage: true, ct);
+        var library = await AsUser().FindFacesAsync(cancellationToken: ct);
+
+        // Assert
+        (result.Width, result.Height).Should().Be((240, 320));
+        var face = result.Faces.Should().ContainSingle().Which;
+        face.BoundingBox.Should().Be(new FaceBox(60, 80, 120, 160));
+        face.Matches.Should().BeEmpty();
+        result.AnnotatedImage.Should().NotBeNull();
+        ApiTestImages.Size(result.AnnotatedImage!).Should().Be((240, 320));
+        library.TotalCount.Should().Be(0);
+    }
+
     [Fact]
     [CoversEndpoint("POST", "/api/faces/{id:int}/image")]
     [CoversEndpoint("GET", "/api/faces/{id:int}/image")]

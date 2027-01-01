@@ -2,33 +2,23 @@ import { ReviewIssueSection } from "./ReviewIssueSection";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { faces } from "../api/client";
-import type { AssignmentEvidence } from "../api/types";
+import type { SuspiciousAppearance, SuspiciousFace } from "../api/types";
 import { useFaceCapabilities } from "../hooks/useFaceCapabilities";
-import { buildRouteUrl } from "../router/location";
-import { PerformerChoice } from "./FaceAppearanceBreakdown";
+import type { Route } from "../router/location";
+import { createRouteLinkProps } from "./cardNavigation";
+import { moveFaceAppearances, PerformerChoice } from "./faceAppearanceMoves";
+import { appearanceSourceUrl } from "./FaceSuspiciousAppearances";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { LoadedImage } from "./LoadedImage";
 import { formatDuration } from "./shared";
+import { markPerformerListsStale } from "./performerListInvalidation";
 
 const button = "rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-card-hover disabled:opacity-50";
 const pageSize = 8;
-type Decision = {
-  row: AssignmentEvidence;
-  action: "keep" | "move" | "unlink" | "relink";
-  selection?: number[];
-  performer?: { id: number; name: string };
-};
-
-export function useAssignmentCount(enabled: boolean) {
-  const { canGroupSuggestions } = useFaceCapabilities(enabled);
-  const { data } = useQuery({
-    queryKey: ["faces", "assignments", "count"],
-    queryFn: () => faces.assignments(undefined, 1, 0),
-    enabled: enabled && canGroupSuggestions,
-    refetchInterval: 60000,
-  });
-  return data?.totalCount;
-}
+type PerformerRef = { id: number; name: string };
+type Decision =
+  | { row: SuspiciousFace; action: "keep" | "unlink" }
+  | { row: SuspiciousFace; action: "move" | "relink"; performer: PerformerRef };
 
 function Crop({
   id,
@@ -67,148 +57,111 @@ function Crop({
   );
 }
 
-function DisagreementCard({
-  row,
-  disabled,
-  canEdit,
-  onKeep,
-  onConfirm,
+const sourceLabel = (item: SuspiciousAppearance) =>
+  item.hostType === "image" ? "Image" : item.seconds != null ? formatDuration(item.seconds) : "Video";
+
+function SourceLink({
+  item,
+  className,
+  children,
 }: {
-  row: AssignmentEvidence;
-  disabled: boolean;
-  canEdit: boolean;
-  onKeep: () => void;
-  onConfirm: (decision: Decision) => void;
+  item: SuspiciousAppearance;
+  className: string;
+  children: string;
 }) {
-  const [selected, setSelected] = useState<number[]>([]);
+  return (
+    <a className={className} target="_blank" rel="noopener noreferrer" href={appearanceSourceUrl(item)}>
+      {children}
+    </a>
+  );
+}
+
+/** Opens the face on its suspicious appearances, where they are corrected. */
+function ReviewLink({
+  row,
+  className,
+  onNavigate,
+}: {
+  row: SuspiciousFace;
+  className: string;
+  onNavigate: (r: any) => void;
+}) {
+  const route: Route = { page: "face", id: row.faceId, detailTab: "appearances", appearanceView: "suspicious" };
+  return (
+    <a {...createRouteLinkProps<HTMLAnchorElement>(route, () => onNavigate(route))} className={className}>
+      {row.suspiciousCount === 1 ? "Open face" : `Review ${row.suspiciousCount.toLocaleString()} appearances`}
+    </a>
+  );
+}
+
+interface CardProps {
+  row: SuspiciousFace;
+  disabled: boolean;
+  onDecide: (decision: Decision) => void;
+  onNavigate: (r: any) => void;
+}
+
+/** A face with several suspicious appearances. It only shows them; selecting and moving happens on the face. */
+function FaceCard({ row, disabled, onDecide, onNavigate }: CardProps) {
   const [choosing, setChoosing] = useState(false);
-  const mixed = row.concern === "mixed";
-  const samples = [...(row.samples ?? [])].sort((a, b) => Number(!!a.flagged) - Number(!!b.flagged));
-  const flagged = samples.find((s) => s.flagged);
-  const selection = samples.filter((s) => selected.includes(s.appearanceId)).map((s) => s.appearanceId);
   return (
     <article className="space-y-4 rounded-2xl border border-border bg-card p-4">
       <div className="flex items-start gap-4">
         <div className="w-24 shrink-0">
-          <Crop id={row.ownDetectionId} label="Reference" name={row.performerName} />
+          <Crop id={row.referenceDetectionId} label="Reference" name={row.performerName} />
         </div>
-        <div className="space-y-2 text-sm text-secondary">
+        <div className="min-w-0 space-y-2 text-sm text-secondary">
           <h3 className="font-semibold text-foreground">
-            {mixed ? "Possible mixed identity" : "Possibly incorrect link"} · {row.performerName}
+            {row.concern === "mixed"
+              ? "Possible mixed identity"
+              : row.concern === "weakLink"
+                ? "Possibly incorrect link"
+                : "Possible other performers"}{" "}
+            · {row.performerName}
           </h3>
+          <p className="text-foreground">
+            {row.suspiciousCount.toLocaleString()} suspicious of {row.comparedCount.toLocaleString()} compared
+          </p>
           <p>
-            {mixed
+            {row.concern === "mixed"
               ? "Some appearances match the performer closely. Others look very different."
-              : "These appearances resemble one another but differ from the linked performer."}
+              : row.concern === "weakLink"
+                ? "These appearances resemble one another but differ from the linked performer."
+                : "Some appearances look more like another performer."}
           </p>
-          <p>
-            Compared {row.sampleCount} samples from {row.fileCount} files.{" "}
-            {samples.length !== row.sampleCount && "Showing the strongest and weakest matches."}
-          </p>
-          <a
-            className="text-accent hover:underline"
-            target="_blank"
-            rel="noopener noreferrer"
-            href={buildRouteUrl({ page: "face", id: row.faceId, detailTab: "appearances" })}
-          >
-            Review all appearances on face #{row.faceId}
-          </a>
         </div>
       </div>
-      <p className="text-xs text-muted">
-        Similarity to {row.performerName} · Higher scores mean a closer match. Open a time or image to inspect the
-        source.
-      </p>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        {samples.map((sample, index) => {
-          const checked = selection.includes(sample.appearanceId);
-          const title =
-            sample.hostType === "image" ? "Image" : sample.seconds != null ? formatDuration(sample.seconds) : "Video";
-          return (
-            <div key={sample.appearanceId} className="min-w-0 text-center text-sm">
-              <label className={canEdit ? "block cursor-pointer" : "block"}>
-                <Crop
-                  id={sample.detectionId}
-                  label={sample.flagged ? "Weakest sample" : index === 0 ? "Closest sample" : "Sample " + (index + 1)}
-                  name={sample.similarity.toFixed(3)}
-                  highlighted={checked}
-                />
-                {canEdit && (
-                  <span className="inline-flex items-center gap-1 py-1">
-                    <input
-                      type="checkbox"
-                      aria-label={"Select sample " + (index + 1)}
-                      disabled={disabled}
-                      checked={checked}
-                      onChange={() =>
-                        setSelected(
-                          checked
-                            ? selection.filter((id) => id !== sample.appearanceId)
-                            : [...selection, sample.appearanceId],
-                        )
-                      }
-                    />
-                    Select
-                  </span>
-                )}
-              </label>
-              <a
-                className="block text-accent hover:underline"
-                target="_blank"
-                rel="noopener noreferrer"
-                href={buildRouteUrl(
-                  sample.hostType === "video"
-                    ? { page: "video", id: sample.hostId, seekTo: sample.seconds }
-                    : { page: "image", id: sample.hostId },
-                )}
-              >
-                {title} ↗
-              </a>
-            </div>
-          );
-        })}
-      </div>
-      {row.otherName && flagged && (
-        <div className="flex items-center gap-3 text-sm text-secondary">
-          <div className="w-24 shrink-0">
-            <Crop id={row.otherDetectionId} label="Alternative" name={row.otherName} />
+      <div className="grid grid-cols-3 gap-3">
+        {row.preview.map((item) => (
+          <div key={item.appearanceId} className="min-w-0 text-center text-sm">
+            <Crop id={item.detectionId} label="Similarity" name={item.similarity.toFixed(2)} />
+            {item.otherName && <p className="break-words text-xs text-secondary">Possibly {item.otherName}</p>}
+            <SourceLink item={item} className="block text-accent hover:underline">
+              {sourceLabel(item) + " ↗"}
+            </SourceLink>
           </div>
-          <p>
-            The suggested alternative applies only to the weakest sample. {row.supportingFiles} other files support{" "}
-            {row.otherName}.
-          </p>
-        </div>
-      )}
+        ))}
+      </div>
       <div className="flex flex-wrap gap-2">
-        {canEdit && (
-          <button
-            className={button}
-            disabled={disabled || selection.length === 0}
-            onClick={() => onConfirm({ row, action: "unlink", selection })}
-          >
-            Separate selected ({selection.length})
-          </button>
-        )}
-        {canEdit && row.otherName && flagged && (
-          <button
-            className={button}
-            disabled={disabled || selection.length !== 1 || selection[0] !== flagged.appearanceId}
-            onClick={() => onConfirm({ row, action: "move", selection })}
-          >
-            Move weakest to {row.otherName}
-          </button>
-        )}
-        <button className={button} disabled={disabled || selection.length > 0} onClick={() => setChoosing(!choosing)}>
-          {choosing ? "Cancel change" : "Change performer for whole face"}
-        </button>
-        <button className={button} disabled={disabled || selection.length > 0} onClick={onKeep}>
+        <ReviewLink row={row} className={button + " text-accent"} onNavigate={onNavigate} />
+        <button className={button} disabled={disabled} onClick={() => onDecide({ row, action: "keep" })}>
           Keep assignment
         </button>
+        {row.concern && (
+          <button
+            className={button}
+            disabled={disabled}
+            aria-expanded={choosing}
+            onClick={() => setChoosing(!choosing)}
+          >
+            {choosing ? "Cancel change" : "Change performer for whole face"}
+          </button>
+        )}
       </div>
-      {choosing && !disabled && !selection.length && (
+      {choosing && !disabled && (
         <PerformerChoice
           onChoose={(performer) => {
-            if (performer.id !== row.performerId) onConfirm({ row, action: "relink", performer });
+            if (performer.id !== row.performerId) onDecide({ row, action: "relink", performer });
           }}
         />
       )}
@@ -216,7 +169,127 @@ function DisagreementCard({
   );
 }
 
-export function AssignmentReview({ performerId, initiallyOpen }: { performerId?: number; initiallyOpen?: boolean }) {
+/** A face with one suspicious appearance, which is quick to judge right here. */
+function SingleCard({ row, disabled, canEdit, onDecide, onNavigate }: CardProps & { canEdit: boolean }) {
+  const [choosing, setChoosing] = useState<"move" | "relink" | null>(null);
+  const item = row.preview[0];
+  const other =
+    item.otherPerformerId != null && item.otherName ? { id: item.otherPerformerId, name: item.otherName } : null;
+  return (
+    <article className="space-y-4 rounded-2xl border border-border bg-card p-4">
+      <h3 className="text-center font-semibold text-foreground">
+        Does {other ? "the middle" : "the second"} appearance belong to {row.performerName}?
+      </h3>
+      <div className={"mx-auto grid max-w-lg gap-3 " + (other ? "grid-cols-3" : "grid-cols-2")}>
+        <Crop id={row.referenceDetectionId} label="Current reference" name={row.performerName} />
+        <Crop id={item.detectionId} label="Appearance to review" highlighted name={sourceLabel(item)} />
+        {other && <Crop id={item.otherDetectionId} label="Suggested reference" name={other.name} />}
+      </div>
+      <p className="text-sm text-secondary">
+        {other
+          ? `The middle image looks more like samples linked to ${other.name} from ${item.supportingFiles} other files.`
+          : `This is the only appearance left to review of ${row.comparedCount.toLocaleString()} compared. It looks very different from ${row.performerName}.`}
+      </p>
+      {canEdit && !item.groupKey && (
+        <p className="text-sm text-secondary">
+          This appearance cannot be told from another one in the same {item.hostType}, so it cannot be moved on its own.
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <SourceLink item={item} className={button}>
+          Inspect source
+        </SourceLink>
+        <ReviewLink row={row} className={button} onNavigate={onNavigate} />
+        <button className={button} disabled={disabled} onClick={() => onDecide({ row, action: "keep" })}>
+          Keep assignment
+        </button>
+        {canEdit && item.groupKey && (
+          <>
+            <button className={button} disabled={disabled} onClick={() => onDecide({ row, action: "unlink" })}>
+              Separate appearance
+            </button>
+            {other ? (
+              <button
+                className={button + " text-accent"}
+                disabled={disabled}
+                onClick={() => onDecide({ row, action: "move", performer: other })}
+              >
+                Move to {other.name}
+              </button>
+            ) : (
+              <button
+                className={button}
+                disabled={disabled}
+                aria-expanded={choosing === "move"}
+                onClick={() => setChoosing(choosing === "move" ? null : "move")}
+              >
+                Move to...
+              </button>
+            )}
+          </>
+        )}
+        {row.concern === "weakLink" && (
+          <button
+            className={button}
+            disabled={disabled}
+            aria-expanded={choosing === "relink"}
+            onClick={() => setChoosing(choosing === "relink" ? null : "relink")}
+          >
+            Change performer for whole face
+          </button>
+        )}
+      </div>
+      {choosing && !disabled && (
+        <PerformerChoice
+          onChoose={(performer) => {
+            if (performer.id !== row.performerId) onDecide({ row, action: choosing, performer });
+          }}
+        />
+      )}
+    </article>
+  );
+}
+
+function describeDecision(decision: Decision) {
+  const { row } = decision;
+  switch (decision.action) {
+    case "keep":
+      return {
+        title: `Keep all ${row.suspiciousCount.toLocaleString()} appearances?`,
+        message: `This says that they all show ${row.performerName}. Cove no longer shows them to you as suspicious. The face returns to this list only when a new suspicious appearance is found.`,
+        confirmLabel: "Keep assignment",
+      };
+    case "relink":
+      return {
+        title: "Change the whole face link?",
+        message: `All appearances on face #${row.faceId} will change from ${row.performerName} to ${decision.performer.name}. If the face contains different people, separate them first.`,
+        confirmLabel: "Change performer",
+      };
+    case "move":
+      return {
+        title: `Move to ${decision.performer.name}?`,
+        message: `Only this appearance leaves ${row.performerName}. If it becomes a new face, that face is linked to ${decision.performer.name}. If it matches a face that already exists, it joins that face, which is left as it is.`,
+        confirmLabel: "Move appearance",
+      };
+    default:
+      return {
+        title: "Separate this appearance?",
+        message: `Only this appearance leaves ${row.performerName}. It joins the face it matches, or becomes a new face.`,
+        confirmLabel: "Separate appearance",
+      };
+  }
+}
+
+/** The faces of one performer with suspicious appearances. The faces list finds them for every performer. */
+export function AssignmentReview({
+  performerId,
+  initiallyOpen,
+  onNavigate,
+}: {
+  performerId: number;
+  initiallyOpen?: boolean;
+  onNavigate: (r: any) => void;
+}) {
   const client = useQueryClient();
   const { canEditOccurrences } = useFaceCapabilities();
   const [page, setPage] = useState(1);
@@ -227,34 +300,40 @@ export function AssignmentReview({ performerId, initiallyOpen }: { performerId?:
     refetchInterval: confirm ? false : 60000,
   });
   const decision = useMutation({
-    mutationFn: async ({ row, action, selection, performer }: Decision) => {
-      if (action === "keep") {
-        await faces.keepAssignment(row.performerId, row.id);
-        return "Kept this assignment and dismissed it for you.";
+    mutationFn: async (choice: Decision) => {
+      const { row } = choice;
+      if (choice.action === "keep") {
+        const { keptCount } = await faces.keepSuspiciousAppearances(
+          row.faceId,
+          row.suspiciousCount === 1
+            ? { appearanceIds: [row.preview[0].appearanceId] }
+            : { all: true, expectedCount: row.suspiciousCount },
+        );
+        if (keptCount === 0) return "Nothing to keep: these appearances are no longer suspicious.";
+        return `Kept this assignment. ${keptCount.toLocaleString()} ${keptCount === 1 ? "appearance is" : "appearances are"} no longer suspicious to you.`;
       }
-      if (action === "relink" && performer) {
+      if (choice.action === "relink") {
         await faces.link(row.faceId, {
-          performerId: performer.id,
+          performerId: choice.performer.id,
           assignmentFindingId: row.id,
-          assignmentVersion: row.assignmentVersion,
+          assignmentVersion: row.assignmentVersion ?? undefined,
         });
-        return "Changed the face link to " + performer.name + ".";
+        return "Changed the face link to " + choice.performer.name + ".";
       }
-      const result = await faces.moveAssignment(row.faceId, row.id, action === "unlink", selection);
-      if (result.outcomes.length > 1) {
-        const errors = result.outcomes.filter((o) => o.error);
-        if (errors.length)
-          throw new Error(
-            "Could not separate appearances on " +
-              errors.length +
-              " of " +
-              result.outcomes.length +
-              " files. Review the current face before retrying.",
-          );
-        return "Processed " + result.outcomes.length + " files. Check the resulting face links.";
-      }
-      const outcome = result.outcomes[0];
-      if (!outcome || outcome.error) throw new Error(outcome?.error || "No move result was returned.");
+      const item = row.preview[0];
+      const [outcome] = await moveFaceAppearances(
+        row.faceId,
+        [
+          {
+            host: { hostType: item.hostType, hostId: item.hostId, title: item.title ?? "" },
+            groupKeys: [item.groupKey!],
+            appearanceIds: [item.appearanceId],
+            wholeHost: false,
+          },
+        ],
+        choice.action === "move" ? choice.performer : undefined,
+      );
+      if (outcome.error) throw new Error(outcome.error);
       if (outcome.alreadyMoved) return "This appearance has already moved.";
       return outcome.linkedPerformerName
         ? "Moved to " + outcome.linkedPerformerName + "."
@@ -262,200 +341,113 @@ export function AssignmentReview({ performerId, initiallyOpen }: { performerId?:
     },
     onSettled: async (_data, _error, { row, action }) => {
       setConfirm(null);
-      if (action !== "keep") {
+      if (action === "keep") {
+        void client.invalidateQueries({ queryKey: ["face", row.faceId, "suspicious-appearances"] });
+      } else {
         void client.invalidateQueries({ queryKey: ["face"] });
         void client.invalidateQueries({ queryKey: ["performer"] });
-        for (const host of row.samples?.length ? row.samples : [row])
-          void client.invalidateQueries({ queryKey: [host.hostType, host.hostId] });
+        markPerformerListsStale(client);
+        for (const host of row.preview) void client.invalidateQueries({ queryKey: [host.hostType, host.hostId] });
       }
       await client.invalidateQueries({ queryKey: ["faces"] });
       if (
         page > 1 &&
-        client.getQueryData<{ items: AssignmentEvidence[] }>(["faces", "assignments", performerId, page])?.items
-          .length === 0
+        client.getQueryData<{ items: SuspiciousFace[] }>(["faces", "assignments", performerId, page])?.items.length ===
+          0
       )
         setPage(page - 1);
     },
   });
+  const decide = (choice: Decision) =>
+    choice.action === "keep" && choice.row.suspiciousCount === 1 ? decision.mutate(choice) : setConfirm(choice);
   const total = query.data?.totalCount ?? 0;
   const busy = decision.isPending;
-  if (performerId != null && page === 1 && query.isLoading) return <p role="status">Loading assignments…</p>;
-  if (performerId != null && query.data && !total && !query.isError && !decision.isError) {
+  if (page === 1 && query.isLoading) return <p role="status">Loading assignments…</p>;
+  if (query.data && !total && !query.isError && !decision.isError) {
     return decision.isSuccess ? <p role="status">{decision.data}</p> : null;
   }
-  const content = (
-    <section className="space-y-4" aria-label="Review suspicious assignments">
-      <p className="text-sm text-secondary">
-        Compare each appearance with the reference before making changes. Keeping an assignment dismisses that finding
-        only for you.
-      </p>
-      {query.isLoading && <p role="status">Loading assignments…</p>}
-      {query.isError && (
-        <p role="alert">
-          Could not refresh assignments.{" "}
-          <button className={button} onClick={() => void query.refetch()}>
-            Retry
-          </button>
-        </p>
-      )}
-      {decision.isError && (
-        <p role="alert" className="text-sm text-red-400">
-          {decision.error.message}
-        </p>
-      )}
-      {decision.isSuccess && (
-        <p role="status" className="text-sm text-secondary">
-          {decision.data}
-        </p>
-      )}
-      {query.data && !total && (
-        <p className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-secondary">
-          No suspicious assignments to review. Checks run in the background when enough evidence is available.
-        </p>
-      )}
-      {(total > pageSize || page > 1) && (
-        <div className="flex items-center gap-3 text-sm">
-          <button className={button} disabled={busy || page === 1} onClick={() => setPage(page - 1)}>
-            Previous
-          </button>
-          <span>
-            Page {page} of {Math.max(1, Math.ceil(total / pageSize))} · {total} assignments
-          </span>
-          <button className={button} disabled={busy || page * pageSize >= total} onClick={() => setPage(page + 1)}>
-            Next
-          </button>
-        </div>
-      )}
-      <div className="grid gap-4 xl:grid-cols-2">
-        {query.data?.items.map((row) =>
-          row.concern ? (
-            <DisagreementCard
-              key={row.id}
-              row={row}
-              canEdit={canEditOccurrences}
-              disabled={busy || query.isError}
-              onKeep={() => decision.mutate({ row, action: "keep" })}
-              onConfirm={setConfirm}
-            />
-          ) : (
-            <article key={row.id} className="space-y-4 rounded-2xl border border-border bg-card p-4">
-              <h3 className="text-center font-semibold text-foreground">
-                Does the middle appearance belong to {row.performerName}?
-              </h3>
-              <div className="mx-auto grid max-w-lg grid-cols-3 gap-3">
-                <Crop id={row.ownDetectionId} label="Current reference" name={row.performerName} />
-                <Crop
-                  id={row.detectionId}
-                  label="Appearance to review"
-                  highlighted
-                  name={
-                    row.hostType === "image" ? "Image" : row.seconds != null ? formatDuration(row.seconds) : "Video"
-                  }
-                />
-                <Crop id={row.otherDetectionId} label="Suggested reference" name={row.otherName ?? ""} />
-              </div>
-              <p className="text-sm text-secondary">
-                The middle image looks more like samples linked to {row.otherName} from {row.supportingFiles} other
-                files.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <a
-                  className={button}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  href={buildRouteUrl(
-                    row.hostType === "video"
-                      ? { page: "video", id: row.hostId, seekTo: row.seconds }
-                      : { page: "image", id: row.hostId },
-                  )}
-                >
-                  Inspect source
-                </a>
-                <button
-                  className={button}
-                  disabled={busy || query.isError}
-                  onClick={() => decision.mutate({ row, action: "keep" })}
-                >
-                  Keep assignment
-                </button>
-                {canEditOccurrences && (
-                  <>
-                    <button
-                      className={button}
-                      disabled={busy || query.isError}
-                      onClick={() => setConfirm({ row, action: "unlink" })}
-                    >
-                      Separate appearance
-                    </button>
-                    <button
-                      className={button + " text-accent"}
-                      disabled={busy || query.isError}
-                      onClick={() => setConfirm({ row, action: "move" })}
-                    >
-                      Move to {row.otherName}
-                    </button>
-                  </>
-                )}
-              </div>
-            </article>
-          ),
-        )}
-      </div>
-      {confirm && (
-        <ConfirmDialog
-          open
-          title={
-            confirm.action === "relink"
-              ? "Change the whole face link?"
-              : confirm.action === "move"
-                ? "Move to " + confirm.row.otherName + "?"
-                : confirm.selection
-                  ? "Separate selected appearances?"
-                  : "Separate this appearance?"
-          }
-          message={
-            confirm.action === "relink"
-              ? "All appearances on face #" +
-                confirm.row.faceId +
-                " will change from " +
-                confirm.row.performerName +
-                " to " +
-                confirm.performer?.name +
-                ". If the face contains different people, separate them first."
-              : (confirm.selection
-                  ? confirm.selection.length === 1
-                    ? "This will separate the selected appearance from "
-                    : "This will separate " + confirm.selection.length + " selected appearances from "
-                  : "This will separate the flagged appearance from ") +
-                confirm.row.performerName +
-                ". The face provider may also move related appearances or reuse an existing face."
-          }
-          confirmLabel={
-            confirm.action === "relink"
-              ? "Change performer"
-              : confirm.action === "move"
-                ? "Move appearance"
-                : confirm.selection
-                  ? "Separate selected"
-                  : "Separate appearance"
-          }
-          onCancel={() => setConfirm(null)}
-          isPending={busy}
-          onConfirm={() => decision.mutate(confirm)}
-        />
-      )}
-    </section>
-  );
-  return performerId == null ? (
-    content
-  ) : (
+  return (
     <ReviewIssueSection
       title="Suspicious Assignments"
       initiallyOpen={initiallyOpen}
       failed={query.isError}
       count={query.data?.totalCount}
     >
-      {content}
+      <section className="space-y-4" aria-label="Review suspicious assignments">
+        <p className="text-sm text-secondary">
+          Each entry is a face with appearances that may not show its performer. Keeping an assignment dismisses them
+          only for you.
+        </p>
+        {query.isLoading && <p role="status">Loading assignments…</p>}
+        {query.isError && (
+          <p role="alert">
+            Could not refresh assignments.{" "}
+            <button className={button} onClick={() => void query.refetch()}>
+              Retry
+            </button>
+          </p>
+        )}
+        {decision.isError && (
+          <p role="alert" className="text-sm text-red-400">
+            {decision.error.message}
+          </p>
+        )}
+        {decision.isSuccess && (
+          <p role="status" className="text-sm text-secondary">
+            {decision.data}
+          </p>
+        )}
+        {query.data && !total && (
+          <p className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-secondary">
+            No suspicious assignments to review. This does not mean that every link is correct.
+          </p>
+        )}
+        {(total > pageSize || page > 1) && (
+          <div className="flex items-center gap-3 text-sm">
+            <button className={button} disabled={busy || page === 1} onClick={() => setPage(page - 1)}>
+              Previous
+            </button>
+            <span>
+              Page {page} of {Math.max(1, Math.ceil(total / pageSize))} · {total} faces
+            </span>
+            <button className={button} disabled={busy || page * pageSize >= total} onClick={() => setPage(page + 1)}>
+              Next
+            </button>
+          </div>
+        )}
+        <div className="grid gap-4 xl:grid-cols-2">
+          {query.data?.items.map((row) =>
+            row.suspiciousCount === 1 ? (
+              <SingleCard
+                key={row.faceId}
+                row={row}
+                canEdit={canEditOccurrences}
+                disabled={busy || query.isError}
+                onDecide={decide}
+                onNavigate={onNavigate}
+              />
+            ) : (
+              <FaceCard
+                key={row.faceId}
+                row={row}
+                disabled={busy || query.isError}
+                onDecide={decide}
+                onNavigate={onNavigate}
+              />
+            ),
+          )}
+        </div>
+        {confirm && (
+          <ConfirmDialog
+            open
+            {...describeDecision(confirm)}
+            destructive={false}
+            onCancel={() => setConfirm(null)}
+            isPending={busy}
+            onConfirm={() => decision.mutate(confirm)}
+          />
+        )}
+      </section>
     </ReviewIssueSection>
   );
 }

@@ -9,6 +9,10 @@ A metadata server is an external catalog service that Cove queries for structure
 
 A server configuration identifies an endpoint and any required credentials. Endpoint identity scopes remote IDs, so changing endpoints can change how existing links are interpreted even when the service exposes a similar schema.
 
+Cove sends a `User-Agent` header with each GraphQL request. The default value is `Cove/<version> (+https://github.com/yourcove/cove)`. Set **User agent** on a server to replace the default value for that server. Performer and studio image downloads use the same value. Video cover downloads do not use this setting.
+
+**Request blocked** means that the server returned an HTML page with HTTP 403. A firewall in front of the server can cause this result. **Invalid endpoint** means that the address returned an HTML page and is probably not a GraphQL endpoint. Cove does not use these messages for a server that is busy or temporarily unavailable.
+
 ## Capabilities
 
 Supported operations can include search, identify, fetch-by-ID, artwork retrieval, and entity-specific metadata. The server, Cove integration, and current workflow jointly determine which types and fields are available.

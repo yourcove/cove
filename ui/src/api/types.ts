@@ -40,6 +40,8 @@ export interface Video {
   updatedAt: string;
   contextTagApplications?: TagApplication[];
   fieldProvenance?: FieldProvenance[];
+  /** The single-value fields that hold what a person entered; a source replaces them only when chosen. */
+  handEditedFields?: string[];
   importWarnings?: string[];
   parentVideoId?: number | null;
   parentVideoTitle?: string | null;
@@ -109,6 +111,8 @@ export interface VideoCreate {
   parentVideoId?: number | null;
   clipStartSec?: number | null;
   clipEndSec?: number | null;
+  /** Fields here that the person did not enter, such as a parsed title; they do not count as hand-edited. */
+  generatedFields?: string[];
 }
 
 export interface FileBackedCreate {
@@ -1316,6 +1320,61 @@ export interface VideoFile {
    * still advertises the full duration. Undefined when the file is fine.
    */
   sourceUnreadableReason?: string | null;
+  /** Stream details read by the scanner. List responses leave out the track lists. */
+  probe?: VideoFileProbe | null;
+}
+
+/**
+ * Stream details of a video file. Each value is null when ffprobe did not report it or the file has not been
+ * probed by a scanner that reads it.
+ */
+export interface VideoFileProbe {
+  probeVersion: number;
+  /** Four-character codec tag, such as `hvc1`, `hev1` or `avc1`. */
+  videoCodecTag?: string | null;
+  videoProfile?: string | null;
+  /** As ffprobe reports it: 41 for H.264 4.1, 30 × the level for HEVC (153 is 5.1), AV1's seq_level_idx. */
+  videoLevel?: number | null;
+  pixelFormat?: string | null;
+  bitDepth?: number | null;
+  colorTransfer?: string | null;
+  colorPrimaries?: string | null;
+  videoBitRate?: number | null;
+  fieldOrder?: string | null;
+  /** For MP4 and QuickTime files, whether the index precedes the media data. */
+  indexAtStart?: boolean | null;
+  audioTracks?: VideoFileAudioTrack[] | null;
+  subtitleTracks?: VideoFileSubtitleTrack[] | null;
+}
+
+export interface VideoFileAudioTrack {
+  codec: string;
+  profile?: string | null;
+  channels?: number | null;
+  channelLayout?: string | null;
+  sampleRate?: number | null;
+  bitRate?: number | null;
+  language?: string | null;
+  title?: string | null;
+  isDefault: boolean;
+  isCommentary?: boolean;
+  isDub?: boolean;
+  isOriginal?: boolean;
+  isHearingImpaired?: boolean;
+  isVisualImpaired?: boolean;
+}
+
+export interface VideoFileSubtitleTrack {
+  codec: string;
+  language?: string | null;
+  title?: string | null;
+  isDefault: boolean;
+  isForced: boolean;
+  isCommentary?: boolean;
+  isDub?: boolean;
+  isOriginal?: boolean;
+  isHearingImpaired?: boolean;
+  isVisualImpaired?: boolean;
 }
 
 export interface Caption {
@@ -1509,6 +1568,7 @@ export interface SegmentSpanDerivedQuery {
 }
 
 export interface SegmentSpanSearchRequest {
+  combination?: { matchAny: boolean; included: SegmentSpanSearchRequest[]; excluded: SegmentSpanSearchRequest[] };
   profile?: number;
   derivedQuery?: SegmentSpanDerivedQuery;
   page?: number;
@@ -1762,6 +1822,32 @@ export interface FaceAppearance {
   topConfidence?: number;
 }
 
+/** What a face appears in: a video, a gallery with the face's images in it, or an image in no gallery. */
+export interface FaceAppearanceGroup {
+  kind: "video" | "gallery" | "image";
+  id: number;
+  title: string;
+  thumbnailUrl: string;
+  date?: string | null;
+  /** The face's videos or images in this entry: 1 except for a gallery. */
+  hostCount: number;
+  frameSampleCount: number;
+  firstSeenAtSec?: number | null;
+  lastSeenAtSec?: number | null;
+  topConfidence?: number | null;
+  performers: { id: number; name: string; imagePath?: string | null }[];
+  /** A gallery's first images, or the one video or image itself. */
+  items: FaceAppearanceGroupItem[];
+}
+
+export interface FaceAppearanceGroupItem {
+  appearance: FaceAppearance;
+  /** The separate appearances of the face in an image. Empty for a video. */
+  crops: { groupKey?: string | null; detectionId?: number | null }[];
+  /** How many more galleries the image is in, besides the one it is listed under. */
+  otherGalleryCount: number;
+}
+
 export interface FaceAppearancesResponse {
   items: FaceAppearance[];
   totalVideos: number;
@@ -1769,6 +1855,8 @@ export interface FaceAppearancesResponse {
 }
 
 export interface FaceHostFace {
+  primarySourceKey?: string;
+  suggestedPerformerName?: string;
   id: number;
   label?: string;
   performerId?: number;
@@ -1832,33 +1920,62 @@ export interface FaceBatchFailed {
   error: string;
 }
 
-export interface AssignmentEvidence {
-  assignmentVersion?: string;
-  id: number;
-  performerId: number;
-  performerName: string;
-  faceId: number;
+/** Why a face as a whole is in doubt: some appearances match the performer, or none of them does. */
+export type FaceAssignmentConcern = "mixed" | "weakLink";
+
+/** An appearance that may not show the performer its face is linked to. */
+export interface SuspiciousAppearance {
+  appearanceId: number;
   hostType: "video" | "image";
   hostId: number;
-  seconds?: number;
-  detectionId?: number;
-  ownDetectionId?: number;
+  title?: string | null;
+  seconds?: number | null;
+  detectionId?: number | null;
+  /** Names the appearance in a move. Missing when it cannot be told from another one on the same file. */
+  groupKey?: string | null;
+  similarity: number;
   otherPerformerId?: number | null;
   otherName?: string | null;
   otherDetectionId?: number | null;
-  concern?: "mixed" | "weakLink" | null;
-  sampleCount?: number;
-  fileCount?: number;
-  samples?: {
-    appearanceId: number;
-    detectionId?: number | null;
-    similarity: number;
-    hostType: "video" | "image";
-    hostId: number;
-    seconds?: number;
-    flagged: boolean;
-  }[];
   supportingFiles: number;
+  /** How closely it matches a selected appearance, in the answer to a search for similar ones. */
+  match?: number | null;
+}
+
+/** A face in the list of suspicious assignments. */
+export interface SuspiciousFace {
+  /** The finding that a change of the whole face's performer refers to. */
+  id: number;
+  faceId: number;
+  performerId: number;
+  performerName: string;
+  concern?: FaceAssignmentConcern | null;
+  suspiciousCount: number;
+  comparedCount: number;
+  referenceDetectionId?: number | null;
+  /** The weakest appearances, at most three. */
+  preview: SuspiciousAppearance[];
+  assignmentVersion?: string | null;
+}
+
+export interface SuspiciousAppearancePage extends PaginatedResponse<SuspiciousAppearance> {
+  suspiciousCount: number;
+  lessSuspiciousCount: number;
+  comparedCount: number;
+  /** Appearances without a usable face vector, about which the review says nothing. */
+  notComparedCount: number;
+  /** Whether enough consistent samples of the performer exist to judge the face as a whole. */
+  hasReference: boolean;
+  concern?: FaceAssignmentConcern | null;
+  referenceDetectionId?: number | null;
+}
+
+export interface SimilarAppearances {
+  /** The closest first, up to a limit. */
+  items: SuspiciousAppearance[];
+  totalCount: number;
+  /** How many of the selected appearances have a face vector to compare with. */
+  selectionCompared: number;
 }
 
 export type FaceReviewCategory =
@@ -1970,9 +2087,17 @@ export interface FaceMergedFace {
 
 export interface FaceMoveAppearancesRequest {
   /** Without groupKeys, everything the face has on that video or image moves. */
-  moves: { hostType: "video" | "image"; hostId: number; groupKeys?: string[] }[];
+  moves: {
+    hostType: "video" | "image";
+    hostId: number;
+    groupKeys?: string[];
+    /** What the groupKeys stood for when they were chosen; the move is refused if they now name something else. */
+    appearanceIds?: number[];
+  }[];
   /** Who the appearances are: the faces the move creates are linked to this performer and combined. */
   performerId?: number;
+  /** A face that an earlier part of the same move created; the faces this part creates are combined into it. */
+  combineWithFaceId?: number;
 }
 
 export interface FaceMoveAppearancesResult {
@@ -2287,13 +2412,6 @@ export interface Stats {
   detectionCount: number;
   tagApplicationCount: number;
   aiRunCount: number;
-  videoFileSize: number;
-  imageFileSize: number;
-  audioFileSize: number;
-  textFileSize: number;
-  totalFileSize: number;
-  videoDuration: number;
-  audioDuration: number;
   totalPlayDuration: number;
   videoPlayCount: number;
   audioPlayCount: number;
@@ -2317,15 +2435,38 @@ export interface Stats {
   estimatedCounts?: StatsEstimableCount[];
 }
 
+/** The library's file size and duration totals, which the Stats page loads apart from its counts. */
+export interface StatsFileTotals {
+  videoFileSize: number;
+  imageFileSize: number;
+  audioFileSize: number;
+  textFileSize: number;
+  totalFileSize: number;
+  videoDuration: number;
+  audioDuration: number;
+}
+
 /** The Stats counts the API may report as a PostgreSQL row estimate. */
 export type StatsEstimableCount =
+  | "videoCount"
+  | "imageCount"
+  | "galleryCount"
+  | "performerCount"
+  | "studioCount"
+  | "tagCount"
+  | "groupCount"
+  | "audioCount"
+  | "textCount"
   | "segmentCount"
+  | "faceCount"
   | "embeddingCount"
   | "detectionCount"
   | "tagApplicationCount"
   | "faceAppearanceCount";
 
 export interface SystemStatus {
+  /** How long the browser waits for a normal request, in seconds; 0 means no limit. */
+  requestTimeoutSeconds?: number;
   version: string;
   appDir: string | null;
   configFile: string | null;
@@ -2664,12 +2805,15 @@ export interface MetadataServer {
   apiKey: string;
   name: string;
   maxRequestsPerMinute: number;
+  /** The User-Agent sent to this server; empty sends Cove's own. */
+  userAgent?: string;
 }
 
 export interface IdentifyDefaultsConfig {
   createTags: boolean;
   createPerformers: boolean;
   createStudios: boolean;
+  markOrganized: boolean;
   /** Percent. A candidate at or above it is applied without a person looking. */
   autoApplyMinConfidence: number;
   /** What happens when several servers hold the same scene. */
@@ -2715,6 +2859,8 @@ export interface CoveConfig {
   port: number;
   /** Memory the managed database keeps for caching, in MB; applied on restart. */
   databaseCacheMb?: number;
+  /** How long the browser waits for a normal request, in seconds; 0 means no limit. */
+  requestTimeoutSeconds?: number;
   maxParallelTasks: number;
   maxConcurrentDownloads: number;
   maxDownloadHeight: number;
@@ -2728,6 +2874,7 @@ export interface CoveConfig {
   excludeImagePatterns: string[];
   excludeGalleryPatterns: string[];
   createGalleriesFromFolders: boolean;
+  updateVideoDetailsAfterUpgrade: boolean;
   writeImageThumbnails: boolean;
   createImageClipsFromVideos: boolean;
   galleryCoverRegex: string;
@@ -2741,6 +2888,7 @@ export interface CoveConfig {
   previewPreset: string;
   previewAudio: string;
   logLevel: string;
+  /** Read-only: the server ignores changes to the ffmpeg and ffprobe paths. */
   ffmpegPath?: string;
   ffprobePath?: string;
   interface: InterfaceConfig;
@@ -2946,6 +3094,21 @@ export interface ScrapeCollectionItemSelection {
   action: ScrapeCollectionItemAction;
 }
 
+/** Single values a person typed in a match's review, saved with it. An empty text clears the field. */
+export interface VideoReviewEdits {
+  title?: string;
+  code?: string;
+  details?: string;
+  director?: string;
+  date?: string;
+  productionDate?: string;
+  studioId?: number;
+  /** Clears "date", "productionDate" or "studioId". */
+  clearFields?: string[];
+  /** Custom field values by key; null clears one, and a field that is not listed keeps its value. */
+  customFields?: Record<string, unknown>;
+}
+
 export interface ApplyVideoScrapeAttemptRequest {
   replaceFields?: string[];
   collectionModes?: Record<string, string>;
@@ -2963,6 +3126,7 @@ export interface ApplyVideoScrapeAttemptRequest {
   removedPerformerIds?: number[];
   /** A library studio linked to the scraped one for this video alone, set in its place. */
   linkedStudioId?: number;
+  edits?: VideoReviewEdits;
 }
 
 export type ApplyScrapeAttemptRequest = ApplyVideoScrapeAttemptRequest;
@@ -3380,13 +3544,46 @@ export type VideoMatchOutcome =
 
 export interface VideoMatchResultCandidate {
   endpoint: string;
-  serverName: string;
-  remoteId: string;
+  sourceName: string;
+  id: string;
   title?: string;
   studioName?: string;
   date?: string;
   confidence: number;
   signals: MatchSignal[];
+  /** When it was last checked, if the result's own run did not check it again. */
+  foundAt?: string;
+  /** Marked as not a match since the run. */
+  rejected?: boolean;
+  /** The video is linked to this record now. */
+  linked?: boolean;
+  /** The questioned links it takes the place of; absent when that is not known or would remove another link. */
+  replacesLinks?: MatchServerRecord[];
+}
+
+/** How many of a list's videos have a stored Research result of one kind. */
+export interface ResearchBin {
+  outcome: string;
+  /** How sure the best match is: the lowest whole percent of the range. Absent without a confidence. */
+  fromPercent?: number;
+  count: number;
+}
+
+export interface VideoResearchScopeRequest extends VideoFilteredQueryRequest {
+  endpoints: string[];
+  withoutResult: boolean;
+}
+
+export interface VideoResearchScope {
+  /** Linked to none of the servers asked. */
+  videoIds: number[];
+  linkedVideoIds: number[];
+}
+
+/** The stored result an import was reviewed from; the server refuses the import when it is out of date. */
+export interface ReviewedResearch {
+  runId: string;
+  records: { endpoint: string; remoteId: string; title?: string; studioName?: string; date?: string }[];
 }
 
 /** What the last Research run found for one video. */
@@ -3395,12 +3592,19 @@ export interface VideoMatchResult {
   runId: string;
   evaluatedAt: string;
   outcome: string;
+  runOutcome?: string;
   bestConfidence?: number;
   threshold: number;
   appliedSource?: string;
   appliedRemoteId?: string;
+  /** What went wrong in the latest run, also when an earlier outcome stands because of it. */
   error?: string;
   candidates: VideoMatchResultCandidate[];
+  /**
+   * The best match's records in the run's order of preference: the first that reaches a threshold is the
+   * one to apply there. Absent when the run left no such choice.
+   */
+  records?: MatchServerRecord[];
 }
 
 /**
@@ -3454,6 +3658,9 @@ export interface MetadataServerVideoImportRequest {
   removedTagIds?: number[];
   addedPerformerIds?: number[];
   removedPerformerIds?: number[];
+  /** Set for a stored Research result: the import is refused when the result or its record has changed. */
+  reviewed?: ReviewedResearch;
+  edits?: VideoReviewEdits;
 }
 
 // ===== Filter Criteria =====
@@ -3594,7 +3801,9 @@ export interface VideoFilterCriteria {
   performerIds?: number[];
   ratingCriterion?: IntCriterion;
   likeCounterCriterion?: IntCriterion;
+  likedAtCriterion?: TimestampCriterion;
   favoriteCriterion?: BoolCriterion;
+  saveForLaterCriterion?: BoolCriterion;
   durationCriterion?: IntCriterion;
   resolutionCriterion?: IntCriterion;
   playCountCriterion?: IntCriterion;
@@ -3620,6 +3829,10 @@ export interface VideoFilterCriteria {
   duplicatedTitleCriterion?: BoolCriterion;
   duplicatedRemoteIdCriterion?: BoolCriterion;
   researchOutcomeCriterion?: StringCriterion;
+  /** Whole percent, as shown beside the best candidate. */
+  researchConfidenceCriterion?: IntCriterion;
+  /** Whether the last Research run left a match for a person to decide on. */
+  researchWaitingCriterion?: BoolCriterion;
   urlCriterion?: StringCriterion;
   dateCriterion?: DateCriterion;
   productionDateCriterion?: DateCriterion;
@@ -3688,6 +3901,7 @@ export interface PerformerFilterCriteria {
   ethnicityCriterion?: StringCriterion;
   countryCriterion?: CountryCriterion;
   favoriteCriterion?: BoolCriterion;
+  saveForLaterCriterion?: BoolCriterion;
   tagsCriterion?: MultiIdCriterion;
   studiosCriterion?: MultiIdCriterion;
   videoCountCriterion?: IntCriterion;
@@ -3696,6 +3910,7 @@ export interface PerformerFilterCriteria {
   studioCountCriterion?: IntCriterion;
   imageCountCriterion?: IntCriterion;
   galleryCountCriterion?: IntCriterion;
+  faceCountCriterion?: IntCriterion;
   birthdateCriterion?: DateCriterion;
   createdAtCriterion?: TimestampCriterion;
   updatedAtCriterion?: TimestampCriterion;
@@ -3726,6 +3941,7 @@ export interface PerformerFilterCriteria {
   deathDateCriterion?: DateCriterion;
   playCountCriterion?: IntCriterion;
   likeCounterCriterion?: IntCriterion;
+  likedAtCriterion?: TimestampCriterion;
   groupsCriterion?: MultiIdCriterion;
   tagCountCriterion?: IntCriterion;
   videoFilterCriterion?: RelatedFilterCriterion<VideoFilterCriteria>;
@@ -3741,6 +3957,9 @@ export interface TagFilterCriteria {
   favorite?: boolean;
   rating?: number;
   favoriteCriterion?: BoolCriterion;
+  saveForLaterCriterion?: BoolCriterion;
+  /** Whether the tag has a stored image or an image override. */
+  hasImageCriterion?: BoolCriterion;
   ratingCriterion?: IntCriterion;
   videoCountCriterion?: IntCriterion;
   videoCountIncludesChildren?: boolean;
@@ -3790,6 +4009,9 @@ export interface StudioFilterCriteria {
   tagIds?: number[];
   ratingCriterion?: IntCriterion;
   favoriteCriterion?: BoolCriterion;
+  saveForLaterCriterion?: BoolCriterion;
+  /** Whether the studio has a stored image or an image override. */
+  hasImageCriterion?: BoolCriterion;
   tagsCriterion?: MultiIdCriterion;
   videoCountCriterion?: IntCriterion;
   urlCriterion?: StringCriterion;
@@ -3828,7 +4050,9 @@ export interface GalleryFilterCriteria {
   studiosCriterion?: MultiIdCriterion;
   imageCountCriterion?: IntCriterion;
   likeCounterCriterion?: IntCriterion;
+  likedAtCriterion?: TimestampCriterion;
   favoriteCriterion?: BoolCriterion;
+  saveForLaterCriterion?: BoolCriterion;
   lastLikedAtCriterion?: TimestampCriterion;
   titleCriterion?: StringCriterion;
   dateCriterion?: DateCriterion;
@@ -3870,7 +4094,9 @@ export interface ImageFilterCriteria {
   galleriesCriterion?: MultiIdCriterion;
   titleCriterion?: StringCriterion;
   likeCounterCriterion?: IntCriterion;
+  likedAtCriterion?: TimestampCriterion;
   favoriteCriterion?: BoolCriterion;
+  saveForLaterCriterion?: BoolCriterion;
   resolutionCriterion?: IntCriterion;
   pathCriterion?: StringCriterion;
   fingerprintCriterion?: FingerprintCriterion;
@@ -3889,10 +4115,13 @@ export interface ImageFilterCriteria {
   aiAnalysisCriterion?: AiAnalysisCriterion;
   tagCountCriterion?: IntCriterion;
   performerCountCriterion?: IntCriterion;
+  faceCountCriterion?: IntCriterion;
   performerAgeCriterion?: IntCriterion;
   orientationCriterion?: StringCriterion;
   performerTagsCriterion?: MultiIdCriterion;
   performerFilterCriterion?: RelatedFilterCriterion<PerformerFilterCriteria>;
+  /** Matches by the galleries that contain the image; the gallery filter applies as on the Galleries page. */
+  galleryFilterCriterion?: RelatedFilterCriterion<GalleryFilterCriteria>;
   customFieldCriterion?: CustomFieldCriterion;
   customFieldCriteria?: CustomFieldCriterion[];
 }
@@ -3900,6 +4129,7 @@ export interface ImageFilterCriteria {
 export interface AudioFilterCriteria {
   ratingCriterion?: IntCriterion;
   favoriteCriterion?: BoolCriterion;
+  saveForLaterCriterion?: BoolCriterion;
   titleCriterion?: StringCriterion;
   codeCriterion?: StringCriterion;
   detailsCriterion?: StringCriterion;
@@ -3922,6 +4152,7 @@ export interface AudioFilterCriteria {
   channelsCriterion?: IntCriterion;
   playCountCriterion?: IntCriterion;
   likeCounterCriterion?: IntCriterion;
+  likedAtCriterion?: TimestampCriterion;
   playDurationCriterion?: IntCriterion;
   lastPlayedAtCriterion?: TimestampCriterion;
   tagCountCriterion?: IntCriterion;
@@ -3941,6 +4172,7 @@ export interface AudioFilterCriteria {
 export interface TextFilterCriteria {
   ratingCriterion?: IntCriterion;
   favoriteCriterion?: BoolCriterion;
+  saveForLaterCriterion?: BoolCriterion;
   titleCriterion?: StringCriterion;
   codeCriterion?: StringCriterion;
   detailsCriterion?: StringCriterion;
@@ -3958,6 +4190,7 @@ export interface TextFilterCriteria {
   fileCountCriterion?: IntCriterion;
   playCountCriterion?: IntCriterion;
   likeCounterCriterion?: IntCriterion;
+  likedAtCriterion?: TimestampCriterion;
   playDurationCriterion?: IntCriterion;
   lastReadAtCriterion?: TimestampCriterion;
   tagCountCriterion?: IntCriterion;
@@ -3980,6 +4213,9 @@ export interface GroupFilterCriteria {
   nameCriterion?: StringCriterion;
   ratingCriterion?: IntCriterion;
   favoriteCriterion?: BoolCriterion;
+  saveForLaterCriterion?: BoolCriterion;
+  /** Whether the group has its own front image. A picture borrowed from one of its items does not count. */
+  hasImageCriterion?: BoolCriterion;
   durationCriterion?: IntCriterion;
   studiosCriterion?: MultiIdCriterion;
   tagsCriterion?: MultiIdCriterion;
@@ -4137,6 +4373,8 @@ export interface BulkVideoUpdate {
   galleryMode?: BulkUpdateMode;
   groupIds?: VideoGroupInput[];
   groupMode?: BulkUpdateMode;
+  /** Saves every selected item for later for the current user (true) or removes them (false). */
+  saveForLater?: boolean;
 }
 
 export interface BulkPerformerUpdate {
@@ -4151,6 +4389,8 @@ export interface BulkPerformerUpdate {
   tagMode?: BulkUpdateMode;
   customFields?: Record<string, unknown>;
   customFieldMode?: BulkUpdateMode;
+  /** Saves every selected item for later for the current user (true) or removes them (false). */
+  saveForLater?: boolean;
 }
 
 export interface BulkTagUpdate {
@@ -4168,6 +4408,8 @@ export interface BulkTagUpdate {
   parentMode?: BulkUpdateMode;
   childIds?: number[];
   childMode?: BulkUpdateMode;
+  /** Saves every selected item for later for the current user (true) or removes them (false). */
+  saveForLater?: boolean;
 }
 
 export interface BulkStudioUpdate {
@@ -4179,6 +4421,8 @@ export interface BulkStudioUpdate {
   organized?: boolean;
   tagIds?: number[];
   tagMode?: BulkUpdateMode;
+  /** Saves every selected item for later for the current user (true) or removes them (false). */
+  saveForLater?: boolean;
 }
 
 export interface BulkGalleryUpdate {
@@ -4196,6 +4440,8 @@ export interface BulkGalleryUpdate {
   tagMode?: BulkUpdateMode;
   performerIds?: number[];
   performerMode?: BulkUpdateMode;
+  /** Saves every selected item for later for the current user (true) or removes them (false). */
+  saveForLater?: boolean;
 }
 
 export interface BulkImageUpdate {
@@ -4215,6 +4461,8 @@ export interface BulkImageUpdate {
   performerMode?: BulkUpdateMode;
   galleryIds?: number[];
   galleryMode?: BulkUpdateMode;
+  /** Saves every selected item for later for the current user (true) or removes them (false). */
+  saveForLater?: boolean;
 }
 
 export interface BulkAudioUpdate {
@@ -4229,6 +4477,8 @@ export interface BulkAudioUpdate {
   tagMode?: BulkUpdateMode;
   performerIds?: number[];
   performerMode?: BulkUpdateMode;
+  /** Saves every selected item for later for the current user (true) or removes them (false). */
+  saveForLater?: boolean;
 }
 
 export interface BulkTextUpdate {
@@ -4243,6 +4493,8 @@ export interface BulkTextUpdate {
   tagMode?: BulkUpdateMode;
   performerIds?: number[];
   performerMode?: BulkUpdateMode;
+  /** Saves every selected item for later for the current user (true) or removes them (false). */
+  saveForLater?: boolean;
 }
 
 export interface BulkGroupUpdate {
@@ -4256,6 +4508,8 @@ export interface BulkGroupUpdate {
   tagIds?: number[];
   tagMode?: BulkUpdateMode;
   showInVideoLists?: boolean;
+  /** Saves every selected item for later for the current user (true) or removes them (false). */
+  saveForLater?: boolean;
 }
 
 // ===== Plugin Types =====
@@ -4782,6 +5036,8 @@ export interface VideoMergeMetadata {
   galleryIds?: number[];
   urls?: string[];
   remoteIds?: VideoRemoteId[];
+  /** What a person typed in the review, in place of either side. */
+  edits?: VideoReviewEdits;
 }
 
 /**

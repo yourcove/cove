@@ -296,14 +296,22 @@ public sealed class FileHealthController(
     public Task<ActionResult<FileHealthFixResult>> ApplyRemoveRecord([FromBody] FileHealthFixRequest request, CancellationToken ct)
         => ApplyFixCoreAsync(HealthFixIds.RemoveRecord, request, ct);
 
+    /// <summary>Confirming that a folder is gone deletes the records under it, so it needs the same access as removing records.</summary>
+    [HttpPost("fixes/confirm-folder-removed")]
+    [RequiresPermission(Permissions.LibraryClean)]
+    [RequiresUnscopedEntityAccess("read")]
+    [RequiresUnscopedEntityAccess("delete")]
+    public Task<ActionResult<FileHealthFixResult>> ApplyConfirmFolderRemoved([FromBody] FileHealthFixRequest request, CancellationToken ct)
+        => ApplyFixCoreAsync(HealthFixIds.ConfirmFolderRemoved, request, ct);
+
     [HttpPost("fixes/{fixId}")]
     [RequiresPermission(Permissions.JobsRun)]
     [RequiresUnscopedEntityAccess("read")]
     [RequiresUnscopedEntityAccess("write")]
     public async Task<ActionResult<FileHealthFixResult>> ApplyFix(string fixId, [FromBody] FileHealthFixRequest request, CancellationToken ct)
     {
-        if (fixId == HealthFixIds.RemoveRecord)
-            return BadRequest(new { message = "Use the dedicated remove-record route." });
+        if (fixId is HealthFixIds.RemoveRecord or HealthFixIds.ConfirmFolderRemoved)
+            return BadRequest(new { message = $"Use the dedicated {fixId} route." });
         return await ApplyFixCoreAsync(fixId, request, ct);
     }
 

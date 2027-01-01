@@ -127,6 +127,24 @@ describe("usePaginatedImageLightbox", () => {
     expect(result.current.lightboxProps.wrap).toBe(false);
   });
 
+  it.each([true, false])("keeps offering more while no total is known (infinite: %s)", (infinitePageSize) => {
+    const { result } = renderHook(() =>
+      usePaginatedImageLightbox({
+        items: [image(1, "First"), image(2, "Second")],
+        filter: { page: 1, perPage: infinitePageSize ? 0 : 2 },
+        totalCount: undefined,
+        infinitePageSize,
+        queryPage: vi.fn(),
+        toLightboxImage: (item) => ({ id: item.id, src: `/image/${item.id}` }),
+        fetchMoreItems: vi.fn(),
+      }),
+    );
+
+    act(() => result.current.openImage(2));
+    expect(result.current.lightboxProps.hasNext).toBe(true);
+    expect(result.current.lightboxProps.wrap).toBe(false);
+  });
+
   it("stops offering more results once an extension yields nothing new", async () => {
     // An over-reported total must not leave the boundary control live and re-requesting forever.
     const fetchMoreItems = vi.fn().mockResolvedValue([image(1, "First"), image(2, "Second")]);

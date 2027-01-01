@@ -103,8 +103,15 @@ public class SegmentRepository : ISegmentRepository
         var segmentQuery = db.Segments.AsNoTracking().Where(segment => segment.HostType == hostType);
         foreach (var condition in await SegmentFilterQuery.BuildHostConditionsAsync(db, filter, ct))
             segmentQuery = condition(segmentQuery);
-        foreach (var condition in await SegmentFilterQuery.BuildSegmentConditionsAsync(db, filter, ct))
+        foreach (var condition in await SegmentFilterQuery.BuildSegmentConditionsAsync(db, filter, filter.TagsCriterion, ct))
             segmentQuery = condition(segmentQuery);
+
+        if (filter.Expression != null)
+            segmentQuery = await FilterExpressionQuery.ApplyAsync(segmentQuery, filter.Expression, async (source, leaf) =>
+            {
+                var matches = await BuildLibraryQueryAsync(leaf, leaf.SearchText, ct);
+                return source.Where(segment => matches.Query.Any(match => match.Segment.Id == segment.Id));
+            });
 
         // Now add the display joins. Every join key is the target table's primary key, so none of them
         // can fan out a segment into multiple rows — the row count of `query` equals the row count of

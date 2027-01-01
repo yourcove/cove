@@ -28,11 +28,14 @@ internal sealed class MissingFilesHealthCheck : IHealthCheck
     /// </summary>
     public const string LeftoverArchiveEntriesCode = "leftover-archive-entries";
     /// <summary>
-    /// A configured library folder that cannot be reached, reported once instead of one missing file per record under it.
+    /// A configured library folder, or a first-level subfolder of one that holds records, that cannot be reached. Reported
+    /// once instead of one missing file per record under it.
     /// Not reported for folders marked as possibly offline.
     /// </summary>
     public const string LibraryPathOfflineCode = "library-path-offline";
     private static readonly string[] OfflineRootFixes = [HealthFixIds.Reprobe, HealthFixIds.Ignore];
+    // A library folder that is gone for good is removed in the settings; a subfolder has no setting, so its issue offers the fix.
+    private static readonly string[] OfflineSubfolderFixes = [HealthFixIds.Reprobe, HealthFixIds.ConfirmFolderRemoved, HealthFixIds.Ignore];
 
     /// <summary>One leftover archive-entry file row. <see cref="WholeEntity"/> marks an entity whose files are all leftovers.</summary>
     internal sealed record LeftoverEntry(string Kind, int EntityId, LibraryFileInspector.InspectedFile File, bool WholeEntity);
@@ -50,14 +53,14 @@ internal sealed class MissingFilesHealthCheck : IHealthCheck
         "Missing files",
         "Library records whose files no longer exist on disk, entities that lost every file, and file rows without an owner.",
         [HealthEntityKinds.Video, HealthEntityKinds.Image, HealthEntityKinds.Audio, HealthEntityKinds.Text, HealthEntityKinds.Gallery, HealthEntityKinds.File],
-        [HealthFixIds.Reprobe, HealthFixIds.RescanLibrary, HealthFixIds.RelinkManually, HealthFixIds.RemoveRecord, HealthFixIds.Ignore]);
+        [HealthFixIds.Reprobe, HealthFixIds.RescanLibrary, HealthFixIds.RelinkManually, HealthFixIds.RemoveRecord, HealthFixIds.ConfirmFolderRemoved, HealthFixIds.Ignore]);
 
     public async IAsyncEnumerable<HealthFinding> ExecuteAsync(HealthCheckContext context, IJobProgress progress, [EnumeratorCancellation] CancellationToken ct)
     {
         // Leftovers are collected across every kind and batch so each archive is reported once, however its
         // entries are spread over inspection pages.
         var leftovers = new List<LeftoverEntry>();
-        // Records the inspector could not judge because their library folder is unreachable, counted per folder.
+        // Records the inspector could not judge because the library folder or subfolder that holds them is unreachable, counted per folder.
         var offlineRecords = new Dictionary<string, int>(Cove.Core.Common.FilesystemPaths.PathComparer);
         foreach (var kind in LibraryFileInspector.Kinds)
         {
@@ -67,8 +70,8 @@ internal sealed class MissingFilesHealthCheck : IHealthCheck
                 foreach (var result in batch.Entities)
                 {
                     pending.AddRange(Classify(kind, result, leftovers));
-                    foreach (var root in result.OfflineFiles.Select(file => context.Roots.RootFor(file.Path)?.Path).OfType<string>().Distinct())
-                        offlineRecords[root] = offlineRecords.GetValueOrDefault(root) + 1;
+                    foreach (var folder in result.OfflineFiles.Select(file => file.Folder).Distinct())
+                        offlineRecords[folder.Path] = offlineRecords.GetValueOrDefault(folder.Path) + 1;
                 }
                 return Task.CompletedTask;
             }, progress, ct);
@@ -78,12 +81,12 @@ internal sealed class MissingFilesHealthCheck : IHealthCheck
         foreach (var finding in await DescribeLeftoversAsync(context.Db, leftovers, ct))
             yield return finding;
 
-        foreach (var root in context.Roots.UnreachableRoots().Where(root => RootInScope(context, root.Path)))
+        foreach (var root in context.Roots.UnreachableRoots().Where(root => RootInScope(context, root.Path)).Concat(context.Roots.UnreachableSubfolders()))
         {
             // Issues already recorded under the folder stay as they are until the folder can be checked again.
             context.PreservedPaths.Add(root.Path);
             if (!root.MayBeOffline)
-                yield return DescribeOfflineRoot(root.Path, offlineRecords.GetValueOrDefault(root.Path));
+                yield return DescribeOfflineRoot(root, offlineRecords.GetValueOrDefault(root.Path));
         }
 
         await foreach (var (fileId, path) in LibraryRecordRemover.EnumerateDanglingAsync(context.Db, context.IncludePaths, ct))
@@ -97,18 +100,20 @@ internal sealed class MissingFilesHealthCheck : IHealthCheck
             || GeneratePathFilter.Contains(rootPath, context.IncludePaths)
             || context.IncludePaths.Any(path => GeneratePathFilter.Contains(path, [rootPath]));
 
-    internal static HealthFinding DescribeOfflineRoot(string rootPath, int records)
+    internal static HealthFinding DescribeOfflineRoot(LibraryRootAvailability.Root root, int records)
     {
-        var subject = records switch
+        var subject = $"Cove cannot read this {(root.IsSubfolder ? "subfolder of a library folder" : "library folder")}: it is missing, empty or not readable" + records switch
         {
-            0 => "Cove cannot read this library folder: it is missing, empty or not readable.",
-            1 => "Cove cannot read this library folder: it is missing, empty or not readable, so the 1 record under it was not checked.",
-            _ => $"Cove cannot read this library folder: it is missing, empty or not readable, so the {records:N0} records under it were not checked.",
+            0 => ".",
+            1 => ", so the 1 record under it was not checked.",
+            _ => $", so the {records:N0} records under it were not checked.",
         };
-        return new HealthFinding(HealthEntityKinds.LibraryPath, 0, 0, LibraryPathOfflineCode, rootPath,
-            subject + " Nothing under it is reported missing or removed until it can be read again. Reconnect the drive or share and check again."
-                + " If it is disconnected on purpose, turn on \"May be offline\" for the folder under Settings → Library → Paths & Storage; if you no longer use it, remove it there.",
-            $"{{\"records\":{records}}}", OfflineRootFixes, LibraryRootAvailability.SubjectKey(rootPath));
+        var advice = root.IsSubfolder
+            ? " If you moved or renamed it inside the library, scan the library. If you deleted or emptied it on purpose, use \"Folder was removed\" to delete its records."
+            : " If it is disconnected on purpose, turn on \"May be offline\" for the folder under Settings → Library → Paths & Storage; if you no longer use it, remove it there.";
+        return new HealthFinding(HealthEntityKinds.LibraryPath, 0, 0, LibraryPathOfflineCode, root.Path,
+            subject + " Nothing under it is reported missing or removed until it can be read again. Reconnect the drive or share and check again." + advice,
+            $"{{\"records\":{records}}}", root.IsSubfolder ? OfflineSubfolderFixes : OfflineRootFixes, LibraryRootAvailability.SubjectKey(root.Path));
     }
 
     /// <summary>Ids of leftover files for which their archive already has a linked row for the same entry.</summary>
@@ -282,6 +287,19 @@ internal sealed class MissingFilesHealthCheck : IHealthCheck
             {
                 // Closes once the folder is reachable again, marked as possibly offline, or no longer a library folder.
                 var root = context.Roots.RootFor(issue.Path);
+                if (root is not null && !LibraryRootAvailability.Normalize(issue.Path!).Equals(root.Path, Cove.Core.Common.FilesystemPaths.PathComparison))
+                {
+                    // A subfolder's issue also closes once no record is left under it, such as after a scan relinked moved files.
+                    if (root.MayBeOffline || context.Roots.UnreachableFolderFor(issue.Path, isFolder: true) is not { } offline) return null;
+                    // The whole library folder is offline, which says nothing new about the subfolder.
+                    if (!offline.IsSubfolder) return Refresh(issue);
+                    // A former library folder deeper inside one is not judged on its own; the folder around it gets its own issue.
+                    if (!offline.Path.Equals(LibraryRootAvailability.Normalize(issue.Path!), Cove.Core.Common.FilesystemPaths.PathComparison)) return null;
+                    var records = 0;
+                    foreach (var kind in LibraryFileInspector.Kinds)
+                        records += (await LibraryFileInspector.EntityIdsUnderAsync(context.Db, kind, offline.Path, ct)).Count;
+                    return records > 0 ? DescribeOfflineRoot(offline, records) : null;
+                }
                 return root is not null && LibraryRootAvailability.Normalize(issue.Path!).Equals(root.Path, Cove.Core.Common.FilesystemPaths.PathComparison)
                     && !root.MayBeOffline && !context.Roots.IsReachable(root)
                     ? Refresh(issue) : null;
@@ -299,7 +317,7 @@ internal sealed class MissingFilesHealthCheck : IHealthCheck
                 // Once the archive is gone its entries are ordinary missing files, which the next run reports as such.
                 if (string.IsNullOrEmpty(archivePath)) return null;
                 // An archive on an unreachable library folder is unknown, not gone.
-                if (context.Roots.UnreachableRootFor(archivePath) is not null) return Refresh(issue);
+                if (context.Roots.UnreachableFolderFor(archivePath) is not null) return Refresh(issue);
                 if (!File.Exists(archivePath)) return null;
                 var entries = await InspectArchiveAsync(context.Db, archivePath, context.Roots, ct);
                 if (entries.Count == 0) return null;

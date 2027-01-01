@@ -50,6 +50,10 @@
           "text": "The search field on a content page is scoped to that content type. It can match titles, descriptions, tags and their aliases, performers and their aliases, and studios."
         },
         {
+          "type": "paragraph",
+          "text": "To find an exact phrase, put it in double quotes. For example, \"harbor at night\" finds items that have these complete words together and in this order. Without the quotes, each word can match in a different place. You can add more words after the phrase, such as \"harbor at night\" boat."
+        },
+        {
           "type": "links",
           "items": [
             {
@@ -100,6 +104,15 @@
         {
           "type": "heading",
           "level": 3,
+          "text": "Items you saved for later"
+        },
+        {
+          "type": "paragraph",
+          "text": "Use the Save for Later filter to find items by whether you saved them. For example, on Videos, set Save for Later to True and Organized to False. The list shows the videos that you saved and that are not organized yet. Choose False to find the items that you did not save. Other users have their own saved items, which do not change your results."
+        },
+        {
+          "type": "heading",
+          "level": 3,
           "text": "Remote ID filters"
         },
         {
@@ -109,6 +122,15 @@
         {
           "type": "paragraph",
           "text": "Equals, Includes and Regex ignore letter case. Their opposites, such as Does Not Equal, also match records that have no remote ID. Is Null and Not Null check whether a record has a remote ID from the chosen server, or from any server. Remote ID Count counts all of a record's remote IDs, whichever server is chosen."
+        },
+        {
+          "type": "heading",
+          "level": 3,
+          "text": "Year and month date filters"
+        },
+        {
+          "type": "paragraph",
+          "text": "In a date filter, you can enter a year or a year and month. For example, choose = for Date and enter 2015 to find all items dated in 2015. Enter 2015-03 to find items dated in March 2015. With >, 2015 finds dates from 2016-01-01. With <, 2015 finds dates up to 2014-12-31. Between includes the whole first and last period. When an item's own date is only a year or a year and month, Cove compares it as the first day of that period. Timestamps, such as Created At, need a full date."
         },
         {
           "type": "heading",

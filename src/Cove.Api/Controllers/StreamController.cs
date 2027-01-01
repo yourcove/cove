@@ -21,13 +21,34 @@ public class StreamController(IStreamService streamService, IThumbnailService th
     // that must distinguish neighbouring detections pass a smaller context (see GetDetectionCrop).
     private const double DefaultDetectionCropContext = DetectionCropRenderer.DefaultContext;
 
+    /// <param name="audioTrack">
+    /// Zero-based position of the one audio track to serve. MP4 and QuickTime files only: any other file
+    /// answers 422, and plays the track through the transcode endpoints instead.
+    /// </param>
     [HttpGet("video/{videoId:int}")]
-    public async Task<IActionResult> StreamVideo(int videoId, CancellationToken ct, [FromQuery] int? fileId = null)
+    public async Task<IActionResult> StreamVideo(int videoId, CancellationToken ct, [FromQuery] int? fileId = null, [FromQuery] int? audioTrack = null)
     {
         var result = await streamService.GetVideoStream(videoId, ct, fileId);
         if (result == null) return NotFound();
 
         var (stream, contentType, fileSize) = result.Value;
+        if (audioTrack is { } track)
+        {
+            Mp4AudioTrackSelectionStatus status;
+            Stream? selected = null;
+            try
+            {
+                (status, selected) = await Mp4AudioTrackSelector.SelectAsync(stream, track, ct);
+            }
+            finally
+            {
+                if (selected == null) await stream.DisposeAsync();
+            }
+            if (status == Mp4AudioTrackSelectionStatus.NoSuchTrack) return NoSuchAudioTrack(track);
+            if (selected == null) return UnprocessableEntity("An audio track of this file can only be chosen in a transcode");
+            stream = selected;
+        }
+
         Response.Headers["Accept-Ranges"] = "bytes";
 
         if (fileSize.HasValue)
@@ -302,16 +323,39 @@ public class StreamController(IStreamService streamService, IThumbnailService th
         return Ok(captions);
     }
 
+    /// <summary>A subtitle track inside the video file, as WebVTT. The first request for a large file can take minutes.</summary>
+    /// <param name="track">Zero-based position among the file's subtitle tracks. A track that holds pictures answers 422.</param>
+    [HttpGet("video/{videoId:int}/subtitles/{track:int}")]
+    public async Task<IActionResult> GetSubtitleTrack(int videoId, int track, [FromServices] SubtitleTrackService subtitles, CancellationToken ct, [FromQuery] int? fileId = null)
+    {
+        var file = await GetVideoFileAsync(videoId, fileId, ct);
+        if (file == null) return NotFound();
+        var path = FilesystemPaths.ToNativePath(file.Path);
+        if (!System.IO.File.Exists(path)) return NotFound();
+
+        var (status, webVtt) = await subtitles.GetWebVttAsync(file, path, track, ct);
+        if (status == SubtitleTrackStatus.NoSuchTrack) return BadRequest($"The file has no subtitle track {track}");
+        if (status == SubtitleTrackStatus.NotText) return UnprocessableEntity("The subtitle track holds pictures, not text");
+        var stream = webVtt == null ? null : FileReadRace.TryOpenRead(webVtt, bufferSize: 8192, pathWasObserved: true);
+        if (stream == null) return StatusCode(503, "The subtitles could not be read — check the server log");
+
+        MediaCache.Replaceable(Response);
+        return File(stream, "text/vtt; charset=utf-8");
+    }
+
     // ===== Transcoding / HLS =====
 
     [HttpGet("video/{videoId:int}/transcode")]
-    public async Task<IActionResult> TranscodeVideo(int videoId, [FromQuery] string? resolution, [FromQuery] double? start, CancellationToken ct, [FromQuery] int? fileId = null)
+    public async Task<IActionResult> TranscodeVideo(int videoId, [FromQuery] string? resolution, [FromQuery] double? start, CancellationToken ct, [FromQuery] int? fileId = null, [FromQuery] int? audioTrack = null)
     {
-        var filePath = await GetVideoFilePathAsync(videoId, fileId, ct);
-        if (filePath == null) return NotFound();
+        var selected = await GetVideoFileAsync(videoId, fileId, ct);
+        if (selected == null) return NotFound();
+        var filePath = FilesystemPaths.ToNativePath(selected.Path);
+        if (!System.IO.File.Exists(filePath)) return NotFound();
+        if (audioTrack is { } track && !MayHaveAudioTrack(selected, track)) return NoSuchAudioTrack(track);
 
         var startSeconds = start.HasValue && double.IsFinite(start.Value) ? Math.Max(0, start.Value) : 0;
-        var stream = await transcodeService.TranscodeToMp4Async(filePath, resolution, startSeconds, ct);
+        var stream = await transcodeService.TranscodeToMp4Async(filePath, resolution, startSeconds, ct, audioTrack);
         // null = FFmpeg missing or the encode produced no output (e.g. a hardware-acceleration
         // pipeline that can't run on this host). Either way the server log has the FFmpeg error;
         // return a real failure status so the player doesn't sit on a dead 200 stream.
@@ -349,7 +393,7 @@ public class StreamController(IStreamService streamService, IThumbnailService th
     }
 
     [HttpGet("video/{videoId:int}/hls/{profile}.m3u8")]
-    public async Task<IActionResult> GetHlsPlaylist(int videoId, string profile, CancellationToken ct, [FromQuery] int? fileId = null, [FromQuery] double? start = null)
+    public async Task<IActionResult> GetHlsPlaylist(int videoId, string profile, CancellationToken ct, [FromQuery] int? fileId = null, [FromQuery] double? start = null, [FromQuery] int? audioTrack = null)
     {
         // The profile becomes an output path and an ffmpeg argument, so only known ladder names pass.
         if (!TranscodeService.IsHlsProfile(profile)) return NotFound();
@@ -359,10 +403,12 @@ public class StreamController(IStreamService streamService, IThumbnailService th
         var filePath = FilesystemPaths.ToNativePath(selected.Path);
         if (!System.IO.File.Exists(filePath)) return NotFound();
 
+        if (audioTrack is { } track && !MayHaveAudioTrack(selected, track)) return NoSuchAudioTrack(track);
+
         var resolution = profile == "original" ? null : profile;
         var startSeconds = start.HasValue && double.IsFinite(start.Value) ? Math.Max(0, start.Value) : 0;
         var cacheId = -selected.Id;
-        var manifest = await transcodeService.GenerateHlsManifestAsync(cacheId, filePath, resolution, startSeconds, ct);
+        var manifest = await transcodeService.GenerateHlsManifestAsync(cacheId, filePath, resolution, startSeconds, ct, audioTrack);
         if (manifest == null) return StatusCode(503, "HLS generation failed — FFmpeg not found or error occurred");
 
         manifest = RewriteHlsSegmentUrls(manifest, videoId, resolution ?? "original", selected.Id);
@@ -396,15 +442,12 @@ public class StreamController(IStreamService streamService, IThumbnailService th
         return Ok(transcodeService.GetAvailableResolutions(file.Width, file.Height));
     }
 
-    private async Task<string?> GetVideoFilePathAsync(int videoId, int? fileId, CancellationToken ct)
-    {
-        var videoFile = await GetVideoFileAsync(videoId, fileId, ct);
-        if (videoFile == null) return null;
+    private BadRequestObjectResult NoSuchAudioTrack(int audioTrack)
+        => BadRequest($"The file has no audio track {audioTrack}");
 
-        var filePath = FilesystemPaths.ToNativePath(videoFile.Path);
-
-        return System.IO.File.Exists(filePath) ? filePath : null;
-    }
+    /// <summary>False when the scanned tracks rule the position out. A file scanned before tracks were read is left to ffmpeg.</summary>
+    private static bool MayHaveAudioTrack(VideoFile file, int audioTrack)
+        => audioTrack >= 0 && (file.ProbeMetadata?.AudioTracks is not { } tracks || audioTrack < tracks.Count);
 
     private async Task<VideoFile?> GetVideoFileAsync(int videoId, int? fileId, CancellationToken ct)
     {

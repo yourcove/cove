@@ -70,6 +70,7 @@ public class ScrapeAttemptsController(ScrapeAttemptService scrapeAttemptService,
 
     [HttpPost("{id:guid}/apply")]
     [RequiresEntityAccess(EntityKinds.Studio, Permissions.StudiosRead, RouteValueName = null, ActionArgumentName = "dto", PropertyName = "LinkedStudioId", DeniedBehavior = EntityAccessDeniedBehavior.Forbidden)]
+    [RequiresEntityAccess(EntityKinds.Studio, Permissions.StudiosRead, RouteValueName = null, ActionArgumentName = "dto", PropertyName = "Edits.StudioId", DeniedBehavior = EntityAccessDeniedBehavior.Forbidden)]
     public async Task<ActionResult<ScrapeAttemptDto>> Apply(Guid id, [FromBody] ApplyVideoScrapeAttemptDto dto, CancellationToken ct)
     {
         var existingAttempt = await scrapeAttemptService.GetAttemptAsync(id, ct);
@@ -79,6 +80,9 @@ public class ScrapeAttemptsController(ScrapeAttemptService scrapeAttemptService,
         var authorizationError = await AuthorizeAttemptAsync(existingAttempt, write: true, ct);
         if (authorizationError != null)
             return authorizationError;
+
+        if (await scrapeAttemptService.ValidateEditsAsync(dto.Edits, ct) is { } editError)
+            return BadRequest(new { code = "INVALID_EDIT", message = editError });
 
         try
         {

@@ -3,7 +3,10 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import type { CustomFieldDefinition } from "../api/types";
+import type { AuthContextValue } from "../auth/AuthContext";
+import { AuthContext } from "../auth/optionalAuth";
 import {
+  AUDIO_BULK_FIELDS,
   BulkEditDialog,
   GALLERY_BULK_FIELDS,
   GROUP_BULK_FIELDS,
@@ -11,6 +14,7 @@ import {
   PERFORMER_BULK_FIELDS,
   STUDIO_BULK_FIELDS,
   TAG_BULK_FIELDS,
+  TEXT_BULK_FIELDS,
   VIDEO_BULK_FIELDS,
 } from "../components/BulkEditDialog";
 
@@ -174,6 +178,74 @@ describe("BulkEditDialog", () => {
     await user.click(screen.getByRole("button", { name: "Apply" }));
 
     expect(onApply).toHaveBeenCalledWith({ favorite: false });
+  });
+
+  describe("Save for Later", () => {
+    const everyBookmarkableSet = [
+      ["videos", VIDEO_BULK_FIELDS],
+      ["images", IMAGE_BULK_FIELDS],
+      ["galleries", GALLERY_BULK_FIELDS],
+      ["audios", AUDIO_BULK_FIELDS],
+      ["texts", TEXT_BULK_FIELDS],
+      ["performers", PERFORMER_BULK_FIELDS],
+      ["studios", STUDIO_BULK_FIELDS],
+      ["tags", TAG_BULK_FIELDS],
+      ["groups", GROUP_BULK_FIELDS],
+    ] as const;
+
+    function session(user: { id: string; kind: string } | null, permissions: string[] = ["*"]) {
+      return {
+        user,
+        hasPermission: (key: string) => permissions.includes("*") || permissions.includes(key),
+      } as unknown as AuthContextValue;
+    }
+
+    function renderFor(fields: (typeof everyBookmarkableSet)[number][1], auth: AuthContextValue, onApply = vi.fn()) {
+      renderDialog(
+        <AuthContext.Provider value={auth}>
+          <BulkEditDialog
+            open
+            onClose={vi.fn()}
+            title="Edit"
+            selectedCount={3}
+            fields={[...fields]}
+            onApply={onApply}
+          />
+        </AuthContext.Provider>,
+      );
+      return onApply;
+    }
+
+    it.each(everyBookmarkableSet)("adds or removes selected %s, saying which", async (_, fields) => {
+      const user = userEvent.setup();
+      const onApply = renderFor(fields, session({ id: "7", kind: "user" }));
+
+      await user.click(screen.getByRole("checkbox", { name: "Save for Later" }));
+      await user.click(screen.getByRole("button", { name: "Add to Save for Later" }));
+      await user.click(screen.getByRole("button", { name: "Apply" }));
+      expect(onApply).toHaveBeenLastCalledWith({ saveForLater: true });
+
+      await user.click(screen.getByRole("button", { name: "Remove from Save for Later" }));
+      await user.click(screen.getByRole("button", { name: "Apply" }));
+      expect(onApply).toHaveBeenLastCalledWith({ saveForLater: false });
+    });
+
+    it.each([
+      ["a share-link guest", session({ id: "0f8e2c", kind: "shareLink" })],
+      ["an install without a user account", session({ id: "system", kind: "system" })],
+      ["a user without the videos read permission", session({ id: "7", kind: "user" }, ["videos.write"])],
+    ])("is hidden from %s", (_label, auth) => {
+      renderFor(VIDEO_BULK_FIELDS, auth);
+
+      expect(screen.queryByRole("checkbox", { name: "Save for Later" })).not.toBeInTheDocument();
+      expect(screen.getByRole("checkbox", { name: "Favorite" })).toBeInTheDocument();
+    });
+
+    it("checks the read permission of the dialog's own type", () => {
+      renderFor(AUDIO_BULK_FIELDS, session({ id: "7", kind: "user" }, ["audios.read", "audios.write"]));
+
+      expect(screen.getByRole("checkbox", { name: "Save for Later" })).toBeInTheDocument();
+    });
   });
 
   it("loads studio search results and renders the shared rating widget", async () => {

@@ -79,7 +79,11 @@ export function AspectRatingsPanel({
   collapsible = true,
 }: Props) {
   const { ratings, isLoading } = useEntityRatings(hostType, hostId, { enabled: hostId > 0 });
-  const { setRating } = useEntityEngagement(hostType, hostId, { enabled: false });
+  const { setRating, pendingRatings = [] } = useEntityEngagement(hostType, hostId, { enabled: false });
+  const aspectRating = (key: string) => {
+    const change = pendingRatings.find((entry) => entry.aspect === key);
+    return change ? (change.value ?? undefined) : ratings[key];
+  };
   const [collapsed, toggleCollapsed] = useCollapsedFlag(`cove.ratingBreakdownCollapsed.${hostType}`);
   const canCollapse = collapsible && showHeading;
   const isCollapsed = canCollapse && collapsed;
@@ -124,7 +128,8 @@ export function AspectRatingsPanel({
             <div key={aspect.key} className="inline-flex items-center gap-2">
               <span className="text-xs font-medium text-muted">{aspect.label}:</span>
               <InteractiveRating
-                value={ratings[aspect.key]}
+                ariaLabel={aspect.label + " rating"}
+                value={aspectRating(aspect.key)}
                 onChange={(value) => setRating(value, aspect.key)}
                 readOnly={!canRate}
               />
@@ -137,7 +142,8 @@ export function AspectRatingsPanel({
             <div key={aspect.key} className="flex items-center justify-between gap-3 py-1">
               <div className="text-xs uppercase tracking-wide text-muted">{aspect.label}</div>
               <InteractiveRating
-                value={ratings[aspect.key]}
+                ariaLabel={aspect.label + " rating"}
+                value={aspectRating(aspect.key)}
                 onChange={(value) => setRating(value, aspect.key)}
                 readOnly={!canRate}
               />

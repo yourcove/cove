@@ -1181,6 +1181,9 @@ namespace Cove.Data.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int>("DatePrecision")
+                        .HasColumnType("integer");
+
                     b.Property<DateOnly?>("DateValue")
                         .HasColumnType("date");
 
@@ -3080,6 +3083,10 @@ namespace Cove.Data.Migrations
                     b.HasIndex("Title");
 
                     b.HasIndex("UpdatedAt");
+
+                    b.HasIndex(new[] { "Id" }, "IX_images_Id_totals");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "Id" }, "IX_images_Id_totals"), new[] { "MaxFileSize" });
 
                     b.HasIndex(new[] { "MaxPath" }, "IX_images_MaxPath_natural");
 
@@ -5388,6 +5395,10 @@ namespace Cove.Data.Migrations
 
                     b.HasIndex("UpdatedAt");
 
+                    b.HasIndex(new[] { "Id" }, "IX_videos_Id_totals");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "Id" }, "IX_videos_Id_totals"), new[] { "ParentVideoId", "MaxDuration", "MaxFileSize" });
+
                     b.HasIndex(new[] { "MaxPath" }, "IX_videos_MaxPath_natural");
 
                     NpgsqlIndexBuilderExtensions.UseCollation(b.HasIndex(new[] { "MaxPath" }, "IX_videos_MaxPath_natural"), new[] { "cove_natural" });
@@ -5532,10 +5543,17 @@ namespace Cove.Data.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
 
+                    b.Property<string>("RecordsJson")
+                        .HasColumnType("text");
+
                     b.Property<string>("RunId")
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
+
+                    b.Property<string>("RunOutcome")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
 
                     b.Property<double>("Threshold")
                         .HasColumnType("double precision");
@@ -5770,28 +5788,6 @@ namespace Cove.Data.Migrations
                     b.ToTable("video_urls", (string)null);
                 });
 
-            modelBuilder.Entity("Cove.Data.Services.AssignmentSample", b =>
-                {
-                    b.Property<int>("FindingId")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("AppearanceId")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("EmbeddingId")
-                        .HasColumnType("integer");
-
-                    b.Property<DateTime>("EmbeddingUpdatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<float>("Similarity")
-                        .HasColumnType("real");
-
-                    b.HasKey("FindingId", "AppearanceId");
-
-                    b.ToTable("face_assignment_samples", (string)null);
-                });
-
             modelBuilder.Entity("Cove.Data.Services.FaceAssignmentFinding", b =>
                 {
                     b.Property<int>("Id")
@@ -5800,14 +5796,11 @@ namespace Cove.Data.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<bool>("Active")
+                        .HasColumnType("boolean");
+
                     b.Property<int>("AppearanceId")
                         .HasColumnType("integer");
-
-                    b.Property<int>("ComparisonId")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("Concern")
-                        .HasColumnType("text");
 
                     b.Property<int>("EmbeddingId")
                         .HasColumnType("integer");
@@ -5816,9 +5809,6 @@ namespace Cove.Data.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<int>("FaceId")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("FileCount")
                         .HasColumnType("integer");
 
                     b.Property<int>("HostId")
@@ -5839,8 +5829,8 @@ namespace Cove.Data.Migrations
                     b.Property<int>("PerformerId")
                         .HasColumnType("integer");
 
-                    b.Property<int>("SampleCount")
-                        .HasColumnType("integer");
+                    b.Property<float>("Similarity")
+                        .HasColumnType("real");
 
                     b.Property<int>("SupportingFiles")
                         .HasColumnType("integer");
@@ -5849,18 +5839,47 @@ namespace Cove.Data.Migrations
 
                     b.HasIndex("AppearanceId");
 
-                    b.HasIndex("ComparisonId");
-
                     b.HasIndex("EmbeddingId");
 
                     b.HasIndex("OtherAppearanceId");
 
                     b.HasIndex("OtherPerformerId");
 
+                    b.HasIndex("FaceId", "Similarity");
+
                     b.HasIndex("PerformerId", "AppearanceId")
                         .IsUnique();
 
                     b.ToTable("face_assignment_findings", (string)null);
+                });
+
+            modelBuilder.Entity("Cove.Data.Services.FaceAssignmentSummary", b =>
+                {
+                    b.Property<int>("FaceId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ComparedCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Concern")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("HasReference")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("PerformerId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("ReferenceAppearanceId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("FaceId");
+
+                    b.HasIndex("PerformerId");
+
+                    b.HasIndex("ReferenceAppearanceId");
+
+                    b.ToTable("face_assignment_summaries", (string)null);
                 });
 
             modelBuilder.Entity("Cove.Data.UnfilteredVideoPerformerLink", b =>
@@ -7410,26 +7429,11 @@ namespace Cove.Data.Migrations
                     b.Navigation("Video");
                 });
 
-            modelBuilder.Entity("Cove.Data.Services.AssignmentSample", b =>
-                {
-                    b.HasOne("Cove.Data.Services.FaceAssignmentFinding", null)
-                        .WithMany("Samples")
-                        .HasForeignKey("FindingId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
             modelBuilder.Entity("Cove.Data.Services.FaceAssignmentFinding", b =>
                 {
                     b.HasOne("Cove.Core.Entities.FaceAppearance", null)
                         .WithMany()
                         .HasForeignKey("AppearanceId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.HasOne("Cove.Core.Entities.FaceAppearance", null)
-                        .WithMany()
-                        .HasForeignKey("ComparisonId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
@@ -7442,18 +7446,38 @@ namespace Cove.Data.Migrations
                     b.HasOne("Cove.Core.Entities.FaceAppearance", null)
                         .WithMany()
                         .HasForeignKey("OtherAppearanceId")
-                        .OnDelete(DeleteBehavior.Cascade);
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.HasOne("Cove.Core.Entities.Performer", null)
                         .WithMany()
                         .HasForeignKey("OtherPerformerId")
-                        .OnDelete(DeleteBehavior.Cascade);
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.HasOne("Cove.Core.Entities.Performer", null)
                         .WithMany()
                         .HasForeignKey("PerformerId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Cove.Data.Services.FaceAssignmentSummary", b =>
+                {
+                    b.HasOne("Cove.Core.Entities.Face", null)
+                        .WithMany()
+                        .HasForeignKey("FaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Cove.Core.Entities.Performer", null)
+                        .WithMany()
+                        .HasForeignKey("PerformerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Cove.Core.Entities.FaceAppearance", null)
+                        .WithMany()
+                        .HasForeignKey("ReferenceAppearanceId")
+                        .OnDelete(DeleteBehavior.SetNull);
                 });
 
             modelBuilder.Entity("face_assignment_confirmations", b =>
@@ -7517,6 +7541,131 @@ namespace Cove.Data.Migrations
                         .WithMany("Files")
                         .HasForeignKey("VideoId")
                         .OnDelete(DeleteBehavior.SetNull);
+
+                    b.OwnsOne("Cove.Core.Entities.VideoFileProbeMetadata", "ProbeMetadata", b1 =>
+                        {
+                            b1.Property<int>("VideoFileId");
+
+                            b1.Property<int?>("BitDepth");
+
+                            b1.Property<string>("ColorPrimaries");
+
+                            b1.Property<string>("ColorTransfer");
+
+                            b1.Property<string>("FieldOrder");
+
+                            b1.Property<bool?>("IndexAtStart");
+
+                            b1.Property<string>("PixelFormat");
+
+                            b1.Property<int>("ProbeVersion");
+
+                            b1.Property<long?>("VideoBitRate");
+
+                            b1.Property<string>("VideoCodecTag");
+
+                            b1.Property<int?>("VideoLevel");
+
+                            b1.Property<string>("VideoProfile");
+
+                            b1.HasKey("VideoFileId");
+
+                            b1.ToTable("files");
+
+                            b1
+                                .ToJson("ProbeMetadata")
+                                .HasColumnType("jsonb");
+
+                            b1.WithOwner()
+                                .HasForeignKey("VideoFileId");
+
+                            b1.OwnsMany("Cove.Core.Entities.VideoFileAudioTrack", "AudioTracks", b2 =>
+                                {
+                                    b2.Property<int>("VideoFileProbeMetadataVideoFileId");
+
+                                    b2.Property<int>("__synthesizedOrdinal")
+                                        .ValueGeneratedOnAdd();
+
+                                    b2.Property<long?>("BitRate");
+
+                                    b2.Property<string>("ChannelLayout");
+
+                                    b2.Property<int?>("Channels");
+
+                                    b2.Property<string>("Codec")
+                                        .IsRequired();
+
+                                    b2.Property<bool>("IsCommentary");
+
+                                    b2.Property<bool>("IsDefault");
+
+                                    b2.Property<bool>("IsDub");
+
+                                    b2.Property<bool>("IsHearingImpaired");
+
+                                    b2.Property<bool>("IsOriginal");
+
+                                    b2.Property<bool>("IsVisualImpaired");
+
+                                    b2.Property<string>("Language");
+
+                                    b2.Property<string>("Profile");
+
+                                    b2.Property<int?>("SampleRate");
+
+                                    b2.Property<string>("Title");
+
+                                    b2.HasKey("VideoFileProbeMetadataVideoFileId", "__synthesizedOrdinal");
+
+                                    b2.ToTable("files");
+
+                                    b2.WithOwner()
+                                        .HasForeignKey("VideoFileProbeMetadataVideoFileId");
+                                });
+
+                            b1.OwnsMany("Cove.Core.Entities.VideoFileSubtitleTrack", "SubtitleTracks", b2 =>
+                                {
+                                    b2.Property<int>("VideoFileProbeMetadataVideoFileId");
+
+                                    b2.Property<int>("__synthesizedOrdinal")
+                                        .ValueGeneratedOnAdd();
+
+                                    b2.Property<string>("Codec")
+                                        .IsRequired();
+
+                                    b2.Property<bool>("IsCommentary");
+
+                                    b2.Property<bool>("IsDefault");
+
+                                    b2.Property<bool>("IsDub");
+
+                                    b2.Property<bool>("IsForced");
+
+                                    b2.Property<bool>("IsHearingImpaired");
+
+                                    b2.Property<bool>("IsOriginal");
+
+                                    b2.Property<bool>("IsVisualImpaired");
+
+                                    b2.Property<string>("Language");
+
+                                    b2.Property<string>("Title");
+
+                                    b2.HasKey("VideoFileProbeMetadataVideoFileId", "__synthesizedOrdinal");
+
+                                    b2.ToTable("files");
+
+                                    b2.WithOwner()
+                                        .HasForeignKey("VideoFileProbeMetadataVideoFileId");
+                                });
+
+                            b1.Navigation("AudioTracks");
+
+                            b1.Navigation("SubtitleTracks");
+                        });
+
+                    b.Navigation("ProbeMetadata")
+                        .IsRequired();
 
                     b.Navigation("Video");
                 });
@@ -7756,11 +7905,6 @@ namespace Cove.Data.Migrations
                     b.Navigation("VideoPerformers");
 
                     b.Navigation("VideoTags");
-                });
-
-            modelBuilder.Entity("Cove.Data.Services.FaceAssignmentFinding", b =>
-                {
-                    b.Navigation("Samples");
                 });
 
             modelBuilder.Entity("Cove.Core.Entities.VideoFile", b =>

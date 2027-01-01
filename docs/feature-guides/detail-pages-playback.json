@@ -47,16 +47,42 @@
     },
     {
       "id": "sidecar-captions",
-      "title": "Watch with captions",
+      "title": "Watch with subtitles",
       "blocks": [
         {
           "type": "paragraph",
-          "text": "Place an SRT subtitle file beside the video with the same base name, then scan the folder. Choose Show captions in the player. Cove converts SRT to WebVTT for playback and keeps the original available for download."
+          "text": "Place an SRT subtitle file beside the video with the same base name, then scan the folder. Select Subtitles in the player and choose a language. On a small screen, open the player options first. Cove converts SRT to WebVTT for playback and keeps the original available for download."
+        },
+        {
+          "type": "paragraph",
+          "text": "The menu also lists the subtitle tracks inside the video file. Cove reads such a track when you choose it for the first time. This can take some minutes for a large MKV file, and the video continues to play. To check the result, point at Subtitles: its tooltip shows the chosen track. To hide the subtitles, choose Off. The next video in a queue uses the same language if it has it."
+        },
+        {
+          "type": "paragraph",
+          "text": "If a track is missing from the menu, scan the folder of the video so that Cove can read its tracks. If a large file fails the first time, wait some minutes and choose the track again: a reverse proxy can end the first request while Cove still reads the file. Cove cannot show subtitles that are stored as pictures, such as PGS from a Blu-ray disc. File Info lists all tracks."
         },
         {
           "type": "image",
           "src": "assets/player-captions.png",
           "alt": "A video playing with a caption from an SRT sidecar"
+        }
+      ]
+    },
+    {
+      "id": "audio-tracks",
+      "title": "Choose an audio track",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Some videos have more than one audio track, such as a French and an English track or a commentary. Select Audio track in the player and choose a track. On a small screen, open the player options first. Playback continues from the same position. To check the result, point at Audio track: its tooltip shows the track that plays. If Audio track is missing for a video with several tracks, scan its folder so that Cove can read them."
+        },
+        {
+          "type": "paragraph",
+          "text": "Cove shows the names from the file. If a file gives the wrong language, the menu shows it too. The choice applies until you open another video or file."
+        },
+        {
+          "type": "paragraph",
+          "text": "MP4 and MOV files keep their original quality when you change the track. For other files, such as MKV, and for audio that your browser cannot play, Cove converts the video during playback. If you then choose Direct as the quality of an MKV file, the first track plays again."
         }
       ]
     },

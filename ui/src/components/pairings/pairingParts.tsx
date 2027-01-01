@@ -92,7 +92,10 @@ export function PairingVideoThumb({
           </span>
         ) : null}
       </span>
-      <span className="mt-1.5 block truncate text-sm font-semibold text-foreground group-hover:text-accent">
+      <span
+        className="mt-1.5 block truncate text-sm font-semibold text-foreground group-hover:text-accent"
+        title={title}
+      >
         {title}
       </span>
       <span className="block truncate text-xs text-muted">{meta || "\u00a0"}</span>

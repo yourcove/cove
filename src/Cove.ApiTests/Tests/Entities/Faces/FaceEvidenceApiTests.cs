@@ -1,5 +1,6 @@
 using Cove.Api.Http;
 using Cove.ApiTests.Infrastructure;
+using Cove.ApiTests.Builders;
 using Cove.Core.DTOs;
 using Cove.Core.Entities;
 
@@ -21,6 +22,8 @@ public sealed class FaceEvidenceApiTests(
         var image = await AsUser().CreateImageAsync($"Face evidence image {Guid.NewGuid():N}", TestContext.Current.CancellationToken);
         var evidenceFace = await AsUser().CreateFaceAsync(new FaceCreateDto("Evidence candidate", null, false, "detector.primary"), TestContext.Current.CancellationToken);
         var projectedFace = await AsUser().CreateFaceAsync(new FaceCreateDto("Host candidate", null, false, null), TestContext.Current.CancellationToken);
+        var performer = await AsUser().CreatePerformerAsync(new PerformerBuilder().Build(), TestContext.Current.CancellationToken);
+        await AsDbUser().MaterializeFaceTopSuggestionAsync(projectedFace.Id, performer.Id, performer.Name, 95f, TestContext.Current.CancellationToken);
         var videoDetection = await AsUser().CreateVideoFaceDetectionAsync(video, evidenceFace, TestContext.Current.CancellationToken);
         var imageDetection = await AsUser().CreateImageFaceDetectionAsync(image, evidenceFace, TestContext.Current.CancellationToken);
         await AsDbUser().CreateFaceAppearanceAsync(projectedFace.Id, FaceAppearanceHostType.Video, video.Id, sampleCount: 6, retainedSpatialSampleCount: 4, segmentCount: 2, firstSeenAtSec: 1.25, lastSeenAtSec: 8.5, topConfidence: 0.97f, cancellationToken: TestContext.Current.CancellationToken);
@@ -75,9 +78,41 @@ public sealed class FaceEvidenceApiTests(
 
         imageFaces.Should().ContainSingle();
         AssertHostProjection(imageFaces.Single(), projectedFace, appearanceCount: 2, frameSampleCount: 9);
+        imageFaces.Single().SuggestedPerformerName.Should().Be(performer.Name);
         imageFaces.Single().FirstSeenAtSec.Should().BeNull();
         imageFaces.Single().LastSeenAtSec.Should().BeNull();
         imageFaces.Single().TopConfidence.Should().Be(0.89f);
+    }
+
+    [Fact]
+    [CoversEndpoint("GET", "/api/faces/{id:int}/appearance-groups")]
+    [CoversEndpoint("GET", "/api/faces/{id:int}/appearance-groups/gallery/{galleryId:int}")]
+    public async Task GivenImagesInAGallery_WhenAppearanceGroupsAreRead_ThenTheyAreOneEntryWithTheGallerysDateAndPerformers()
+    {
+        // Arrange
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var performer = await AsUser().CreatePerformerAsync(new PerformerBuilder().WithName($"Grouped performer {Guid.NewGuid():N}").Build(), cancellationToken);
+        var gallery = await AsUser().CreateGalleryAsync(new GalleryCreateDto("Grouped set", null, "2024-05", null, null, null, false, null, null, null, [performer.Id], null), cancellationToken);
+        var images = new List<ImageDto>();
+        foreach (var title in new[] { "First grouped", "Second grouped" })
+            images.Add(await AsUser().CreateImageAsync(new ImageCreateDto(title, null, null, null, null, false, null, null, null, null, null, [gallery.Id], null), cancellationToken));
+        var video = await AsUser().CreateVideoAsync("Ungrouped video", cancellationToken);
+        var face = await AsUser().CreateFaceAsync(new FaceCreateDto("Grouped face", null, false, null), cancellationToken);
+        foreach (var image in images)
+            await AsUser().CreateImageFaceDetectionAsync(image, face, cancellationToken);
+        await AsUser().CreateVideoFaceDetectionAsync(video, face, cancellationToken);
+
+        // Act
+        var groups = await AsUser().GetFaceAppearanceGroupsAsync(face.Id, cancellationToken);
+        var galleryImages = await AsUser().GetFaceAppearanceGroupImagesAsync(face.Id, gallery.Id, cancellationToken);
+
+        // Assert
+        groups.TotalCount.Should().Be(2);
+        groups.Items.Select(item => $"{item.Kind} {item.Id}").Should().Equal($"gallery {gallery.Id}", $"video {video.Id}");
+        groups.Items[0].Date.Should().Be("2024-05");
+        groups.Items[0].HostCount.Should().Be(2);
+        groups.Items[0].Performers.Should().Equal(new FaceAppearanceGroupPerformerDto(performer.Id, performer.Name, null));
+        galleryImages.Select(item => item.Appearance.HostId).Should().Equal(images.Select(image => image.Id));
     }
 
     [Fact]

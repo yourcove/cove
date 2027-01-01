@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
+import { useOverlayFocus } from "../hooks/useOverlayFocus";
+import { useCallback, useRef, useId, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, X } from "lucide-react";
 import { InteractiveRating } from "./Rating";
 import { IsoDateInput } from "./IsoDateInput";
-import type { BulkUpdateMode, CustomFieldDefinition, CustomFieldEntityType } from "../api/types";
+import type { AffinityHostType, BulkUpdateMode, CustomFieldDefinition, CustomFieldEntityType } from "../api/types";
 import { tagGroups } from "../api/client";
 import { StudioSelector } from "./StudioSelector";
 import { EntityReferenceMultiSelector, type EntityReferenceType } from "./EntityReferenceSelector";
@@ -11,6 +12,7 @@ import { VR_LAYOUT_PRESETS } from "../vr/vrLayouts";
 import { CountrySelect } from "./Country";
 import { ConfiguredFieldInput, normalizeConfiguredFieldValue } from "./CustomFields";
 import { useCustomFieldDefinitions } from "../hooks/useCustomFieldDefinitions";
+import { useCanBookmarkHostType } from "../state/bookmarkStates";
 
 // ===== Generic Bulk Edit Dialog =====
 
@@ -28,6 +30,11 @@ export interface BulkEditField {
   trueLabel?: string;
   falseLabel?: string;
   serializeValue?: (value: unknown) => unknown;
+  /**
+   * Set on the Save for Later field. The dialog hides the field from a user who cannot bookmark this host type:
+   * one without a user account, or without its read permission.
+   */
+  bookmarkHostType?: AffinityHostType;
 }
 
 interface BulkEditDialogProps {
@@ -58,7 +65,7 @@ export function BulkEditDialog({
   onClose,
   title,
   selectedCount,
-  fields,
+  fields: offeredFields,
   onApply,
   isPending,
   customFieldEntityType,
@@ -69,6 +76,10 @@ export function BulkEditDialog({
   const [customFieldMode, setCustomFieldMode] = useState<BulkUpdateMode>("ADD");
   const [invalidJsonKeys, setInvalidJsonKeys] = useState<Set<string>>(new Set());
   const titleId = useId();
+  const canBookmarkHostType = useCanBookmarkHostType();
+  const fields = offeredFields.filter(
+    (field) => !field.bookmarkHostType || canBookmarkHostType(field.bookmarkHostType),
+  );
   const customFieldDefinitionsQuery = useCustomFieldDefinitions(customFieldEntityType, Boolean(customFieldEntityType));
   const customFieldDefinitions = customFieldEntityType ? (customFieldDefinitionsQuery.data ?? []) : [];
 
@@ -173,14 +184,8 @@ export function BulkEditDialog({
     return result;
   };
 
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, onClose]);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useOverlayFocus(open, panelRef, onClose);
 
   if (!open) return null;
 
@@ -199,6 +204,8 @@ export function BulkEditDialog({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 md:p-4" onClick={onClose}>
       <div
+        ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -815,9 +822,22 @@ const FAVORITE_FIELD: BulkEditField = {
   falseLabel: "Remove from favorites",
 };
 
+// Save for Later is the current user's own as well. The dialog hides it from users who cannot bookmark the type.
+function saveForLaterField(hostType: AffinityHostType): BulkEditField {
+  return {
+    key: "saveForLater",
+    label: "Save for Later",
+    type: "bool",
+    trueLabel: "Add to Save for Later",
+    falseLabel: "Remove from Save for Later",
+    bookmarkHostType: hostType,
+  };
+}
+
 export const VIDEO_BULK_FIELDS: BulkEditField[] = [
   { key: "rating", label: "Rating", type: "rating" },
   FAVORITE_FIELD,
+  saveForLaterField("video"),
   { key: "organized", label: "Organized", type: "bool" },
   { key: "isVr", label: "VR", type: "bool" },
   {
@@ -848,6 +868,7 @@ export const VIDEO_BULK_FIELDS: BulkEditField[] = [
 export const PERFORMER_BULK_FIELDS: BulkEditField[] = [
   { key: "rating", label: "Rating", type: "rating" },
   FAVORITE_FIELD,
+  saveForLaterField("performer"),
   {
     key: "gender",
     label: "Gender",
@@ -865,6 +886,7 @@ export const PERFORMER_BULK_FIELDS: BulkEditField[] = [
 export const GALLERY_BULK_FIELDS: BulkEditField[] = [
   { key: "rating", label: "Rating", type: "rating" },
   FAVORITE_FIELD,
+  saveForLaterField("gallery"),
   { key: "organized", label: "Organized", type: "bool" },
   { key: "studioId", label: "Studio", type: "select", entityType: "studios", nullable: true },
   { key: "date", label: "Date", type: "date" },
@@ -878,6 +900,7 @@ export const GALLERY_BULK_FIELDS: BulkEditField[] = [
 export const IMAGE_BULK_FIELDS: BulkEditField[] = [
   { key: "rating", label: "Rating", type: "rating" },
   FAVORITE_FIELD,
+  saveForLaterField("image"),
   { key: "organized", label: "Organized", type: "bool" },
   { key: "studioId", label: "Studio", type: "select", entityType: "studios", nullable: true },
   { key: "date", label: "Date", type: "date" },
@@ -891,6 +914,7 @@ export const IMAGE_BULK_FIELDS: BulkEditField[] = [
 
 export const AUDIO_BULK_FIELDS: BulkEditField[] = [
   { key: "organized", label: "Organized", type: "bool" },
+  saveForLaterField("audio"),
   { key: "studioId", label: "Studio", type: "select", entityType: "studios", nullable: true },
   { key: "date", label: "Date", type: "date" },
   { key: "code", label: "Studio Code", type: "string" },
@@ -901,6 +925,7 @@ export const AUDIO_BULK_FIELDS: BulkEditField[] = [
 
 export const TEXT_BULK_FIELDS: BulkEditField[] = [
   { key: "organized", label: "Organized", type: "bool" },
+  saveForLaterField("text"),
   { key: "studioId", label: "Studio", type: "select", entityType: "studios", nullable: true },
   { key: "date", label: "Date", type: "date" },
   { key: "code", label: "Studio Code", type: "string" },
@@ -918,6 +943,7 @@ export const TAG_BULK_FIELDS: BulkEditField[] = [
   { key: "minOccurrencePercent", label: "Min Percent", type: "number" },
   { key: "organized", label: "Organized", type: "bool" },
   FAVORITE_FIELD,
+  saveForLaterField("tag"),
   { key: "parentIds", label: "Parent Tags", type: "multiId", entityType: "tags", modeKey: "parentMode" },
   { key: "childIds", label: "Child Tags", type: "multiId", entityType: "tags", modeKey: "childMode" },
 ];
@@ -925,6 +951,7 @@ export const TAG_BULK_FIELDS: BulkEditField[] = [
 export const STUDIO_BULK_FIELDS: BulkEditField[] = [
   { key: "rating", label: "Rating", type: "rating" },
   FAVORITE_FIELD,
+  saveForLaterField("studio"),
   { key: "details", label: "Details", type: "string" },
   { key: "organized", label: "Organized", type: "bool" },
   { key: "tagIds", label: "Tags", type: "multiId", entityType: "tags", modeKey: "tagMode" },
@@ -932,6 +959,7 @@ export const STUDIO_BULK_FIELDS: BulkEditField[] = [
 
 export const GROUP_BULK_FIELDS: BulkEditField[] = [
   { key: "rating", label: "Rating", type: "rating" },
+  saveForLaterField("group"),
   { key: "studioId", label: "Studio", type: "select", entityType: "studios", nullable: true },
   { key: "date", label: "Date", type: "date" },
   { key: "director", label: "Director", type: "string" },

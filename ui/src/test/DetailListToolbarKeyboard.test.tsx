@@ -41,6 +41,26 @@ function renderToolbar(filter: FindFilter, totalCount: number) {
 }
 
 describe("DetailListToolbar keyboard paging", () => {
+  it("lets Escape deselect the embedded grid", () => {
+    const onSelectNone = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <KeyboardShortcutProvider>
+          <DetailListToolbar
+            filter={{}}
+            totalCount={2}
+            onFilterChange={vi.fn()}
+            sortOptions={[]}
+            selectedCount={2}
+            displayMode="grid"
+            onSelectNone={onSelectNone}
+          />
+        </KeyboardShortcutProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onSelectNone).toHaveBeenCalledOnce();
+  });
   it("pages an embedded list with the list-page shortcuts", () => {
     const onFilterChange = renderToolbar({ page: 3, perPage: 10 }, 250);
 

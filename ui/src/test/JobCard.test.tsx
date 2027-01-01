@@ -17,6 +17,13 @@ function finishedJob(overrides: Partial<JobInfo>): JobInfo {
 }
 
 describe("JobCard", () => {
+  it("shows the summary once when the last status repeats it", () => {
+    const summary = "0 succeeded, 1 failed, 0 skipped. Failed: A: Broken.";
+    render(<JobCard job={finishedJob({ unitsFailed: 1, summary, subTask: summary })} />);
+
+    expect(screen.getAllByText(summary)).toHaveLength(1);
+  });
+
   it("does not present a completed job whose units failed as plainly completed", () => {
     render(
       <JobCard

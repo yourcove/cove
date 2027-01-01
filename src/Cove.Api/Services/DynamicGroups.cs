@@ -246,10 +246,25 @@ public sealed class DynamicGroupResolver(CoveContext db, IEnumerable<IDynamicGro
         if (trackedGroup is not null)
         {
             trackedGroup.LastResolvedAt = now;
-            trackedGroup.CachedItemCount = result.TotalCount;
+            trackedGroup.CachedItemCount = SharedItemCount(group, trackedGroup, result.TotalCount);
             await db.SaveChangesAsync(ct);
         }
         return result.Items;
+    }
+
+    /// <summary>
+    /// The count to store on the group, where every user can see it: null when it can differ between users, and
+    /// the count already stored when only this user's read restrictions make it differ, or when the group's query
+    /// changed while <paramref name="resolvedGroup"/> was being counted.
+    /// </summary>
+    private int? SharedItemCount(Group resolvedGroup, Group group, int itemCount)
+    {
+        if (resolvedGroup.QuerySourceKey != group.QuerySourceKey || resolvedGroup.QueryJson != group.QueryJson)
+            return group.CachedItemCount;
+        if (!string.Equals(group.QuerySourceKey, FilterSourceKey, StringComparison.OrdinalIgnoreCase)
+            || FilterGroupDefinition.DependsOnUser(group.QueryJson))
+            return null;
+        return db.SharesGroupItemCounts ? itemCount : group.CachedItemCount;
     }
 
     private static async Task<DynamicGroupResolveResult> ResolveAllAsync(IDynamicGroupSource source, Group group, int userId, bool forceRefresh, CancellationToken ct)
@@ -287,7 +302,7 @@ public sealed class DynamicGroupResolver(CoveContext db, IEnumerable<IDynamicGro
         if (trackedGroup is not null)
         {
             trackedGroup.LastResolvedAt = DateTime.UtcNow;
-            trackedGroup.CachedItemCount = result.TotalCount;
+            trackedGroup.CachedItemCount = SharedItemCount(group, trackedGroup, result.TotalCount);
             await db.SaveChangesAsync(ct);
         }
         return result;
@@ -305,7 +320,7 @@ public sealed class DynamicGroupResolver(CoveContext db, IEnumerable<IDynamicGro
         if (trackedGroup is not null)
         {
             trackedGroup.LastResolvedAt = DateTime.UtcNow;
-            trackedGroup.CachedItemCount = result.TotalCount;
+            trackedGroup.CachedItemCount = SharedItemCount(group, trackedGroup, result.TotalCount);
             await db.SaveChangesAsync(ct);
         }
         return result;
@@ -612,7 +627,7 @@ public sealed class FilterDynamicGroupSource(CoveContext db, IVideoRepository vi
         return entityConfig.EntityType switch
         {
             "video" => (await videoRepository.FindAsync(FilterGroupDefinition.DeserializeFilter<VideoFilter>(entityConfig.ObjectFilter) ?? new VideoFilter(), findFilter, ct, FilterGroupDefinition.DeserializeExpression<VideoFilter>(entityConfig.ObjectFilter))).TotalCount,
-            "image" => (await imageRepository.FindAsync(FilterGroupDefinition.DeserializeFilter<ImageFilter>(entityConfig.ObjectFilter) ?? new ImageFilter(), findFilter, ct)).TotalCount,
+            "image" => (await imageRepository.FindAsync(FilterGroupDefinition.DeserializeFilter<ImageFilter>(entityConfig.ObjectFilter) ?? new ImageFilter(), findFilter, ct, FilterGroupDefinition.DeserializeExpression<ImageFilter>(entityConfig.ObjectFilter))).TotalCount,
             "audio" => await CountAudiosAsync(entityConfig, findFilter, ct),
             "text" => await CountTextsAsync(entityConfig, findFilter, ct),
             "segment" => await CountSegmentsAsync(entityConfig, findFilter, ct),
@@ -665,7 +680,7 @@ public sealed class FilterDynamicGroupSource(CoveContext db, IVideoRepository vi
 
     private async Task<DynamicGroupResolveResult> ResolveImagesAsync(FilterEntityConfig entityConfig, FindFilter findFilter, int localOffset, int localLimit, CancellationToken ct)
     {
-        var (images, totalCount) = await imageRepository.FindAsync(FilterGroupDefinition.DeserializeFilter<ImageFilter>(entityConfig.ObjectFilter) ?? new ImageFilter(), findFilter, ct);
+        var (images, totalCount) = await imageRepository.FindAsync(FilterGroupDefinition.DeserializeFilter<ImageFilter>(entityConfig.ObjectFilter) ?? new ImageFilter(), findFilter, ct, FilterGroupDefinition.DeserializeExpression<ImageFilter>(entityConfig.ObjectFilter));
         if (localLimit <= 0 || localOffset >= totalCount)
             return new DynamicGroupResolveResult([], totalCount);
 
@@ -1194,8 +1209,10 @@ public sealed class FilterDynamicGroupSource(CoveContext db, IVideoRepository vi
         query = FilterHelpers.ApplyString(query, filter.TitleCriterion, audio => audio.Title);
         query = EngagementQueryHelpers.ApplyRatingCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), RatingHostType.Audio, filter.RatingCriterion);
         query = EngagementQueryHelpers.ApplyFavoriteCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Audio, filter.FavoriteCriterion);
+        query = EngagementQueryHelpers.ApplySaveForLaterCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Audio, filter.SaveForLaterCriterion);
         query = EngagementQueryHelpers.ApplyAffinityIntCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Audio, nameof(UserEntityAffinity.ViewCount), filter.PlayCountCriterion);
         query = EngagementQueryHelpers.ApplyAffinityIntCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Audio, nameof(UserEntityAffinity.LikeCount), filter.LikeCounterCriterion);
+        query = EngagementQueryHelpers.ApplyLikedAtCriterion(db, query, InteractionHostType.Audio, filter.LikedAtCriterion);
         query = EngagementQueryHelpers.ApplyAffinityDoubleAsIntCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Audio, nameof(UserEntityAffinity.TotalConsumedSec), filter.PlayDurationCriterion);
         query = EngagementQueryHelpers.ApplyAffinityTimestampCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Audio, nameof(UserEntityAffinity.LastConsumedAt), filter.LastPlayedAtCriterion);
         query = FilterHelpers.ApplyString(query, filter.CodeCriterion, audio => audio.Code);
@@ -1240,8 +1257,10 @@ public sealed class FilterDynamicGroupSource(CoveContext db, IVideoRepository vi
         query = FilterHelpers.ApplyString(query, filter.TitleCriterion, text => text.Title);
         query = EngagementQueryHelpers.ApplyRatingCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), RatingHostType.Text, filter.RatingCriterion);
         query = EngagementQueryHelpers.ApplyFavoriteCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Text, filter.FavoriteCriterion);
+        query = EngagementQueryHelpers.ApplySaveForLaterCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Text, filter.SaveForLaterCriterion);
         query = EngagementQueryHelpers.ApplyAffinityIntCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Text, nameof(UserEntityAffinity.ViewCount), filter.PlayCountCriterion);
         query = EngagementQueryHelpers.ApplyAffinityIntCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Text, nameof(UserEntityAffinity.LikeCount), filter.LikeCounterCriterion);
+        query = EngagementQueryHelpers.ApplyLikedAtCriterion(db, query, InteractionHostType.Text, filter.LikedAtCriterion);
         query = EngagementQueryHelpers.ApplyAffinityDoubleAsIntCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Text, nameof(UserEntityAffinity.TotalConsumedSec), filter.PlayDurationCriterion);
         query = EngagementQueryHelpers.ApplyAffinityTimestampCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Text, nameof(UserEntityAffinity.LastConsumedAt), filter.LastReadAtCriterion);
         query = FilterHelpers.ApplyString(query, filter.CodeCriterion, text => text.Code);

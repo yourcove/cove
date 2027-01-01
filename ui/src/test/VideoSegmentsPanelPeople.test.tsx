@@ -232,4 +232,89 @@ describe("VideoSegmentsPanel groups by person", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show the 1 face of Suggested Person" }));
     expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument();
   });
+
+  it("offers the suggestion of an unlinked face that has a name of its own", async () => {
+    mockFaces.recordSuggestionDecision.mockResolvedValue(face(33));
+    const named = face(33, { label: "Given Name", topSuggestion: suggestion });
+    renderPanel({
+      facesById: new Map([...faces, named].map((entry) => [entry.id, entry])),
+      filter: { ...EMPTY_SEGMENT_FILTER, faceLinks: ["suggested"] },
+    });
+    expect(screen.getAllByRole("link", { name: "Open segment" })).toHaveLength(1);
+
+    // The heading shows both names, since accepting links the face to a performer with another name.
+    expect(screen.getByRole("button", { name: /^Given Name, ?Suggested Person \(suggested\)$/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show the 1 face of Given Name" }));
+    expect(screen.getAllByText("Suggested Person (suggested)")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Not them" }));
+    await waitFor(() =>
+      expect(mockFaces.recordSuggestionDecision).toHaveBeenCalledWith(33, { performerId: 40, decision: "reject" }),
+    );
+  });
+
+  it("marks an unlinked face named after its suggestion as suggested, apart from the linked performer", () => {
+    const sameName = face(33, {
+      label: "Linked Person",
+      topSuggestion: { ...suggestion, performerName: "Linked Person" },
+    });
+    renderPanel({ facesById: new Map([...faces, sameName].map((entry) => [entry.id, entry])) });
+    expect(screen.getByRole("button", { name: "Linked Person" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Linked Person (suggested)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show the 2 faces of Linked Person" })).toBeInTheDocument();
+  });
+
+  it("filters a segment of several faces by the face it is grouped under", () => {
+    const joined = { ...span(rawSegments[0]), segmentIds: [1, 3] } as ResolvedSpan;
+    renderPanel({ spans: [joined], filter: { ...EMPTY_SEGMENT_FILTER, faceLinks: ["suggested"] } });
+    expect(screen.getByText("No segments match the current filter.")).toBeInTheDocument();
+  });
+
+  it("narrows the list to suggested or linked faces", () => {
+    const onFilterChange = vi.fn();
+    const tagSegment = { ...raw(10, 0, 80), kind: "tag", refId: undefined, tagId: 1, title: "Dancing" } as Segment;
+    const tagSpan = { ...span(tagSegment), kind: "tag", tagId: 1, tagName: "Dancing" } as ResolvedSpan;
+    const panel = (
+      filter: typeof EMPTY_SEGMENT_FILTER,
+      facesById = new Map(faces.map((entry) => [entry.id, entry])),
+    ) => (
+      <QueryClientProvider client={queryClient}>
+        <VideoSegmentsPanel
+          videoId={7}
+          spans={[...rawSegments.map(span), tagSpan]}
+          rawSegments={[...rawSegments, tagSegment]}
+          facesById={facesById}
+          loading={false}
+          profiles={[]}
+          onProfileChange={vi.fn()}
+          filter={filter}
+          onFilterChange={onFilterChange}
+          tagIdToGroupId={new Map()}
+          canEdit={false}
+          onNavigate={vi.fn()}
+        />
+      </QueryClientProvider>
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender } = render(panel(EMPTY_SEGMENT_FILTER));
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Suggested" }));
+    const suggestedOnly = { ...EMPTY_SEGMENT_FILTER, faceLinks: ["suggested" as const] };
+    expect(onFilterChange).toHaveBeenLastCalledWith(suggestedOnly);
+    rerender(panel(suggestedOnly));
+    expect(screen.getAllByRole("link", { name: "Open segment" })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Suggested Person (suggested)" })).toBeInTheDocument();
+
+    rerender(panel({ ...EMPTY_SEGMENT_FILTER, faceLinks: ["linked"] }));
+    expect(screen.getAllByRole("link", { name: "Open segment" })).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Linked Person" })).toBeInTheDocument();
+
+    // Once the last suggestion is accepted nothing is left, and the choice stays so that it can be turned off.
+    const accepted = new Map(faces.map((entry) => [entry.id, entry]));
+    accepted.set(33, face(33, { performerId: 40, performerName: "Suggested Person", topSuggestion: suggestion }));
+    rerender(panel(suggestedOnly, accepted));
+    expect(screen.getByText("No segments match the current filter.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Suggested" }));
+    expect(onFilterChange).toHaveBeenLastCalledWith(EMPTY_SEGMENT_FILTER);
+  });
 });

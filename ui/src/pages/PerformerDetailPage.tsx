@@ -38,7 +38,6 @@ import {
   ImageIcon,
   Layers,
   MoreVertical,
-  Music,
   Pencil,
   Search,
   Sparkles,
@@ -71,7 +70,12 @@ import { FloatingActionMenu } from "../components/FloatingActionMenu";
 import { RelatedEntityListView } from "../components/RelatedEntityListView";
 import { PerformerPairingsPanel } from "../components/pairings/PerformerPairingsPanel";
 import { PAIRING_URL_KEYS } from "../utils/performerPairings";
-import { ContextualImageListView, ContextualVideoListView } from "../components/ContextualMediaListViews";
+import {
+  ContextualAudioListView,
+  ContextualImageListView,
+  ContextualTextListView,
+  ContextualVideoListView,
+} from "../components/ContextualMediaListViews";
 import { VIDEO_SORT_OPTIONS } from "../components/videoSortOptions";
 import {
   AUDIO_CRITERIA,
@@ -174,6 +178,7 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
     allTabs: performerTabs,
     renderExtensionTab,
     extensionCounts,
+    isAwaitingExtensionTab,
   } = useExtensionTabs(
     "performer",
     orderDetailTabsByMenuItems(
@@ -303,10 +308,11 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
   }, [showOpsMenu]);
 
   useEffect(() => {
+    if (isAwaitingExtensionTab(selectedTab)) return;
     if (visiblePerformerTabs.length > 0 && !visiblePerformerTabs.some((tab) => tab.key === selectedTab)) {
       setActiveTab(visiblePerformerTabs[0].key as TabKey);
     }
-  }, [selectedTab, setActiveTab, visiblePerformerTabs]);
+  }, [selectedTab, isAwaitingExtensionTab, setActiveTab, visiblePerformerTabs]);
 
   if (isLoading) {
     return (
@@ -377,9 +383,10 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
         imageFallback={<UserRound className="h-20 w-20 text-muted/50" />}
         title={
           <FieldProvenanceHover fieldProvenance={performer.fieldProvenance} fieldKey="name">
-            {performer.name}
+            <span className="min-w-0 truncate">{performer.name}</span>
           </FieldProvenanceHover>
         }
+        titleText={performer.name}
         subtitle={
           performer.disambiguation ? (
             <FieldProvenanceHover fieldProvenance={performer.fieldProvenance} fieldKey="disambiguation">
@@ -418,7 +425,7 @@ export function PerformerDetailPage({ id, onNavigate }: Props) {
             key: ec.key,
             label: ec.label,
             value: ec.count,
-            icon: ec.icon === "music" ? <Music className="h-4 w-4" /> : <Layers className="h-4 w-4" />,
+            icon: ec.icon ?? <Layers className="h-4 w-4" />,
           })),
         ]}
         heroContent={
@@ -926,7 +933,9 @@ function SimilarPerformerAttributeCard({
         )}
       </div>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-semibold text-foreground">{match.performer.name}</div>
+        <div className="truncate text-sm font-semibold text-foreground" title={match.performer.name}>
+          {match.performer.name}
+        </div>
         {match.performer.country ? <div className="mt-1 text-xs text-secondary">{match.performer.country}</div> : null}
         <div className="mt-2 flex flex-wrap gap-1">
           {match.reasons.map((reason) => (
@@ -1162,7 +1171,9 @@ function SimilarPerformerFaceCard({ match, onNavigate }: { match: PerformerFaceM
           )}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-semibold text-foreground">{match.performerName}</div>
+          <div className="truncate text-sm font-semibold text-foreground" title={match.performerName}>
+            {match.performerName}
+          </div>
           <div className="mt-1 text-xs text-secondary">Best face distance {match.bestDistance.toFixed(3)}</div>
           <div className="mt-1 text-xs text-muted">
             Matched via {match.matchingFaceIds.length} face{match.matchingFaceIds.length === 1 ? "" : "s"}
@@ -1542,10 +1553,8 @@ function PerformerGalleriesPanel({ performerId, onNavigate }: { performerId: num
       hasObjectFilter
         ? galleries.findFiltered({
             findFilter: nextFilter,
-            objectFilter: withRequiredMultiId(
-              objectFilter as GalleryFilterCriteria,
-              "performersCriterion",
-              performerId,
+            ...splitFilterExpression(
+              withRequiredMultiId(objectFilter as GalleryFilterCriteria, "performersCriterion", performerId),
             ),
           })
         : galleries.find(nextFilter, { performerIds: String(performerId) }),
@@ -1596,6 +1605,7 @@ function PerformerGalleriesPanel({ performerId, onNavigate }: { performerId: num
         />
       }
       criteriaDefinitions={GALLERY_CRITERIA}
+      supportsFilterExpressions
       objectFilter={objectFilter}
       onObjectFilterChange={setObjectFilter}
       filterMode="galleries"
@@ -1671,7 +1681,9 @@ function PerformerImagesPanel({ performerId, onNavigate }: { performerId: number
       hasObjectFilter
         ? images.findFiltered({
             findFilter: nextFilter,
-            objectFilter: withRequiredMultiId(objectFilter as ImageFilterCriteria, "performersCriterion", performerId),
+            ...splitFilterExpression(
+              withRequiredMultiId(objectFilter as ImageFilterCriteria, "performersCriterion", performerId),
+            ),
           })
         : images.find(nextFilter, { performerIds: String(performerId) }),
     [hasObjectFilter, objectFilter, performerId],
@@ -1737,6 +1749,7 @@ function PerformerImagesPanel({ performerId, onNavigate }: { performerId: number
         />
       }
       criteriaDefinitions={IMAGE_CRITERIA}
+      supportsFilterExpressions
       objectFilter={objectFilter}
       onObjectFilterChange={setObjectFilter}
       filterMode="images"
@@ -1814,6 +1827,16 @@ function PerformerAudiosPanel({ performerId, onNavigate }: { performerId: number
       defaultFilterKey: "audios",
     });
   const [selectAllMatchingPending, setSelectAllMatchingPending] = useState(false);
+  const queryPage = useCallback(
+    (nextFilter: FindFilter) =>
+      audios.findFiltered({
+        findFilter: nextFilter,
+        ...splitFilterExpression(
+          withRequiredMultiId(objectFilter as AudioFilterCriteria, "performersCriterion", performerId),
+        ),
+      }),
+    [objectFilter, performerId],
+  );
   const {
     data,
     isLoading,
@@ -1827,13 +1850,7 @@ function PerformerAudiosPanel({ performerId, onNavigate }: { performerId: number
   } = useDetailListQuery<Audio>({
     queryKey: ["performer-audios", performerId, objectFilter],
     filter,
-    queryFn: (nextFilter) =>
-      audios.findFiltered({
-        findFilter: nextFilter,
-        ...splitFilterExpression(
-          withRequiredMultiId(objectFilter as AudioFilterCriteria, "performersCriterion", performerId),
-        ),
-      }),
+    queryFn: queryPage,
   });
   const selectionResetKey = useMemo(
     () => JSON.stringify({ filter: infiniteFilterKey, objectFilter }),
@@ -1917,9 +1934,11 @@ function PerformerAudiosPanel({ performerId, onNavigate }: { performerId: number
   return (
     <>
       {toolbar}
-      <RelatedEntityListView
-        entityType="audios"
+      <ContextualAudioListView
         items={items}
+        filter={filter}
+        totalCount={data.totalCount}
+        queryPage={queryPage}
         displayMode={displayMode}
         zoomLevel={zoomLevel}
         selectedIds={selectedIds}
@@ -1952,6 +1971,14 @@ function PerformerTextsPanel({ performerId, onNavigate }: { performerId: number;
       defaultFilterKey: "texts",
     });
   const [selectAllMatchingPending, setSelectAllMatchingPending] = useState(false);
+  const queryPage = useCallback(
+    (nextFilter: FindFilter) =>
+      texts.findFiltered({
+        findFilter: nextFilter,
+        objectFilter: withRequiredMultiId(objectFilter as TextFilterCriteria, "performersCriterion", performerId),
+      }),
+    [objectFilter, performerId],
+  );
   const {
     data,
     isLoading,
@@ -1965,11 +1992,7 @@ function PerformerTextsPanel({ performerId, onNavigate }: { performerId: number;
   } = useDetailListQuery<TextDocument>({
     queryKey: ["performer-texts", performerId, objectFilter],
     filter,
-    queryFn: (nextFilter) =>
-      texts.findFiltered({
-        findFilter: nextFilter,
-        objectFilter: withRequiredMultiId(objectFilter as TextFilterCriteria, "performersCriterion", performerId),
-      }),
+    queryFn: queryPage,
   });
   const selectionResetKey = useMemo(
     () => JSON.stringify({ filter: infiniteFilterKey, objectFilter }),
@@ -2014,6 +2037,7 @@ function PerformerTextsPanel({ performerId, onNavigate }: { performerId: number;
           onDone={selectNone}
           textItems={items}
           downloadItems={items}
+          onNavigate={onNavigate}
           removeFromParent={{ type: "performer", id: performerId }}
         />
       }
@@ -2051,9 +2075,11 @@ function PerformerTextsPanel({ performerId, onNavigate }: { performerId: number;
   return (
     <>
       {toolbar}
-      <RelatedEntityListView
-        entityType="texts"
+      <ContextualTextListView
         items={items}
+        filter={filter}
+        totalCount={data.totalCount}
+        queryPage={queryPage}
         displayMode={displayMode}
         zoomLevel={zoomLevel}
         selectedIds={selectedIds}

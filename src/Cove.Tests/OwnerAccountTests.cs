@@ -543,7 +543,16 @@ public class OwnerAccountTests
         var unclaimed = await OwnerAccounts.EnsureAsync(db, null, null, Ct);
 
         // What the Users page offers for an account without a password.
-        var invite = await users.CreateInviteAsync(unclaimed.Id, "http://cove.test", null, Ct);
+        // Authentication is still off then, so the request runs as the owner.
+        var actor = new CovePrincipal
+        {
+            UserId = unclaimed.Id,
+            Username = unclaimed.Username,
+            Kind = PrincipalKind.System,
+            Roles = new HashSet<string>(),
+            Permissions = new HashSet<string> { Permissions.All },
+        };
+        var invite = await users.CreateInviteAsync(unclaimed.Id, "http://cove.test", actor, Ct);
         var owner = await users.RedeemInviteAsync(invite.Token, Password, null, null, Ct);
 
         Assert.Equal(unclaimed.Id, owner.Id);
@@ -608,6 +617,27 @@ public class OwnerAccountTests
             audit: null,
             time);
         return (provider, time);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [RequiresPostgres]
+    public async Task The_only_owner_with_a_password_cannot_go_away(bool byRole)
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(Ct);
+        await using var db = database.CreateContext();
+        var builtin = await OwnerAccounts.EnsureAsync(db, null, null, Ct);
+        var owner = await AddUserAsync(db, "role-owner", role: BuiltinRoles.Owner);
+        var users = new UserService(db, new RecordingAudit(), NullLogger<UserService>.Instance);
+        Task RemoveAsync() => byRole ? users.SetRolesAsync(owner.Id, [], null, Ct) : users.DeleteAsync(owner.Id, null, Ct);
+
+        await Assert.ThrowsAsync<LastOwnerException>(RemoveAsync);
+        Assert.True(await OwnerAccounts.ClaimedOwnerExistsAsync(db, Ct));
+
+        await users.ChangePasswordAsync(builtin.Id, Password, null, Ct);
+        await RemoveAsync();
+        Assert.True(await OwnerAccounts.ClaimedOwnerExistsAsync(db, Ct));
     }
 
     private static async Task<User> AddUserAsync(

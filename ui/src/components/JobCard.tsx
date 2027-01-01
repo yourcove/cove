@@ -175,7 +175,9 @@ export function JobCard({ job, variant = "drawer", onCancel, onMoveUp, onMoveDow
             )}
           </div>
 
-          {job.subTask && <p className="text-xs text-muted mt-0.5 line-clamp-3">{job.subTask}</p>}
+          {job.subTask && job.subTask !== counts && (
+            <p className="text-xs text-muted mt-0.5 line-clamp-3">{job.subTask}</p>
+          )}
 
           {job.status === "running" && job.progress != null && job.progress >= 0 && (
             <div className="mt-2">
@@ -210,7 +212,7 @@ export function JobCard({ job, variant = "drawer", onCancel, onMoveUp, onMoveDow
                 {" · "}
                 Finished {formatDateTime(job.completedAt)}
               </p>
-              {counts && <p className="text-xs text-muted">{counts}</p>}
+              {counts && <p className="break-words text-xs text-muted">{counts}</p>}
               {job.status === "completed" && job.resultUrl && (
                 <a href={job.resultUrl} className="inline-flex items-center gap-1 text-xs text-accent hover:underline">
                   Open results

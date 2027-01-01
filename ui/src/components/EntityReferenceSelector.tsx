@@ -1,6 +1,6 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, X } from "lucide-react";
+import { MoreVertical, Plus, X } from "lucide-react";
 import { audios, faces, galleries, groups, images, performers, texts, videos, studios, tags } from "../api/client";
 import type {
   Audio,
@@ -18,7 +18,8 @@ import type {
 } from "../api/types";
 import { CHIP_HOVER_WRAPPER, TagChipHover } from "./TagProvenanceHover";
 import { PerformerMediaHover, type TagMediaReference } from "./EntityMedia";
-import { TagActionMenu } from "./shared";
+import { ChipActionMenu } from "./shared";
+import { useChipNavigation } from "../hooks/useChipNavigation";
 import { TagGroupMarker, getTagChipColorStyle } from "./TagChipAppearance";
 import { rankSearchOptions } from "../utils/searchRanking";
 import { toTagOption } from "../utils/tags";
@@ -26,6 +27,8 @@ import { toPerformerOption } from "../utils/performers";
 import { AutocompleteDropdown } from "./AutocompleteDropdown";
 import { useAutocomplete, type AutocompleteItem } from "../hooks/useAutocomplete";
 import { getApiValidationFailureDetail } from "../utils/requestFailure";
+import { normalizeQueryError } from "../utils/queryLoadState";
+import { ListLoadError } from "./ListLoadError";
 
 export type EntityReferenceType =
   | Extract<CustomFieldType, "tag" | "performer" | "studio" | "video" | "gallery" | "image" | "group">
@@ -247,6 +250,8 @@ export function EntityReferenceSelector({
   selectedLabel,
   allowCreate = true,
   dropdownPortalContainer,
+  autoFocus = false,
+  onSearchFailedChange,
 }: {
   entityType: EntityReferenceType;
   value?: number;
@@ -267,6 +272,13 @@ export function EntityReferenceSelector({
   allowCreate?: boolean;
   /** Keeps the portalled results inside an interaction surface such as an extension dialog. */
   dropdownPortalContainer?: HTMLElement | null;
+  /** Focuses the search input when it appears, for a selector opened by a button. */
+  autoFocus?: boolean;
+  /**
+   * Reports whether the search for the typed text failed, for a page that offers its own way to create the entity.
+   * It is false again once the search is retried, changed or cleared, or the selector goes away. Pass a stable function.
+   */
+  onSearchFailedChange?: (failed: boolean) => void;
 }) {
   const [searchText, setSearchText] = useState("");
   const trimmedSearch = searchText.trim();
@@ -275,8 +287,13 @@ export function EntityReferenceSelector({
 
   const {
     data: searchResults,
-    isLoading,
+    isPending,
     isPlaceholderData,
+    isError,
+    isFetching,
+    error: searchError,
+    errorUpdateCount,
+    refetch,
   } = useQuery({
     queryKey: ["entity-reference-selector", entityType, trimmedSearch],
     queryFn: () => searchEntityReferences(entityType, trimmedSearch),
@@ -284,6 +301,18 @@ export function EntityReferenceSelector({
     staleTime: 60_000,
     placeholderData: (previousData) => previousData,
   });
+
+  const searchFailed = isError && !isFetching;
+  const typedSearchFailed = trimmedSearch !== "" && searchFailed;
+  useEffect(() => {
+    if (!typedSearchFailed || !onSearchFailedChange) return;
+    onSearchFailedChange(true);
+    return () => onSearchFailedChange(false);
+  }, [onSearchFailedChange, typedSearchFailed]);
+  // The current text has no answer yet, also when the request is paused offline, so nothing is reported as missing.
+  const searchUnanswered = isPending || isPlaceholderData || isError;
+  // Create stays in place while typing goes on, but not after this very search failed: the name may exist.
+  const createBlocked = isPending || isError || (isPlaceholderData && errorUpdateCount > 0);
 
   // Always searched on the server: a list of every entity already in the cache (the filter chips' first 5,000
   // by name, say) may hold only part of the library.
@@ -348,7 +377,8 @@ export function EntityReferenceSelector({
 
   // Tied to the name it was for, so the reason goes away once the search changes or is cleared.
   const createFailed = createMutation.isError && createMutation.variables === trimmedSearch;
-  const showCreateOption = trimmedSearch && !isLoading && creatable && canCreate && !exactMatchExists && !createFailed;
+  const showCreateOption =
+    trimmedSearch && !createBlocked && creatable && canCreate && !exactMatchExists && !createFailed;
   const autocompleteItems = useMemo(
     () =>
       buildReferenceAutocompleteItems(
@@ -376,6 +406,10 @@ export function EntityReferenceSelector({
       setSearchText("");
     },
   });
+
+  const nothingToShow = visibleResults.length === 0 && !showCreateOption && !selectedMatch && !createFailed;
+  // A failed search without results shows only its error, which is outside the list.
+  const showDropdown = Boolean(trimmedSearch) && isOpen && !(searchFailed && nothingToShow);
 
   return (
     <div className="relative flex min-w-0 flex-col gap-2">
@@ -410,8 +444,11 @@ export function EntityReferenceSelector({
         <input
           ref={inputRef}
           {...inputProps}
+          aria-expanded={showDropdown}
+          aria-controls={showDropdown ? inputProps["aria-controls"] : undefined}
           id={inputId}
           type="text"
+          autoFocus={autoFocus}
           value={showSelectedInInput ? selectedInputLabel : searchText}
           onFocus={(event) => {
             inputProps.onFocus(event);
@@ -444,7 +481,20 @@ export function EntityReferenceSelector({
         ) : null}
       </div>
 
-      {trimmedSearch && isOpen ? (
+      {typedSearchFailed ? (
+        <ListLoadError
+          error={normalizeQueryError(searchError) ?? new Error("Search failed")}
+          onRetry={() => {
+            // The button goes away with the error, so the focus returns to the search.
+            inputRef.current?.focus();
+            void refetch();
+          }}
+          title={`Could not search ${labels.plural}`}
+          className=""
+        />
+      ) : null}
+
+      {showDropdown ? (
         <AutocompleteDropdown
           anchorRef={inputRef}
           containerRef={listboxRef}
@@ -453,11 +503,12 @@ export function EntityReferenceSelector({
           className="rounded border border-border bg-surface"
           {...listboxProps}
         >
-          {isLoading ? <div className="px-3 py-2 text-sm text-muted">Loading...</div> : null}
-          {!isLoading && selectedMatch ? <AlreadySelectedNotice option={selectedMatch} typed={trimmedSearch} /> : null}
-          {!isLoading && visibleResults.length === 0 && !showCreateOption && !selectedMatch && !createFailed ? (
-            <div className="px-3 py-2 text-sm text-muted">No {labels.plural} found</div>
+          {nothingToShow ? (
+            <div className="px-3 py-2 text-sm text-muted">
+              {searchUnanswered ? "Loading..." : `No ${labels.plural} found`}
+            </div>
           ) : null}
+          {selectedMatch ? <AlreadySelectedNotice option={selectedMatch} typed={trimmedSearch} /> : null}
           {visibleResults.map((option, index) => (
             <button
               key={option.id}
@@ -673,18 +724,34 @@ export function EntityReferenceMultiSelector({
     },
   });
 
+  const chips = useChipNavigation({ inputRef, values, locked, disabled, onChange });
+  const menuId = chips.menuId;
+  const canAct = (id: number) =>
+    !disabled && (!locked.has(id) || (reportable.has(id) && !!(onReportIncorrect || onAdjustThreshold)));
+  const showHint = !!values.length && !disabled;
+
   return (
-    <div className={`relative ${containerClassName ?? "flex flex-col gap-2"}`}>
+    <div className={`relative group/reference ${containerClassName ?? "flex flex-col gap-2"}`}>
       {values.length > 0 ? (
-        <div className="flex flex-wrap gap-1">
-          {values.map((id) => {
+        <div
+          ref={chips.chipsRef}
+          role="group"
+          aria-label={"Selected " + labels.plural}
+          className="peer/chips flex flex-wrap gap-1"
+        >
+          {values.map((id, index) => {
             const option = selectedOptions.get(id);
             const lockedValue = locked.has(id);
+            const name = option?.label ?? labels.singular;
             const appearance = tagChipAppearance(option);
             const chip = (
               <span
+                {...chips.chipProps(id, index, canAct(id))}
+                aria-label={[name, option?.secondaryLabel, valueTitles?.[id], lockedValue ? "Locked" : null]
+                  .filter(Boolean)
+                  .join(", ")}
                 style={appearance.style}
-                className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-0.5 text-[10px] text-foreground"
+                className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-0.5 text-[10px] text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 title={[lockedValue ? "Derived tag" : null, valueTitles?.[id]].filter(Boolean).join(" · ") || undefined}
               >
                 {appearance.marker}
@@ -694,21 +761,31 @@ export function EntityReferenceMultiSelector({
                 {!lockedValue ? (
                   <button
                     type="button"
-                    onClick={() => onChange(values.filter((value) => value !== id))}
+                    tabIndex={-1}
+                    onClick={() => chips.remove(id)}
                     className="hover:text-red-400"
                     aria-label={`Remove ${option?.label ?? labels.singular}`}
                     disabled={disabled}
                   >
                     <X className="h-2.5 w-2.5" />
                   </button>
-                ) : reportable.has(id) ? (
-                  <TagActionMenu
-                    name={option?.label ?? labels.singular}
-                    onReportIncorrect={onReportIncorrect ? () => onReportIncorrect(id) : undefined}
-                    onAdjustThreshold={onAdjustThreshold ? () => onAdjustThreshold(id) : undefined}
-                    triggerClassName="-my-0.5 -mr-1 inline-flex items-center rounded px-0.5 text-muted transition hover:text-foreground"
-                    iconClassName="h-3 w-3"
-                  />
+                ) : canAct(id) ? (
+                  <button
+                    type="button"
+                    aria-label={"More actions for " + name}
+                    title="More actions"
+                    tabIndex={-1}
+                    aria-haspopup="menu"
+                    aria-expanded={menuId === id}
+                    className="-my-0.5 -mr-1 inline-flex items-center rounded px-0.5 text-muted transition hover:text-foreground"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      chips.openMenu(id, event.currentTarget);
+                    }}
+                  >
+                    <MoreVertical className="h-3 w-3" />
+                  </button>
                 ) : null}
               </span>
             );
@@ -726,12 +803,28 @@ export function EntityReferenceMultiSelector({
         </div>
       ) : null}
 
+      {menuId !== null && values.includes(menuId) && canAct(menuId) && (
+        <ChipActionMenu
+          anchorRef={chips.anchorRef}
+          name={selectedOptions.get(menuId)?.label ?? labels.singular}
+          onClose={chips.closeMenu}
+          onRemove={!locked.has(menuId) ? () => chips.remove(menuId) : undefined}
+          onAdjustThreshold={locked.has(menuId) && onAdjustThreshold ? () => onAdjustThreshold(menuId) : undefined}
+          onReportIncorrect={locked.has(menuId) && onReportIncorrect ? () => onReportIncorrect(menuId) : undefined}
+        />
+      )}
+
       <input
         ref={inputRef}
         {...inputProps}
         type="text"
         value={searchText}
         placeholder={placeholder ?? `Search ${labels.plural}...`}
+        aria-describedby={showHint && !searchText ? chips.hintId + "-search" : undefined}
+        onKeyDown={(event) => {
+          chips.onInputKeyDown(event);
+          if (!event.defaultPrevented) inputProps.onKeyDown(event);
+        }}
         aria-label={inputAriaLabel}
         disabled={disabled}
         className={
@@ -740,6 +833,22 @@ export function EntityReferenceMultiSelector({
         }
       />
 
+      {showHint && (
+        <>
+          <span id={chips.hintId} className="hidden text-[11px] leading-tight text-muted peer-focus-within/chips:block">
+            Arrow keys to browse{canAct(chips.tabStop) && " · Enter for actions"}
+            {locked.has(chips.tabStop) ? " · Locked" : " · Delete to remove"} · Tab to search
+          </span>
+          {!searchText && (
+            <span
+              id={chips.hintId + "-search"}
+              className="hidden text-[11px] leading-tight text-muted group-has-[input:focus-visible]/reference:block"
+            >
+              ← or Backspace to review selected {labels.plural}
+            </span>
+          )}
+        </>
+      )}
       {trimmedSearch && isOpen ? (
         <AutocompleteDropdown
           anchorRef={inputRef}
@@ -961,11 +1070,17 @@ async function getEntityReference(entityType: EntityReferenceType, id: number): 
 
 function toFaceOption(face: Face): EntityReferenceOption {
   const label = face.label?.trim() || face.performerName?.trim() || "Unidentified face";
+  // Search also finds a face by its suggested performer, so name that performer or the match looks unrelated.
+  const suggestedName = face.performerId ? undefined : face.topSuggestion?.performerName;
   return {
     id: face.id,
     label,
     secondaryLabel:
-      face.performerName && face.performerName !== label ? face.performerName : face.primarySourceKey || undefined,
+      face.performerName && face.performerName !== label
+        ? face.performerName
+        : suggestedName && suggestedName !== label
+          ? `Suggested: ${suggestedName}`
+          : face.primarySourceKey || undefined,
   };
 }
 

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useOverlayFocus } from "../hooks/useOverlayFocus";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { videoAlignments, videos } from "../api/client";
 import type { Video, VideoMergeFileHandling } from "../api/types";
@@ -6,6 +7,7 @@ import { getApiValidationFailureDetail } from "../utils/requestFailure";
 import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 import { VideoAlignmentDialog } from "./VideoAlignmentDialog";
 import { ATTACH_FILES, VideoMergeReview } from "./VideoMergeReview";
+import type { TaggerFieldEdits } from "./TaggerFieldEdits";
 
 /**
  * Makes a merged copy's file the kept video's primary once the merge is through, the way the video's
@@ -60,8 +62,9 @@ export function VideoMergeEditor({
   // Covers the review and the primary-file step after it, so the page behind never scrolls.
   useBodyScrollLock();
   const [swapped, setSwapped] = useState(false);
-  // Kept here so a swap, which remounts the review, does not forget the files decision.
+  // Kept here so a swap, which remounts the review, does not forget the files decision or what was typed.
   const [fileHandling, setFileHandling] = useState(initialFileHandling);
+  const [edits, setEdits] = useState<TaggerFieldEdits>();
   // The merged copy's file still to be made primary through the alignment dialog, after the merge.
   const [aligning, setAligning] = useState<{ videoId: number; fileId: number }>();
   const canSwap = sourceIds.length === 1;
@@ -93,6 +96,8 @@ export function VideoMergeEditor({
   };
   // Once the videos are merged, only the primary-file step is left: the review would show stale
   // copies and could merge them again, so the alignment dialog takes its place.
+  const panelRef = useRef<HTMLDivElement>(null);
+  useOverlayFocus(!aligning, panelRef, onClose, "viewer");
   if (aligning)
     return (
       <VideoAlignmentDialog
@@ -105,6 +110,8 @@ export function VideoMergeEditor({
   return (
     <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/70 sm:p-3">
       <div
+        ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="video-merge-title"
@@ -117,6 +124,8 @@ export function VideoMergeEditor({
             removed={removedIds.map((id) => data.data![id])}
             fileHandling={fileHandling}
             onFileHandlingChange={setFileHandling}
+            initialEdits={edits}
+            onEditsChange={setEdits}
             canDeleteFiles={canDeleteFiles}
             onSwap={canSwap ? () => setSwapped((current) => !current) : undefined}
             onClose={onClose}

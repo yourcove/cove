@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   decideInitialPlayback,
   needsCodecProbe,
   probeContentType,
   probeVideoCodecDecoding,
+  probeVideoStreamDecoding,
   videoCodecProbe,
   type CodecProbeEnvironment,
 } from "../utils/directPlayCapability";
@@ -80,22 +81,39 @@ describe("decideInitialPlayback", () => {
     });
   });
 
-  it("keeps the WebKit HEVC rule, since the hvc1/hev1 tag is not stored", () => {
-    expect(
-      decideInitialPlayback({ ...base, videoCodec: "hevc", nativeHls: true, videoCodecVerdict: "supported" }),
-    ).toEqual({ start: "transcode", reason: "video codec", failsSilently: false });
+  it("plays HEVC directly on WebKit only on a definite yes, and keeps it watched", () => {
+    const hevc = { ...base, videoCodec: "hevc", nativeHls: true } as const;
+    expect(decideInitialPlayback({ ...hevc, videoCodecVerdict: "supported" })).toEqual({
+      start: "direct",
+      watchdog: true,
+    });
+    for (const videoCodecVerdict of ["unsupported", "unknown"] as const) {
+      expect(decideInitialPlayback({ ...hevc, videoCodecVerdict })).toEqual({
+        start: "transcode",
+        reason: "video codec",
+        failsSilently: true,
+      });
+    }
+  });
+
+  it("keeps HEVC on Direct elsewhere when the browser gives no answer", () => {
+    expect(decideInitialPlayback({ ...base, videoCodec: "hevc", videoCodecVerdict: "unknown" })).toEqual({
+      start: "direct",
+      watchdog: true,
+    });
   });
 });
 
 describe("needsCodecProbe", () => {
   it("probes a mapped codec with no static transcode reason", () => {
-    expect(needsCodecProbe("mov", "prores", "aac", false)).toBe(true);
+    expect(needsCodecProbe("mov", "prores", "aac")).toBe(true);
+    expect(needsCodecProbe("mp4", "hevc", "aac")).toBe(true);
   });
 
   it("skips the probe when the file already goes to the transcode or has no mapped codec", () => {
-    expect(needsCodecProbe("avi", "h264", "aac", false)).toBe(false);
-    expect(needsCodecProbe("mp4", "hevc", "aac", true)).toBe(false);
-    expect(needsCodecProbe("mkv", "vc1", "aac", false)).toBe(false);
+    expect(needsCodecProbe("avi", "h264", "aac")).toBe(false);
+    expect(needsCodecProbe("mp4", "hevc", "eac3")).toBe(false);
+    expect(needsCodecProbe("mkv", "vc1", "aac")).toBe(false);
   });
 });
 
@@ -149,5 +167,48 @@ describe("probeVideoCodecDecoding", () => {
     await expect(probeVideoCodecDecoding("vc1", environment)).resolves.toBe("unknown");
     expect(decodingInfo).not.toHaveBeenCalled();
     await expect(probeVideoCodecDecoding("h264", {})).resolves.toBe("unknown");
+  });
+});
+
+describe("probeVideoStreamDecoding", () => {
+  const decodingInfo = vi.fn();
+
+  beforeEach(() => {
+    decodingInfo.mockReset().mockResolvedValue({ supported: true, smooth: true, powerEfficient: true });
+    Object.defineProperty(navigator, "mediaCapabilities", { configurable: true, value: { decodingInfo } });
+  });
+
+  afterEach(() => {
+    delete (navigator as unknown as Record<string, unknown>).mediaCapabilities;
+  });
+
+  const source = (videoCodecTag: string, format = "mp4") => ({
+    format,
+    width: 3840,
+    height: 2160,
+    probe: { probeVersion: 2, videoCodecTag, videoProfile: "Main 10", videoLevel: 153 },
+  });
+  const askedAbout = (contentType: string) =>
+    expect(decodingInfo).toHaveBeenCalledWith(
+      expect.objectContaining({ video: expect.objectContaining({ contentType }) }),
+    );
+
+  it("asks WebKit about the profile and level of an hvc1 file", async () => {
+    await expect(probeVideoStreamDecoding("hevc", source("hvc1"), true)).resolves.toBe("supported");
+    askedAbout('video/mp4; codecs="hvc1.2.4.L153.B0"');
+  });
+
+  it("rejects files WebKit would play broken without asking, although it claims HEVC support", async () => {
+    await expect(probeVideoStreamDecoding("hevc", source("hev1"), true)).resolves.toBe("unsupported");
+    await expect(probeVideoStreamDecoding("hevc", source("hvc1", "mkv"), true)).resolves.toBe("unsupported");
+    await expect(probeVideoStreamDecoding("hevc", { format: "mp4" }, true)).resolves.toBe("unsupported");
+    expect(decodingInfo).not.toHaveBeenCalled();
+  });
+
+  it("asks other browsers, and WebKit for other codecs, about the codec alone", async () => {
+    await expect(probeVideoStreamDecoding("hevc", source("hev1"), false)).resolves.toBe("supported");
+    askedAbout('video/mp4; codecs="hvc1.1.6.L93.B0"');
+    await expect(probeVideoStreamDecoding("h264", source("avc1"), true)).resolves.toBe("supported");
+    askedAbout('video/mp4; codecs="avc1.42E01E"');
   });
 });

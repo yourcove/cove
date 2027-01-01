@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { database, extensions, faces, metadata, scrapeAttempts, videoAlignments } from "../api/client";
+import { database, extensions, faces, metadata, scrapeAttempts, system, videoAlignments } from "../api/client";
 import { resetServerAvailabilityForTests } from "../state/serverAvailability";
 
 function pendingJsonResponse() {
@@ -42,6 +42,26 @@ describe("API client timeout policies", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     resetServerAvailabilityForTests();
+  });
+
+  it("reads the Stats counts without the file totals, which load apart with a longer timeout", async () => {
+    vi.useFakeTimers();
+    const countsRequest = pendingJsonResponse();
+    const counts = system.stats();
+    expect(vi.mocked(fetch).mock.calls[0][0]).toBe("/api/system/stats?includeFileTotals=false");
+    countsRequest.finish();
+    await counts;
+
+    const totalsRequest = pendingJsonResponse();
+    const controller = new AbortController();
+    const totals = system.statsFileTotals(controller.signal);
+    expect(vi.mocked(fetch).mock.calls[0][0]).toBe("/api/system/stats/files");
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(totalsRequest.signal?.aborted).toBe(false);
+    controller.abort();
+    expect(totalsRequest.signal?.aborted).toBe(true);
+    totalsRequest.finish();
+    await totals;
   });
 
   it("gives synchronous scraper work more than the default timeout", async () => {

@@ -67,6 +67,9 @@ public class GroupsController(IGroupRepository groupRepo, Data.CoveContext db, I
     {
         var findFilter = req.FindFilter ?? new FindFilter();
         var filter = req.ObjectFilter ?? new GroupFilter();
+        if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
+            return BadRequest(new { message = expressionError });
+        filter.Expression = req.FilterExpression;
         var (items, totalCount) = await groupRepo.FindAsync(filter, findFilter, ct);
         var customFieldValues = await _customFields.GetValuesAsync(CustomFieldEntityTypes.Group, items.Select(item => item.Id), ct);
         var dynamicCounts = await GetDynamicCountsAsync(items, ct);
@@ -149,8 +152,15 @@ public class GroupsController(IGroupRepository groupRepo, Data.CoveContext db, I
                 group.CachedItemCount = null;
             }
         }
+        var (previousSourceKey, previousQueryJson) = (group.QuerySourceKey, group.QueryJson);
         if (dto.QuerySourceKey != null) group.QuerySourceKey = group.Kind == GroupKind.Dynamic ? NormalizeOptionalText(dto.QuerySourceKey) : null;
         if (dto.QueryJson != null) group.QueryJson = group.Kind == GroupKind.Dynamic ? NormalizeOptionalText(dto.QueryJson) : null;
+        if (group.QuerySourceKey != previousSourceKey || group.QueryJson != previousQueryJson)
+        {
+            // The stored count belongs to the old query.
+            group.LastResolvedAt = null;
+            group.CachedItemCount = null;
+        }
         if (dto.ShowInVideoLists.HasValue) group.ShowInVideoLists = dto.ShowInVideoLists.Value;
         if (dto.AllowedHostTypes != null)
             group.AllowedHostTypes = NormalizeAllowedHostTypes(dto.AllowedHostTypes);
@@ -215,6 +225,11 @@ public class GroupsController(IGroupRepository groupRepo, Data.CoveContext db, I
     [RequiresEntityAccess(EntityKinds.Tag, Permissions.TagsRead, RouteValueName = null, ActionArgumentName = "dto", PropertyName = "TagIds", DeniedBehavior = EntityAccessDeniedBehavior.Forbidden)]
     public async Task<IActionResult> BulkUpdate([FromBody] BulkGroupUpdateDto dto, CancellationToken ct)
     {
+        // Save for Later belongs to the current user. Refuse it before anything else in the request is written.
+        var bookmarkUserId = 0;
+        if (dto.SaveForLater.HasValue && !BulkBookmarks.TryGetUserId(principalAccessor?.Current, AffinityHostType.Group, out bookmarkUserId))
+            return Forbid();
+
         var groups = await db.Groups
             .Include(g => g.GroupTags)
             .Where(g => dto.Ids.Contains(g.Id))
@@ -243,6 +258,8 @@ public class GroupsController(IGroupRepository groupRepo, Data.CoveContext db, I
             foreach (var group in groups)
                 await engagementService.SetRatingAsync(AffinityHostType.Group, group.Id, dto.Rating, cancellationToken: ct);
         }
+        if (dto.SaveForLater is bool saveForLater)
+            await BulkBookmarks.SetAsync(db, bookmarkUserId, AffinityHostType.Group, groups.Select(item => item.Id), saveForLater, ct);
         return Ok(new BulkUpdateResult(groups.Select(group => group.Id).ToList()));
     }
 
@@ -472,7 +489,7 @@ public class GroupsController(IGroupRepository groupRepo, Data.CoveContext db, I
     private GroupDto MapToDto(Group g, CatalogFavorites favorites, Dictionary<string, object>? customFieldValues = null, GroupItemTypeCounts? dynamicCounts = null, List<FieldProvenanceDto>? fieldProvenance = null)
     {
         var counts = dynamicCounts ?? CountStaticItems(g);
-        var itemCount = g.Kind == GroupKind.Dynamic ? dynamicCounts?.ItemCount ?? g.CachedItemCount ?? counts.ItemCount : g.GroupItems.Count;
+        var itemCount = g.Kind == GroupKind.Dynamic ? dynamicCounts?.ItemCount ?? counts.ItemCount : g.GroupItems.Count;
 
         return new GroupDto(
             g.Id, g.Name, g.Aliases, PartialDate.Format(g.Date, g.DatePrecision),
@@ -492,7 +509,7 @@ public class GroupsController(IGroupRepository groupRepo, Data.CoveContext db, I
             g.QuerySourceKey,
             g.QueryJson,
             g.LastResolvedAt?.ToString("o"),
-            g.CachedItemCount,
+            db.SharesGroupItemCounts ? g.CachedItemCount : null,
             g.ShowInVideoLists,
             g.AllowedHostTypes,
             g.SortOrder,
@@ -524,16 +541,13 @@ public class GroupsController(IGroupRepository groupRepo, Data.CoveContext db, I
         {
             if (dynamicGroups is null)
             {
-                result[group.Id] = new GroupItemTypeCounts(ItemCount: group.CachedItemCount ?? 0);
+                result[group.Id] = new GroupItemTypeCounts(ItemCount: db.SharesGroupItemCounts ? group.CachedItemCount ?? 0 : 0);
                 continue;
             }
 
             var counts = await dynamicGroups.CountByKindAsync(group, forceRefresh: false, ct);
             result[group.Id] = CountDynamicKinds(counts);
         }
-
-        foreach (var group in dynamicGroupsToCount.Where(group => string.Equals(group.QuerySourceKey, DynamicGroupResolver.ContinueWatchingSourceKey, StringComparison.OrdinalIgnoreCase)))
-            result[group.Id] = new GroupItemTypeCounts(VideoCount: group.CachedItemCount ?? 0, ItemCount: group.CachedItemCount ?? 0);
 
         if (principalAccessor?.Current?.UserId is not int userId)
             return result;
@@ -559,6 +573,17 @@ public class GroupsController(IGroupRepository groupRepo, Data.CoveContext db, I
                 .ToListAsync(ct);
             var counts = CountForAffinityRows(historyCounts.Select(row => (row.HostType, row.Count)));
             foreach (var group in dynamicGroupsToCount.Where(group => string.Equals(group.QuerySourceKey, DynamicGroupResolver.WatchHistorySourceKey, StringComparison.OrdinalIgnoreCase)))
+                result[group.Id] = counts;
+        }
+
+        if (dynamicGroupsToCount.Any(group => string.Equals(group.QuerySourceKey, DynamicGroupResolver.ContinueWatchingSourceKey, StringComparison.OrdinalIgnoreCase)))
+        {
+            var startedCounts = await DynamicGroupSourceQueries.ContinueWatching(db, userId).AsNoTracking()
+                .GroupBy(affinity => affinity.HostType)
+                .Select(group => new { HostType = group.Key, Count = group.Count() })
+                .ToListAsync(ct);
+            var counts = CountForAffinityRows(startedCounts.Select(row => (row.HostType, row.Count)));
+            foreach (var group in dynamicGroupsToCount.Where(group => string.Equals(group.QuerySourceKey, DynamicGroupResolver.ContinueWatchingSourceKey, StringComparison.OrdinalIgnoreCase)))
                 result[group.Id] = counts;
         }
 
@@ -609,6 +634,7 @@ public class GroupsController(IGroupRepository groupRepo, Data.CoveContext db, I
             StudioCount: counts.GetValueOrDefault(AffinityHostType.Studio),
             TagItemCount: counts.GetValueOrDefault(AffinityHostType.Tag),
             FaceCount: counts.GetValueOrDefault(AffinityHostType.Face),
+            SegmentCount: counts.GetValueOrDefault(AffinityHostType.Segment),
             ItemCount: counts.Values.Sum());
     }
 

@@ -9,6 +9,7 @@ import { isCriterionValueValid } from "../components/filterCriterionState";
 import { formatFilterChipValue } from "../components/ActiveObjectFilterChips";
 import { describeFilterExpressionCondition } from "../components/filterExpressionExplanation";
 import type { CriterionDefinition } from "../components/filterCriteriaTypes";
+import { matchesDateCriterion } from "../pages/GroupDetailPage";
 import { readTimestampCriterion } from "../pages/segments/segmentCriteriaDefinitions";
 import { parseDateFilterValue } from "../utils/relativeDate";
 
@@ -193,5 +194,30 @@ describe("relative date filters", () => {
     expect(parseDateFilterValue("-5min", reference, true)).toBeNaN();
     expect(parseDateFilterValue("0d", reference, true)).toBe(Date.parse("2024-03-31T00:00:00.000Z"));
     expect(parseDateFilterValue("0d", reference)).toBe(reference.getTime());
+  });
+});
+
+describe("partial date filters on group items", () => {
+  const dates = [undefined, "2014-12-31", "2015", "2015-03-15", "2015-12-31", "2016-01-01"];
+  it.each<[DateCriterion["modifier"], string, string | undefined, number[]]>([
+    ["EQUALS", "2015", undefined, [2, 3, 4]],
+    ["EQUALS", " 2015-03 ", undefined, [3]],
+    ["EQUALS", "2015-03", undefined, [3]],
+    ["EQUALS", "2015-03-15", undefined, [3]],
+    ["NOT_EQUALS", "2015", undefined, [0, 1, 5]],
+    ["GREATER_THAN", "2015", undefined, [5]],
+    ["GREATER_THAN", "2015-03", undefined, [4, 5]],
+    ["LESS_THAN", "2015-03", undefined, [1, 2]],
+    ["BETWEEN", "2015", "2016", [2, 3, 4, 5]],
+    ["BETWEEN", "2016", "2015-03", [3, 4, 5]],
+    ["NOT_BETWEEN", "2015", "2015-03", [1, 4, 5]],
+    ["LESS_THAN", "0d", undefined, [1, 2, 3, 4]],
+    ["IS_NULL", "", undefined, [0]],
+  ])("%s %s %s", (modifier, value, value2, expected) => {
+    const criterion: DateCriterion = { modifier, value, value2 };
+    const reference = new Date("2016-01-01T12:00:00Z");
+    expect(dates.flatMap((date, index) => (matchesDateCriterion(date, criterion, reference) ? [index] : []))).toEqual(
+      expected,
+    );
   });
 });

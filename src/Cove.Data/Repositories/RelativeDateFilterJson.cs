@@ -38,7 +38,7 @@ public static class RelativeDateFilterJson
     };
     private static readonly HashSet<string> TimestampKeys = new(StringComparer.OrdinalIgnoreCase)
     {
-        "addedAtCriterion", "createdAtCriterion", "updatedAtCriterion", "lastPlayedAtCriterion", "lastLikedAtCriterion",
+        "addedAtCriterion", "createdAtCriterion", "updatedAtCriterion", "lastPlayedAtCriterion", "likedAtCriterion", "lastLikedAtCriterion",
         "lastReadAtCriterion", "lastResolvedAtCriterion", "fileModTimeCriterion", "rawCreatedAtCriterion", "rawUpdatedAtCriterion",
         "analysedAtCriterion",
     };
@@ -49,7 +49,7 @@ public static class RelativeDateFilterJson
     private static readonly HashSet<string> ContainerKeys = new(StringComparer.OrdinalIgnoreCase)
     {
         "objectFilter", "filterExpression", "_filterExpression", "children", "filter", "group",
-        "performerFilterCriterion", "videoFilterCriterion", "audioFilterCriterion", "rawSegmentFilters",
+        "performerFilterCriterion", "videoFilterCriterion", "audioFilterCriterion", "galleryFilterCriterion", "rawSegmentFilters",
         "aiAnalysisCriterion",
     };
 

@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useOverlayFocus } from "../hooks/useOverlayFocus";
+import { useRef, type ReactNode } from "react";
 import { Search, X } from "lucide-react";
 import type { Performer, Video, Studio, Tag } from "../api/types";
 import { PerformerTagger } from "./PerformerTagger";
@@ -19,11 +20,15 @@ function MetadataTaggerShell({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  useOverlayFocus(open, panelRef, onClose);
   if (!open) return null;
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      ref={panelRef}
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-label={title}

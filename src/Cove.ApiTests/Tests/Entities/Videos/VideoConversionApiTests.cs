@@ -146,6 +146,31 @@ public sealed class VideoConversionApiTests(
         }
     }
 
+    /// <summary>
+    /// The job itself completes when a video fails, so once it has finished its summary has to say why.
+    /// </summary>
+    [Fact]
+    [CoversEndpoint("POST", "/api/video-conversion")]
+    public async Task GivenAVideoThatCannotBeConverted_WhenTheJobFinishes_ThenItsSummarySaysWhy()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var video = await CreateSyntheticVideoAsync("missing", ct);
+        var original = video.Files.Should().ContainSingle().Which;
+        File.Delete(original.Path);
+
+        var remux = Request(video.Id);
+        remux.Codec = "copy";
+        remux.Container = "mkv";
+        var started = await AsUser(ApiTestUsers.Eva).StartVideoConversionAsync(remux, ct);
+        var job = await AsUser().WaitForTerminalJobAsync(started.JobId, ct);
+
+        job.Status.Should().Be(JobStatus.Completed, job.Error ?? job.Summary);
+        job.UnitsFailed.Should().Be(1);
+        job.Summary.Should().Contain("1 failed").And.Contain("The primary file is missing on disk");
+        (await AsUser().GetJobHistoryAsync(ct)).Single(item => item.Id == started.JobId)
+            .Summary.Should().Be(job.Summary);
+    }
+
     private static VideoConversionRequestDto Request(int videoId) => new()
     {
         VideoIds = [videoId],

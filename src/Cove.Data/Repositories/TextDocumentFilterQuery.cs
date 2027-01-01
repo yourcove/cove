@@ -53,7 +53,7 @@ public static class TextDocumentFilterQuery
         // just-one branches start from every readable text rather than repeating the conditions above.
         return await FilterExpressionQuery.ApplyAsync(textBase, query, expression, async (source, leaf) =>
         {
-            var matches = await BuildAsync(db, leaf, null, includeRelatedFilters, ct);
+            var matches = await BuildAsync(db, leaf, new FindFilter { Q = leaf.SearchText }, includeRelatedFilters, ct);
             return source.Where(text => matches.Any(match => match.Id == text.Id));
         });
     }
@@ -65,8 +65,10 @@ public static class TextDocumentFilterQuery
 
         query = EngagementQueryHelpers.ApplyRatingCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), RatingHostType.Text, filter.RatingCriterion);
         query = EngagementQueryHelpers.ApplyFavoriteCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Text, filter.FavoriteCriterion);
+        query = EngagementQueryHelpers.ApplySaveForLaterCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Text, filter.SaveForLaterCriterion);
         query = EngagementQueryHelpers.ApplyAffinityIntCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Text, nameof(UserEntityAffinity.ViewCount), filter.PlayCountCriterion);
         query = EngagementQueryHelpers.ApplyAffinityIntCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Text, nameof(UserEntityAffinity.LikeCount), filter.LikeCounterCriterion);
+        query = EngagementQueryHelpers.ApplyLikedAtCriterion(db, query, InteractionHostType.Text, filter.LikedAtCriterion);
         query = EngagementQueryHelpers.ApplyAffinityDoubleAsIntCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Text, nameof(UserEntityAffinity.TotalConsumedSec), filter.PlayDurationCriterion);
         query = EngagementQueryHelpers.ApplyAffinityTimestampCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Text, nameof(UserEntityAffinity.LastConsumedAt), filter.LastReadAtCriterion);
         query = FilterHelpers.ApplyString(query, filter.TitleCriterion, text => text.Title);

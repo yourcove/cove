@@ -1,3 +1,4 @@
+import { useOverlayFocus } from "../hooks/useOverlayFocus";
 import {
   useCallback,
   useEffect,
@@ -13,6 +14,7 @@ import { createPortal } from "react-dom";
 import { usePersistedFlag } from "../hooks/usePersistedFlag";
 import { usePublishActiveMedia } from "./ActiveMedia";
 import {
+  AudioLines,
   Eye,
   EyeOff,
   EllipsisVertical,
@@ -32,8 +34,17 @@ import {
 import { videos } from "../api/client";
 import { shiftTextTrackCues, type CueOriginalTimes } from "../utils/captionCueOffset";
 import { HLS_MIME_TYPE, supportsNativeHls, transcodeSource } from "../utils/transcodeSource";
-import type { Detection, Face, Segment, VrDescriptor } from "../api/types";
 import type { ViewerControls } from "../vr/immersiveVideo";
+import type { Detection, Segment, VideoFileAudioTrack, VideoFileSubtitleTrack, VrDescriptor } from "../api/types";
+import { subtitleOptions, type CaptionFile, type SubtitleOption } from "../utils/subtitleOptions";
+import {
+  audioTrackLabels,
+  initialAudioTrack,
+  supportsDirectAudioTrack,
+  withAudioTrack,
+} from "../utils/audioTrackSelection";
+import { isFaceDetection, isLinkedFaceDetection, type FaceOverlayInfo } from "../utils/faceDetections";
+import { DetectionBoxes, type DetectionOverlay } from "./DetectionBoxes";
 import { EnterVrButton } from "./EnterVrButton";
 import { ExtensionErrorBoundary } from "./ExtensionErrorBoundary";
 import { playsDirectFormat, type VideoEngineElement, type VideoEngineProps, type VideoStreamKind } from "./VideoEngine";
@@ -51,26 +62,29 @@ import {
   type MediaPlayerInteractionSnapshot,
   type MediaPlayerSurface,
 } from "./MediaPlayerExtension";
+import { useSubtitleTrack } from "./useSubtitleTrack";
+import { useHeldVideoFrame } from "./useHeldVideoFrame";
 import { useMediaRecoveryController } from "./useMediaRecoveryController";
 import { useFrozenVideoWatchdog } from "./useFrozenVideoWatchdog";
 import {
   decideInitialPlayback,
+  isBrowserCompatibleAudio,
   needsCodecProbe,
-  probeVideoCodecDecoding,
+  probeVideoStreamDecoding,
   staticTranscodeReason,
   type CodecDecodeVerdict,
 } from "../utils/directPlayCapability";
+import type { HevcSourceDetails } from "../utils/hevcDirectPlay";
 import { serverAwareFetch } from "../state/serverAvailability";
 import { useKeySequence } from "../hooks/useKeySequence";
+import { isPlainEscape } from "../keyboard/keybindings";
+import { hasPageKeyboardOverlay } from "../utils/overlayState";
 import { useDoubleTapSeek } from "../hooks/useDoubleTapSeek";
 import { DoubleTapSeekIndicator } from "./DoubleTapSeekIndicator";
 import { findSpriteIndex, spriteTileStyle, type VideoSprites } from "../hooks/useVideoSprites";
 import { usePopoverPosition } from "../hooks/usePopoverPosition";
 
-// `displayName` names a face in its X-ray box when the caller knows a better name than its linked performer, such as
-// a suggested match.
-export type FaceOverlayInfo = Pick<Face, "id" | "label" | "performerName" | "performerId"> & { displayName?: string };
-type DetectionOverlay = Detection & { overlayKey?: string };
+export type { FaceOverlayInfo };
 
 const VOLUME_KEY = "cove-video-player-volume";
 const MUTED_KEY = "cove-video-player-muted";
@@ -82,6 +96,8 @@ const SEEK_PREVIEW_BOX = { width: 160, height: 90 };
 const SEEK_PREVIEW_COMPACT_BOX = { width: 120, height: 68 };
 /** Vertical space the preview needs besides its tile: margin above the bar, time label and border. */
 const SEEK_PREVIEW_CHROME_PX = 30;
+/** Width of the time label when there is no tile to show; fits hours, minutes and seconds. */
+const SEEK_TIME_LABEL_WIDTH = 56;
 // The long skip (Shift+Up/Down), for jumping through a long video faster than the 10 s skip.
 const LONG_SKIP_SECONDS = 60;
 const SOURCE_PROBE_TIMEOUT_MS = 5_000;
@@ -127,6 +143,7 @@ function useMediaQuery(query: string) {
 // Sentinel quality meaning "transcode at the source resolution" — used as a fallback when no
 // smaller transcode-ladder entries are available (e.g. a sub-360p source).
 const SOURCE_TRANSCODE_QUALITY = "Source";
+const NO_AUDIO_TRACKS: readonly VideoFileAudioTrack[] = [];
 
 function roundPlaybackTime(value: number) {
   return Math.round(value * 1000) / 1000;
@@ -167,7 +184,10 @@ export function VideoPlayer({
   posterUrl,
   format,
   videoCodec,
-  audioCodec,
+  audioCodec: fileAudioCodec,
+  audioTracks = NO_AUDIO_TRACKS,
+  subtitleTracks,
+  sourceDetails,
   duration,
   resumeTime,
   resumeTimeLoaded = false,
@@ -210,6 +230,12 @@ export function VideoPlayer({
   format: string;
   videoCodec?: string;
   audioCodec?: string;
+  /** The file's audio tracks in file order. With more than one, the controls offer a choice. */
+  audioTracks?: readonly VideoFileAudioTrack[] | null;
+  /** The subtitle tracks inside the file, in file order. */
+  subtitleTracks?: readonly VideoFileSubtitleTrack[] | null;
+  /** Size, rates and stream details of the file, which decide whether WebKit can play its HEVC stream directly. */
+  sourceDetails?: Omit<HevcSourceDetails, "format">;
   duration: number;
   /** Explicit navigation timestamp. Takes precedence over saved resume state. */
   seekTo?: number;
@@ -228,7 +254,8 @@ export function VideoPlayer({
   faces?: FaceOverlayInfo[];
   /** Whether X-ray starts on for a viewer who has never turned it on or off. */
   faceOverlayDefault?: boolean;
-  captions?: { id: number; languageCode: string; captionType: string; filename: string }[];
+  /** The subtitle files beside the video. */
+  captions?: CaptionFile[];
   onPlay?: () => void;
   onPause?: () => void;
   onPlaybackStateChange?: (playing: boolean) => void;
@@ -305,8 +332,13 @@ export function VideoPlayer({
   const [pip, setPip] = useState(false);
   const [loop, setLoop] = useState(() => !!clip?.loop);
   const [abLoop, setAbLoop] = useState<{ a: number | null; b: number | null }>({ a: null, b: null });
-  const [showCaptions, setShowCaptions] = useState(false);
+  const [showSubtitleMenu, setShowSubtitleMenu] = useState(false);
+  // The language and the kind go on to the next video of a queue. Null means subtitles are off.
+  const [subtitleChoice, setSubtitleChoice] = useState<
+    (Pick<SubtitleOption, "language" | "forced"> & { key: string | null }) | null
+  >(null);
   const [showQuality, setShowQuality] = useState(false);
+  const [showAudioTracks, setShowAudioTracks] = useState(false);
   const [showMobileOptions, setShowMobileOptions] = useState(false);
   const { style: mobileOptionsStyle } = usePopoverPosition(
     showMobileOptions,
@@ -358,9 +390,33 @@ export function VideoPlayer({
   // An engine that declares this container as directly playable makes the browser's limits irrelevant,
   // so the file is not moved to a transcode up front.
   const directFormatEngine = availableEngines.find((engine) => playsDirectFormat(engine.Component.videoEngine, format));
+  const playbackFileKey = `${videoId}:${fileId ?? "primary"}`;
+  const { canvasRef: heldFrameRef, holdFrame } = useHeldVideoFrame(mediaElement, playbackFileKey);
+  const selectableAudioTracks = audioTracks && audioTracks.length > 1 ? audioTracks : NO_AUDIO_TRACKS;
+  // The viewer's choice, and whether the server refused to put it in the direct stream. Reset per file.
+  const [chosenAudioTrack, setChosenAudioTrack] = useState<number | null>(null);
+  const [directAudioTrackRefused, setDirectAudioTrackRefused] = useState(false);
+  // A scan can add the tracks while the file plays, which must not restart playback.
+  const [audioTracksKnownAtStart, setAudioTracksKnownAtStart] = useState(selectableAudioTracks.length > 0);
+  const directAudioTrackSupported = supportsDirectAudioTrack(format) && !directAudioTrackRefused;
+  // The track the unchanged file plays in a browser.
+  const directDefaultAudioTrack = initialAudioTrack(selectableAudioTracks, supportsDirectAudioTrack(format));
+  // The track that plays, or undefined when the file offers no choice.
+  const audioTrack =
+    selectableAudioTracks.length === 0
+      ? undefined
+      : chosenAudioTrack != null && chosenAudioTrack < selectableAudioTracks.length
+        ? chosenAudioTrack
+        : selectedQuality === "Direct"
+          ? directDefaultAudioTrack
+          : initialAudioTrack(selectableAudioTracks, true);
+  const audioCodec =
+    audioTrack == null || (chosenAudioTrack == null && !audioTracksKnownAtStart)
+      ? fileAudioCodec
+      : selectableAudioTracks[audioTrack].codec;
+  const audioTrackNames = useMemo(() => audioTrackLabels(selectableAudioTracks), [selectableAudioTracks]);
   const browserNeedsLookup =
-    staticTranscodeReason(format, videoCodec, audioCodec, nativeHlsSupported) !== null ||
-    needsCodecProbe(format, videoCodec, audioCodec, nativeHlsSupported);
+    staticTranscodeReason(format, audioCodec) !== null || needsCodecProbe(format, videoCodec, audioCodec);
   const compatibilityRequired = browserNeedsLookup && !directFormatEngine;
   const compatibilityIdentity = `${videoId}:${fileId ?? "primary"}:${format?.trim().toLowerCase()}:${videoCodec?.trim().toLowerCase()}:${audioCodec?.trim().toLowerCase()}:${directFormatEngine?.key ?? ""}`;
   const [compatibilityLookup, setCompatibilityLookup] = useState(() => ({
@@ -376,6 +432,8 @@ export function VideoPlayer({
   const [availableQualities, setAvailableQualities] = useState<string[]>([]);
   // Guards the one-shot automatic transcode fallback (on direct-play error). Reset per video.
   const autoTranscodeTriedRef = useRef(false);
+  // Set while a chosen audio track is the only reason for a transcode, so another track can return to Direct.
+  const audioTrackLeftDirectRef = useRef(false);
   // Guards the one-shot compatibility default selection so a user can still pick Direct later.
   const compatibilityFallbackAppliedRef = useRef(false);
   const [faceOverlayEnabled, setFaceOverlayEnabled] = usePersistedFlag(FACE_OVERLAY_KEY, faceOverlayDefault);
@@ -610,6 +668,10 @@ export function VideoPlayer({
     }
     setPlaying(false);
     setSelectedQuality("Direct");
+    setChosenAudioTrack(null);
+    setSubtitleChoice((choice) => choice && { ...choice, key: null });
+    setDirectAudioTrackRefused(false);
+    setAudioTracksKnownAtStart(selectableAudioTracks.length > 0);
     setTranscodeStartSec(0);
     setCompatibilityLookup({ identity: compatibilityIdentity, pending: compatibilityRequired });
   }
@@ -635,6 +697,7 @@ export function VideoPlayer({
     playTriggered.current = false;
     pendingAutostartRef.current = false;
     autoTranscodeTriedRef.current = false;
+    audioTrackLeftDirectRef.current = false;
     compatibilityFallbackAppliedRef.current = false;
     selectedQualityRef.current = "Direct";
     // Keyed on the file as well as the video: a different file has its own container and codecs,
@@ -727,7 +790,25 @@ export function VideoPlayer({
     [selectedQuality, transcodeStartSec],
   );
 
-  // Sidecar caption cues are in file time; a transcode started at an offset needs them shifted.
+  const subtitles = useMemo(
+    () => subtitleOptions(videoId, fileId, captions, subtitleTracks),
+    [captions, fileId, subtitleTracks, videoId],
+  );
+  const selectedSubtitle =
+    subtitleChoice == null
+      ? undefined
+      : (subtitles.find((option) => option.key === subtitleChoice.key) ??
+        subtitles.find(
+          (option) => option.language === subtitleChoice.language && option.forced === subtitleChoice.forced,
+        ));
+  const turnSubtitlesOff = useCallback(() => setSubtitleChoice(null), []);
+  const changeSubtitle = (option: SubtitleOption | undefined) => {
+    setShowSubtitleMenu(false);
+    setSubtitleChoice(option ?? null);
+  };
+  const subtitleMessage = useSubtitleTrack(mediaElement, selectedSubtitle, turnSubtitlesOff);
+
+  // Subtitle cues are in file time; a transcode started at an offset needs them shifted.
   const captionOffsetSec = selectedQuality === "Direct" ? 0 : transcodeStartSec;
   const captionOffsetRef = useRef(captionOffsetSec);
   const captionCueOriginalsRef = useRef<CueOriginalTimes>(new WeakMap());
@@ -1074,10 +1155,13 @@ export function VideoPlayer({
   // The source sentinel transcodes at the original resolution (no `resolution` query param).
   const transcodeResolution = selectedQuality === SOURCE_TRANSCODE_QUALITY ? undefined : selectedQuality;
   const isDirectSource = selectedQuality === "Direct";
+  const transcodeAudioTrack = chosenAudioTrack != null || audioTracksKnownAtStart ? audioTrack : undefined;
   const transcode = isDirectSource
     ? null
-    : transcodeSource(videoId, transcodeResolution, transcodeStartSec, fileId, nativeHlsSupported);
-  const effectiveStreamUrl = transcode ? transcode.url : streamUrl;
+    : transcodeSource(videoId, transcodeResolution, transcodeStartSec, fileId, nativeHlsSupported, transcodeAudioTrack);
+  const effectiveStreamUrl = transcode
+    ? transcode.url
+    : withAudioTrack(streamUrl, chosenAudioTrack != null && directAudioTrackSupported ? audioTrack : undefined);
   // The transcode source declares its own type (MP4 or an HLS playlist). The direct stream declares
   // no type, so the browser reads the container from the bytes. A declared type can only reject the
   // source before any request, which browsers do for the correct type of several containers we serve.
@@ -1592,20 +1676,26 @@ export function VideoPlayer({
     lastPointerRef.current = e.pointerType === "mouse" ? { x: e.clientX, y: e.clientY } : null;
   }, []);
 
-  useEffect(() => {
-    const v = videoRef.current;
-    if (!v) return;
-    for (let i = 0; i < v.textTracks.length; i++) {
-      v.textTracks[i].mode = showCaptions ? "showing" : "hidden";
-    }
-  }, [mediaElement, showCaptions]);
-
+  // Rebuilt from primitive values, so a refetched but unchanged file does not restart the lookup below.
+  const { width, height, frameRate, bitRate, probe } = sourceDetails ?? {};
+  const { probeVersion = 0, videoCodecTag, videoProfile, videoLevel, videoBitRate } = probe ?? {};
+  const decodeSource = useMemo<HevcSourceDetails>(
+    () => ({
+      format,
+      width,
+      height,
+      frameRate,
+      bitRate,
+      probe: { probeVersion, videoCodecTag, videoProfile, videoLevel, videoBitRate },
+    }),
+    [bitRate, format, frameRate, height, probeVersion, videoBitRate, videoCodecTag, videoLevel, videoProfile, width],
+  );
   const plannedDirectEngine = directFormatEngine?.key ?? null;
   useEffect(() => {
     // Decided once the extension runtime has loaded (see compatibilityLookupPending).
     if (browserNeedsLookup && !videoEnginesSettled) return;
     let cancelled = false;
-    const probeNeeded = needsCodecProbe(format, videoCodec, audioCodec, nativeHlsSupported);
+    const probeNeeded = needsCodecProbe(format, videoCodec, audioCodec);
     const settleLookup = () => setCompatibilityLookup({ identity: compatibilityIdentity, pending: false });
     // Moves a source the browser cannot play directly onto a transcode. An empty `resolutions`
     // means no ladder rung is known, which selects a transcode at the source resolution. Nothing is
@@ -1645,7 +1735,7 @@ export function VideoPlayer({
     }
 
     const codecVerdict: Promise<CodecDecodeVerdict> = probeNeeded
-      ? probeVideoCodecDecoding(videoCodec).catch(() => "unknown" as const)
+      ? probeVideoStreamDecoding(videoCodec, decodeSource, nativeHlsSupported).catch(() => "unknown" as const)
       : Promise.resolve("unknown");
     void codecVerdict.then(async (videoCodecVerdict) => {
       if (cancelled) return;
@@ -1677,6 +1767,7 @@ export function VideoPlayer({
   }, [
     audioCodec,
     compatibilityIdentity,
+    decodeSource,
     fileId,
     format,
     browserNeedsLookup,
@@ -1795,7 +1886,10 @@ export function VideoPlayer({
     video?.webkitEnterFullscreen?.();
   }, [currentTime, fullscreenTargetRef, trackPlayerInteraction]);
 
+  useOverlayFocus(showMobileOptions, mobileOptionsMenuRef, () => setShowMobileOptions(false));
+
   const playerKeyboardBindings = useMemo(() => {
+    const surface = extensionSurface === "quick-view" ? ("viewer" as const) : ("player" as const);
     const runWithPlayer = (action: (video: HTMLVideoElement) => void) => {
       const v = videoRef.current;
       if (!v) return;
@@ -1807,7 +1901,7 @@ export function VideoPlayer({
       {
         id: "player.playPause",
         keys: "Space",
-        surface: "player" as const,
+        surface,
         action: () =>
           runWithPlayer((v) => {
             if (v.paused) playVideo();
@@ -1820,43 +1914,43 @@ export function VideoPlayer({
       {
         id: "player.seekBackward",
         keys: "ArrowLeft",
-        surface: "player" as const,
+        surface,
         action: () => runWithPlayer(() => seekToAbsoluteTime(currentTime - 5)),
       },
       {
         id: "player.seekForward",
         keys: "ArrowRight",
-        surface: "player" as const,
+        surface,
         action: () => runWithPlayer(() => seekToAbsoluteTime(currentTime + 5)),
       },
       {
         id: "player.seekBackwardLarge",
         keys: "Shift+ArrowLeft",
-        surface: "player" as const,
+        surface,
         action: () => runWithPlayer(() => seekToAbsoluteTime(currentTime - 10)),
       },
       {
         id: "player.seekForwardLarge",
         keys: "Shift+ArrowRight",
-        surface: "player" as const,
+        surface,
         action: () => runWithPlayer(() => seekToAbsoluteTime(currentTime + 10)),
       },
       {
         id: "player.seekBackwardLong",
         keys: "Shift+ArrowDown",
-        surface: "player" as const,
+        surface,
         action: () => runWithPlayer(() => seekToAbsoluteTime(currentTime - LONG_SKIP_SECONDS)),
       },
       {
         id: "player.seekForwardLong",
         keys: "Shift+ArrowUp",
-        surface: "player" as const,
+        surface,
         action: () => runWithPlayer(() => seekToAbsoluteTime(currentTime + LONG_SKIP_SECONDS)),
       },
       {
         id: "player.volumeUp",
         keys: "ArrowUp",
-        surface: "player" as const,
+        surface,
         action: () =>
           runWithPlayer((v) => {
             v.volume = Math.min(1, v.volume + 0.1);
@@ -1867,7 +1961,7 @@ export function VideoPlayer({
       {
         id: "player.volumeDown",
         keys: "ArrowDown",
-        surface: "player" as const,
+        surface,
         action: () =>
           runWithPlayer((v) => {
             v.volume = Math.max(0, v.volume - 0.1);
@@ -1878,7 +1972,7 @@ export function VideoPlayer({
       {
         id: "player.mute",
         keys: "m",
-        surface: "player" as const,
+        surface,
         action: () =>
           runWithPlayer((v) => {
             v.muted = !v.muted;
@@ -1889,18 +1983,19 @@ export function VideoPlayer({
       {
         id: "player.fullscreen",
         keys: "f",
-        surface: "player" as const,
+        surface,
         action: () => runWithPlayer(() => toggleFullscreen()),
       },
       ...Array.from({ length: 10 }, (_, value) => ({
         id: `player.seekPercent.${value}`,
         keys: String(value),
-        surface: "player" as const,
+        surface,
         action: () => runWithPlayer(() => seekToAbsoluteTime(timelineStart + timelineDuration * (value / 10))),
       })),
     ];
   }, [
     currentTime,
+    extensionSurface,
     playVideo,
     recordMediaUserPause,
     resetHideTimer,
@@ -1910,6 +2005,26 @@ export function VideoPlayer({
     toggleFullscreen,
   ]);
   useKeySequence(playerKeyboardBindings, keyboardShortcutsEnabled);
+
+  // A control outside the player, such as the rating, can also take over Space.
+  // Let the focused control or its popup consume Escape before releasing focus.
+  useEffect(() => {
+    if (!keyboardShortcutsEnabled || suspended || extensionSurface === "quick-view") return;
+    function handleEscape(event: KeyboardEvent) {
+      if (!isPlainEscape(event) || interactionSnapshotRef.current.active || document.fullscreenElement) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || target !== document.activeElement || target.tabIndex < 0) return;
+      if (
+        hasPageKeyboardOverlay(target) ||
+        target.closest("dialog, [aria-haspopup][aria-expanded=true], [role=combobox][aria-expanded=true]")
+      )
+        return;
+      event.preventDefault();
+      target.blur();
+    }
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, [keyboardShortcutsEnabled, suspended, extensionSurface]);
 
   const togglePlay = () => {
     const v = videoRef.current;
@@ -1925,7 +2040,7 @@ export function VideoPlayer({
 
   const updateSeekHover = (event: React.PointerEvent<HTMLDivElement>) => {
     // Touch has no hover; a tap seeks straight away.
-    if (!seekPreviewSprites || event.pointerType === "touch") return;
+    if (event.pointerType === "touch") return;
     const rect = event.currentTarget.getBoundingClientRect();
     if (rect.width <= 0) return;
     const playerTop = containerRef.current?.getBoundingClientRect().top ?? 0;
@@ -1944,12 +2059,9 @@ export function VideoPlayer({
     seekToAbsoluteTime(timelineStart + pct * timelineDuration);
   };
 
-  const setVolumeFromClientX = useCallback((clientX: number) => {
+  const setVolume = useCallback((pct: number) => {
     const v = videoRef.current;
-    const track = volumeTrackRef.current;
-    if (!v || !track) return;
-    const rect = track.getBoundingClientRect();
-    const pct = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    if (!v) return;
     v.volume = pct;
     v.muted = false;
     setVol(pct);
@@ -1957,6 +2069,16 @@ export function VideoPlayer({
     localStorage.setItem(VOLUME_KEY, String(pct));
     localStorage.setItem(MUTED_KEY, "false");
   }, []);
+
+  const setVolumeFromClientX = useCallback(
+    (clientX: number) => {
+      const track = volumeTrackRef.current;
+      if (!track) return;
+      const rect = track.getBoundingClientRect();
+      setVolume(Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)));
+    },
+    [setVolume],
+  );
 
   const changeVolume = (event: React.MouseEvent<HTMLDivElement>) => {
     setVolumeFromClientX(event.clientX);
@@ -1991,6 +2113,18 @@ export function VideoPlayer({
     setShowSpeed(false);
   }, []);
 
+  // Has the next source continue at the current position and play state. Returns that position.
+  const keepPlaybackForNextSource = () => {
+    const v = videoRef.current;
+    // A replacement can fail before it consumes the previous element's restore.
+    const pending = sourceRestoreRef.current;
+    const time = pending?.time ?? (v ? toAbsoluteTime(v.currentTime) : currentTime);
+    const shouldPlay = pending?.shouldPlay ?? (v ? shouldResumePlayback(v) : false);
+    sourceRestoreRef.current = { time, shouldPlay };
+    holdFrame();
+    return time;
+  };
+
   const changeQuality = (quality: string) => {
     setShowQuality(false);
     if (quality === selectedQuality) {
@@ -1998,18 +2132,38 @@ export function VideoPlayer({
       if (quality === "Direct" && compatibilityLookupPending) autoTranscodeTriedRef.current = true;
       return;
     }
-    const v = videoRef.current;
-    // A replacement can fail before it consumes the previous element's restore.
-    const pending = sourceRestoreRef.current;
-    const curTime = pending?.time ?? (v ? toAbsoluteTime(v.currentTime) : currentTime);
-    const wasPlaying = pending?.shouldPlay ?? (v ? shouldResumePlayback(v) : false);
-    sourceRestoreRef.current = { time: curTime, shouldPlay: wasPlaying };
+    audioTrackLeftDirectRef.current = false;
+    const curTime = keepPlaybackForNextSource();
     if (quality === "Direct") {
+      // The direct stream of this file always plays its first track.
+      if (!directAudioTrackSupported) setChosenAudioTrack(null);
       setTranscodeStartSec(0);
       autoTranscodeTriedRef.current = true;
     } else {
       setTranscodeStartSec(curTime);
     }
+    selectedQualityRef.current = quality;
+    setSelectedQuality(quality);
+  };
+
+  const highestTranscodeQuality = () =>
+    availableQualities.length > 0 ? availableQualities[availableQualities.length - 1] : SOURCE_TRANSCODE_QUALITY;
+
+  const changeAudioTrack = (index: number) => {
+    setShowAudioTracks(false);
+    if (index === audioTrack) return;
+    const time = keepPlaybackForNextSource();
+    setChosenAudioTrack(index);
+    const onDirect = selectedQuality === "Direct";
+    // A browser plays a track it cannot decode as silence, without an error to recover from.
+    const playsDirectly =
+      (directAudioTrackSupported || index === directDefaultAudioTrack) &&
+      (directFormatEngine != null || isBrowserCompatibleAudio(selectableAudioTracks[index].codec));
+    const useDirect = playsDirectly && (onDirect || audioTrackLeftDirectRef.current);
+    setTranscodeStartSec(useDirect ? 0 : time);
+    if (useDirect === onDirect) return;
+    audioTrackLeftDirectRef.current = !useDirect;
+    const quality = useDirect ? "Direct" : highestTranscodeQuality();
     selectedQualityRef.current = quality;
     setSelectedQuality(quality);
   };
@@ -2023,9 +2177,7 @@ export function VideoPlayer({
   const fallbackToTranscode = () => {
     if (autoTranscodeTriedRef.current) return;
     autoTranscodeTriedRef.current = true;
-    const target =
-      availableQualities.length > 0 ? availableQualities[availableQualities.length - 1] : SOURCE_TRANSCODE_QUALITY;
-    changeQuality(target);
+    changeQuality(highestTranscodeQuality());
   };
 
   // A browser that demuxes the container but cannot decode the video track raises no error: it plays
@@ -2054,12 +2206,18 @@ export function VideoPlayer({
     })
       .then((response) => {
         void response.body?.cancel();
-        return response.ok;
+        if (response.ok) return "reachable";
+        return response.status === 400 || response.status === 422 ? "refused" : "unreachable";
       })
-      .catch(() => false)
-      .then((reachable) => {
+      .catch(() => "unreachable")
+      .then((outcome) => {
         if (sourceGenerationRef.current !== generation || videoRef.current !== video) return;
-        if (!reachable) {
+        if (outcome === "refused" && chosenAudioTrack != null && directAudioTrackSupported) {
+          // The server cannot put this track in the direct stream, so a transcode plays it.
+          setDirectAudioTrackRefused(true);
+          changeQuality(highestTranscodeQuality());
+          audioTrackLeftDirectRef.current = true;
+        } else if (outcome !== "reachable") {
           directRetriedGenerationRef.current = null;
           // serverAwareFetch already reported the probe outcome to server availability.
           recordMediaNetworkError(video, playIntent, false);
@@ -2320,19 +2478,28 @@ export function VideoPlayer({
       : `${m}:${sec.toString().padStart(2, "0")}`;
   };
 
-  // clamp() keeps the preview (tile plus 1px border) inside the seek bar near either end.
+  // Without sprites, or in a player too short for a useful tile, the preview is only the time.
+  const showSeekPreviewTile = seekPreviewWidth >= 32;
+  const seekPreviewContentWidth = showSeekPreviewTile ? seekPreviewWidth : SEEK_TIME_LABEL_WIDTH;
+  // clamp() keeps the preview (content plus 1px border) inside the seek bar near either end. A timeline of 0.001 s
+  // is the placeholder for a duration that is not known yet.
   const seekPreview =
-    seekPreviewSprites && seekPreviewEntry && seekHover && seekPreviewWidth >= 32 ? (
+    seekHover && timelineDuration > 0.001 ? (
       <div
         className="pointer-events-none absolute bottom-full mb-2 -translate-x-1/2 overflow-hidden rounded border border-white/30 bg-black shadow-lg"
         style={{
-          left: `clamp(${seekPreviewWidth / 2 + 1}px, ${seekHover.fraction * 100}%, calc(100% - ${seekPreviewWidth / 2 + 1}px))`,
+          left: `clamp(${seekPreviewContentWidth / 2 + 1}px, ${seekHover.fraction * 100}%, calc(100% - ${seekPreviewContentWidth / 2 + 1}px))`,
         }}
         aria-hidden="true"
         data-testid="seek-preview"
       >
-        <div style={spriteTileStyle(seekPreviewSprites, seekPreviewEntry, seekPreviewWidth)} />
-        <div className="bg-black/80 py-0.5 text-center text-[11px] font-medium text-white tabular-nums">
+        {showSeekPreviewTile && seekPreviewSprites && seekPreviewEntry ? (
+          <div style={spriteTileStyle(seekPreviewSprites, seekPreviewEntry, seekPreviewWidth)} />
+        ) : null}
+        <div
+          className="bg-black/80 py-0.5 text-center text-[11px] font-medium text-white tabular-nums"
+          style={{ minWidth: seekPreviewContentWidth }}
+        >
           {fmtTime(seekHover.fraction * timelineDuration)}
         </div>
       </div>
@@ -2603,8 +2770,15 @@ export function VideoPlayer({
     preload: "metadata",
     poster: posterUrl,
     playsInline: true,
+    // Anchor subsequent Tab presses to the player without adding a stop before Seek.
+    tabIndex: -1,
     onPointerDown: doubleTapSeek.onPointerDown,
-    onClick: interactionSnapshot.active ? undefined : doubleTapSeek.onClick,
+    onClick: interactionSnapshot.active
+      ? undefined
+      : (event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          doubleTapSeek.onClick(event);
+        },
     onDoubleClick: interactionSnapshot.active ? undefined : () => doubleTapSeek.onDoubleClick(toggleFullscreen),
     ...(airplayAvailable ? ({ "x-webkit-airplay": "allow" } as Record<string, string>) : {}),
   };
@@ -2630,16 +2804,20 @@ export function VideoPlayer({
           else if (activeEngineKey) failActiveEngine();
         }}
       />
-      {captions?.map((cap, idx) => (
-        <track
-          key={cap.id}
-          kind="captions"
-          src={videos.captionUrl(videoId, cap.id, cap.captionType.toLowerCase() === "srt" ? "vtt" : undefined)}
-          srcLang={cap.languageCode === "00" ? "en" : cap.languageCode}
-          label={cap.languageCode === "00" ? cap.filename : cap.languageCode.toUpperCase()}
-          default={idx === 0 && showCaptions}
-        />
-      ))}
+      {subtitles.map((option) =>
+        // Only a chosen track is read from the video, because that can keep the server busy for long.
+        option.embedded && option.key !== selectedSubtitle?.key ? null : (
+          <track
+            // A new element for each source: one that is reused still looks loaded when its source changes.
+            key={option.src}
+            kind="subtitles"
+            src={option.src}
+            srcLang={option.language ?? "en"}
+            label={option.label}
+            default={option.key === selectedSubtitle?.key}
+          />
+        ),
+      )}
     </>
   );
   const EngineComponent = activeEngine?.Component;
@@ -2672,42 +2850,26 @@ export function VideoPlayer({
           {mediaElementChildren}
         </video>
       )}
-      <DoubleTapSeekIndicator indicator={doubleTapSeek.indicator} />
-
-      {activeDetections.length > 0 && videoBox.width > 0 && videoBox.height > 0 ? (
-        <div className="pointer-events-none absolute inset-0 z-[2]">
-          {activeDetections.map((detection) => {
-            const left = videoBox.left + (detection.x / Math.max(detection.frameWidth, 1)) * videoBox.width;
-            const top = videoBox.top + (detection.y / Math.max(detection.frameHeight, 1)) * videoBox.height;
-            const width = (detection.w / Math.max(detection.frameWidth, 1)) * videoBox.width;
-            const height = (detection.h / Math.max(detection.frameHeight, 1)) * videoBox.height;
-            const color = detectionColor(detection.class);
-
-            return (
-              <div
-                key={detection.overlayKey ?? detection.id}
-                className="absolute rounded-md border shadow-[0_0_0_1px_rgba(0,0,0,0.25)]"
-                style={{
-                  left,
-                  top,
-                  width,
-                  height,
-                  borderColor: color,
-                  boxShadow: `0 0 0 1px ${color}55 inset`,
-                  background: `${color}14`,
-                }}
-              >
-                <span
-                  className="absolute left-0 top-0 -translate-y-full rounded-sm px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-white"
-                  style={{ backgroundColor: color }}
-                >
-                  {formatDetectionBadge(detection, faceLabelsById)}
-                </span>
-              </div>
-            );
-          })}
+      {/* Black beside the picture, because the poster underneath can have another shape. */}
+      <canvas
+        ref={heldFrameRef}
+        hidden
+        aria-hidden="true"
+        data-testid="held-frame"
+        className="pointer-events-none absolute inset-0 h-full w-full bg-black object-contain"
+        style={videoStyle}
+      />
+      {subtitleMessage ? (
+        <div
+          role="status"
+          className="pointer-events-none absolute left-1/2 top-4 z-10 -translate-x-1/2 rounded bg-black/70 px-3 py-1 text-sm text-white"
+        >
+          {subtitleMessage}
         </div>
       ) : null}
+      <DoubleTapSeekIndicator indicator={doubleTapSeek.indicator} />
+
+      <DetectionBoxes detections={activeDetections} facesById={faceLabelsById} picture={videoBox} />
 
       {/* oxlint-disable-next-line react/refs -- the context holds ref-reading player callbacks that extensions call from events, not during render */}
       {mediaPlayerExtensionContext ? (
@@ -2724,18 +2886,31 @@ export function VideoPlayer({
 
       <div
         ref={controlsRef}
-        className={`absolute bottom-0 left-0 right-0 z-[5] bg-gradient-to-t from-black/90 via-black/50 to-transparent transition-opacity ${
+        inert={interactionSnapshot.hideNativeControls}
+        className={`absolute bottom-0 left-0 right-0 z-[5] bg-gradient-to-t from-black/90 via-black/50 to-transparent transition-opacity has-[:focus-visible]:opacity-100 has-[:focus-visible]:pointer-events-auto ${
           showControls && !interactionSnapshot.hideNativeControls ? "opacity-100" : "opacity-0 pointer-events-none"
         }`}
         style={{ padding: "40px 0 0 0" }}
       >
         <div className="px-3">
           <div
-            className="relative h-4 flex items-center cursor-pointer group/seek"
+            className="relative h-4 flex items-center cursor-pointer group/seek has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent"
             onClick={seekTo}
             onPointerMove={updateSeekHover}
             onPointerLeave={() => setSeekHover(null)}
           >
+            <input
+              type="range"
+              className="sr-only"
+              aria-label="Seek"
+              aria-valuetext={fmtTime(visibleCurrentTime)}
+              min={0}
+              max={timelineDuration}
+              step={1}
+              value={visibleCurrentTime}
+              onChange={(event) => seekToAbsoluteTime(timelineStart + event.currentTarget.valueAsNumber)}
+              onClick={(event) => event.stopPropagation()}
+            />
             {seekPreview}
             <div className="w-full h-1 bg-white/20 rounded-full group-hover/seek:h-1.5 transition-all relative">
               <div
@@ -2770,7 +2945,7 @@ export function VideoPlayer({
             </button>
           )}
 
-          <button onClick={togglePlay} className="hover:text-accent p-1">
+          <button aria-label={playing ? "Pause" : "Play"} onClick={togglePlay} className="hover:text-accent p-1">
             {playing ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
           </button>
 
@@ -2796,6 +2971,7 @@ export function VideoPlayer({
           </button>
 
           <button
+            aria-label={muted ? "Unmute" : "Mute"}
             onClick={() => {
               const v = videoRef.current;
               if (!v) return;
@@ -2809,10 +2985,18 @@ export function VideoPlayer({
           </button>
           <div
             ref={volumeTrackRef}
-            className="hidden w-20 h-3 items-center cursor-pointer group/vol touch-none md:flex"
+            className="hidden w-20 h-3 items-center cursor-pointer group/vol touch-none md:flex has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent"
             onClick={changeVolume}
             onPointerDown={startVolumeDrag}
           >
+            <input
+              type="range"
+              className="sr-only"
+              aria-label="Volume"
+              value={Math.round((muted ? 0 : vol) * 100)}
+              onChange={(event) => setVolume(event.currentTarget.valueAsNumber / 100)}
+              onClick={(event) => event.stopPropagation()}
+            />
             <div className="w-full h-1 bg-white/20 rounded-full relative">
               <div
                 className="absolute top-0 left-0 h-full bg-white rounded-full"
@@ -2853,6 +3037,7 @@ export function VideoPlayer({
                 ? createPortal(
                     <div
                       ref={mobileOptionsMenuRef}
+                      tabIndex={-1}
                       className="fixed z-[100] min-w-56 overflow-y-auto rounded border border-border bg-surface p-2 text-sm text-primary shadow-xl"
                       style={mobileOptionsStyle}
                       role="dialog"
@@ -2876,6 +3061,23 @@ export function VideoPlayer({
                           </button>
                         ))}
                       </div>
+                      {audioTrack != null ? (
+                        <>
+                          <div className="mb-2 px-2 text-xs text-secondary">Audio track</div>
+                          <div className="mb-2 max-h-40 overflow-y-auto">
+                            {audioTrackNames.map((name, index) => (
+                              <button
+                                key={index}
+                                onClick={() => changeAudioTrack(index)}
+                                aria-pressed={index === audioTrack}
+                                className={`block w-full rounded px-2 py-1 text-left hover:bg-card ${index === audioTrack ? "bg-card text-accent" : ""}`}
+                              >
+                                {name}
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      ) : null}
                       <div className="mb-2 px-2 text-xs text-secondary">Playback speed</div>
                       <div className="mb-2 grid grid-cols-4 gap-1">
                         {PLAYBACK_RATES.map((playbackRate) => (
@@ -2913,14 +3115,22 @@ export function VideoPlayer({
                           Picture-in-Picture
                         </button>
                       ) : null}
-                      {captions && captions.length > 0 ? (
-                        <button
-                          onClick={() => setShowCaptions((visible) => !visible)}
-                          className="flex w-full items-center gap-2 rounded px-2 py-2 hover:bg-card"
-                        >
-                          <Subtitles className="h-4 w-4" />
-                          {showCaptions ? "Hide captions" : "Show captions"}
-                        </button>
+                      {subtitles.length > 0 ? (
+                        <>
+                          <div className="mb-2 px-2 text-xs text-secondary">Subtitles</div>
+                          <div className="mb-2 max-h-40 overflow-y-auto">
+                            {[undefined, ...subtitles].map((option) => (
+                              <button
+                                key={option?.key ?? "off"}
+                                onClick={() => changeSubtitle(option)}
+                                aria-pressed={option?.key === selectedSubtitle?.key}
+                                className={`block w-full rounded px-2 py-1 text-left hover:bg-card ${option?.key === selectedSubtitle?.key ? "bg-card text-accent" : ""}`}
+                              >
+                                {option?.label ?? "Off"}
+                              </button>
+                            ))}
+                          </div>
+                        </>
                       ) : null}
                       {hasFaceDetections ? (
                         <button
@@ -2956,13 +3166,15 @@ export function VideoPlayer({
             </div>
             <div className="relative hidden md:block">
               <button
+                aria-haspopup="menu"
+                aria-expanded={showSpeed}
                 onClick={() => setShowSpeed(!showSpeed)}
                 className={`hover:text-accent p-1 text-xs font-medium flex items-center gap-1 ${rate !== 1 ? "text-accent" : ""}`}
               >
                 {rate}x
               </button>
               {showSpeed && (
-                <div className="absolute bottom-full right-0 mb-2 bg-surface border border-border rounded shadow-lg py-1 z-10">
+                <PlaybackMenu label="Playback speed" onClose={() => setShowSpeed(false)}>
                   {PLAYBACK_RATES.map((playbackRate) => (
                     <button
                       key={playbackRate}
@@ -2972,7 +3184,7 @@ export function VideoPlayer({
                       {playbackRate}x
                     </button>
                   ))}
-                </div>
+                </PlaybackMenu>
               )}
             </div>
 
@@ -2993,6 +3205,8 @@ export function VideoPlayer({
             {(availableQualities.length > 0 || selectedQuality !== "Direct") && (
               <div className="relative hidden md:block">
                 <button
+                  aria-haspopup="menu"
+                  aria-expanded={showQuality}
                   onClick={() => setShowQuality(!showQuality)}
                   className={`hover:text-accent p-1 text-xs font-medium ${selectedQuality !== "Direct" ? "text-accent" : ""}`}
                   title="Video quality"
@@ -3000,7 +3214,7 @@ export function VideoPlayer({
                   {selectedQuality === "Direct" ? "Direct" : selectedQuality}
                 </button>
                 {showQuality && (
-                  <div className="absolute bottom-full right-0 mb-2 bg-surface border border-border rounded shadow-lg py-1 z-10">
+                  <PlaybackMenu label="Video quality" onClose={() => setShowQuality(false)}>
                     <button
                       onClick={() => changeQuality("Direct")}
                       className={`block w-full text-left px-4 py-1 text-sm hover:bg-card ${selectedQuality === "Direct" ? "text-accent" : "text-white"}`}
@@ -3016,7 +3230,36 @@ export function VideoPlayer({
                         {quality}
                       </button>
                     ))}
-                  </div>
+                  </PlaybackMenu>
+                )}
+              </div>
+            )}
+
+            {audioTrack != null && (
+              <div className="relative hidden md:block">
+                <button
+                  onClick={() => setShowAudioTracks(!showAudioTracks)}
+                  className={`flex p-1 hover:text-accent ${chosenAudioTrack != null ? "text-accent" : ""}`}
+                  title={`Audio track: ${audioTrackNames[audioTrack]}`}
+                  aria-label="Audio track"
+                  aria-haspopup="menu"
+                  aria-expanded={showAudioTracks}
+                >
+                  <AudioLines className="h-4 w-4" />
+                </button>
+                {showAudioTracks && (
+                  <PlaybackMenu label="Audio tracks" onClose={() => setShowAudioTracks(false)}>
+                    {audioTrackNames.map((name, index) => (
+                      <button
+                        key={index}
+                        onClick={() => changeAudioTrack(index)}
+                        aria-pressed={index === audioTrack}
+                        className={`block w-full whitespace-nowrap px-4 py-1 text-left text-sm hover:bg-card ${index === audioTrack ? "text-accent" : "text-white"}`}
+                      >
+                        {name}
+                      </button>
+                    ))}
+                  </PlaybackMenu>
                 )}
               </div>
             )}
@@ -3039,14 +3282,33 @@ export function VideoPlayer({
               </button>
             ) : null}
 
-            {captions && captions.length > 0 && (
-              <button
-                onClick={() => setShowCaptions((prev) => !prev)}
-                className={`hidden hover:text-accent p-1 md:inline-flex ${showCaptions ? "text-accent" : ""}`}
-                title={showCaptions ? "Hide captions" : "Show captions"}
-              >
-                <Subtitles className="w-4 h-4" />
-              </button>
+            {subtitles.length > 0 && (
+              <div className="relative hidden md:block">
+                <button
+                  onClick={() => setShowSubtitleMenu(!showSubtitleMenu)}
+                  className={`flex p-1 hover:text-accent ${selectedSubtitle ? "text-accent" : ""}`}
+                  title={`Subtitles: ${selectedSubtitle?.label ?? "Off"}`}
+                  aria-label="Subtitles"
+                  aria-haspopup="menu"
+                  aria-expanded={showSubtitleMenu}
+                >
+                  <Subtitles className="h-4 w-4" />
+                </button>
+                {showSubtitleMenu && (
+                  <PlaybackMenu label="Subtitles" onClose={() => setShowSubtitleMenu(false)}>
+                    {[undefined, ...subtitles].map((option) => (
+                      <button
+                        key={option?.key ?? "off"}
+                        onClick={() => changeSubtitle(option)}
+                        aria-pressed={option?.key === selectedSubtitle?.key}
+                        className={`block w-full whitespace-nowrap px-4 py-1 text-left text-sm hover:bg-card ${option?.key === selectedSubtitle?.key ? "text-accent" : "text-white"}`}
+                      >
+                        {option?.label ?? "Off"}
+                      </button>
+                    ))}
+                  </PlaybackMenu>
+                )}
+              </div>
             )}
 
             {hasFaceDetections ? (
@@ -3135,31 +3397,6 @@ export function VideoPlayer({
       )}
     </div>
   );
-}
-
-function detectionColor(className: string) {
-  const normalized = className.trim().toLowerCase();
-  if (normalized === "face") return "#22c55e";
-  if (normalized === "person" || normalized === "body") return "#38bdf8";
-  if (normalized === "hand") return "#f59e0b";
-  if (normalized === "text") return "#a855f7";
-
-  let hash = 0;
-  for (let index = 0; index < normalized.length; index += 1) {
-    hash = (hash << 5) - hash + normalized.charCodeAt(index);
-    hash |= 0;
-  }
-
-  const hue = Math.abs(hash) % 360;
-  return `hsl(${hue} 80% 55%)`;
-}
-
-function isFaceDetection(detection: Detection) {
-  return (detection.refKind ?? detection.class ?? "").toLowerCase() === "face";
-}
-
-function isLinkedFaceDetection(detection: Detection) {
-  return isFaceDetection(detection) && detection.refKind?.toLowerCase() === "face" && detection.refId != null;
 }
 
 function getPayloadValue(payload: unknown, key: string): unknown {
@@ -3421,14 +3658,25 @@ function interpolateDetection(detections: Detection[], currentTime: number): Det
   return last;
 }
 
-function formatDetectionBadge(detection: Detection, faceLabelsById?: Map<number, FaceOverlayInfo>) {
-  const confidence = Math.round(detection.score * 100);
-  const face = detection.refId != null && isFaceDetection(detection) ? faceLabelsById?.get(detection.refId) : undefined;
-  const faceName = face?.displayName?.trim() || face?.performerName?.trim();
-  if (faceName) {
-    return `${detection.class} ${confidence}% · ${faceName}`;
-  }
-
-  const refText = detection.refKind && detection.refId != null ? ` · ${detection.refKind} #${detection.refId}` : "";
-  return `${detection.class} ${confidence}%${refText}`;
+function PlaybackMenu({ label, onClose, children }: { label: string; onClose: () => void; children: React.ReactNode }) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  useOverlayFocus(true, panelRef, onClose, "menu");
+  return (
+    <div
+      ref={panelRef}
+      role="menu"
+      aria-label={label}
+      tabIndex={-1}
+      onBlur={(event) => {
+        if (
+          !event.currentTarget.contains(event.relatedTarget) &&
+          event.relatedTarget !== event.currentTarget.previousElementSibling
+        )
+          onClose();
+      }}
+      className="absolute bottom-full right-0 z-10 mb-2 max-h-60 max-w-xs overflow-y-auto rounded border border-border bg-surface py-1 shadow-lg"
+    >
+      {children}
+    </div>
+  );
 }

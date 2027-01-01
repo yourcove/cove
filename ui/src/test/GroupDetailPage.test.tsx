@@ -82,6 +82,7 @@ vi.mock("../pages/GroupEditModal", () => ({
 
 vi.mock("../router/RouteRegistry", () => ({
   ExtensionSlot: () => null,
+  useHasExtensionSlot: () => false,
 }));
 
 vi.mock("../components/EntityCards", () => ({

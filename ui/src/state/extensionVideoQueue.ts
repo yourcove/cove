@@ -85,7 +85,7 @@ export function useExtensionVideoQueue(): VideoQueueHandle | null {
     defaultAutoplayRef.current = defaultAutoplay;
   }, [defaultAutoplay]);
 
-  const videoIds = context?.queue?.videoIds;
+  const videoIds = context?.queue?.itemIds;
   const source = context?.queue?.source;
   const currentId = context?.currentId ?? null;
   const autoplay = context?.autoplay ?? false;

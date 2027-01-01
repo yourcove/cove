@@ -33,7 +33,7 @@
         },
         {
           "type": "paragraph",
-          "text": "Choose Play random to open one video from the current results. To change the order of videos already in a queue, use Shuffle queue."
+          "text": "To watch a series in order, sort Videos by Date in ascending order and open the first video. Cove queues the list. To watch in random order, sort by Random instead. Select Shuffle beside the sort to get a new order. The video page shows your position, such as 1/12. Select the position to open the queue, and turn on Auto to start the next video when one ends."
         },
         {
           "type": "paragraph",

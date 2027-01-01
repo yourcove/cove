@@ -70,6 +70,21 @@ public sealed class FirstRunAuthenticationApiTests
         var reused = await PostForJsonAsync(browser, "/api/auth/setup-token-redeem", new { token = setupToken, password = ApiTestUsers.Password, username }, HttpStatusCode.Gone, TestContext.Current.CancellationToken);
         reused.GetProperty("code").GetString().Should().Be("TOKEN_EXPIRED");
 
+        // The only owner with a password cannot lose the Owner role.
+        using var ownerSession = new HttpClient { BaseAddress = server.BaseAddress };
+        ownerSession.DefaultRequestHeaders.Authorization = new("Bearer", login.GetProperty("token").GetString());
+        var ownerId = login.GetProperty("user").GetProperty("id").GetInt32();
+        var lastOwner = await PostForJsonAsync(ownerSession, $"/api/users/{ownerId}/roles", new { roles = Array.Empty<string>() }, HttpStatusCode.Conflict, TestContext.Current.CancellationToken);
+        lastOwner.GetProperty("code").GetString().Should().Be("LAST_OWNER");
+
+        // A later setup token resets the owner's password, which ends the sessions from before.
+        var resetToken = await server.DbUser.CreateSetupTokenAsync(TestContext.Current.CancellationToken);
+        await PostForJsonAsync(browser, "/api/auth/setup-token-redeem", new { token = resetToken, password = "Replaced password 456!" }, HttpStatusCode.OK, TestContext.Current.CancellationToken);
+        using var oldSession = new HttpClient { BaseAddress = server.BaseAddress };
+        oldSession.DefaultRequestHeaders.Authorization = new("Bearer", login.GetProperty("token").GetString());
+        using var afterReset = await oldSession.GetAsync("/api/users", TestContext.Current.CancellationToken);
+        afterReset.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
         var after = await GetBootstrapStatusAsync(browser, TestContext.Current.CancellationToken);
         after.GetProperty("ownerExists").GetBoolean().Should().BeTrue();
         after.GetProperty("hasSetupToken").GetBoolean().Should().BeFalse();
@@ -196,15 +211,19 @@ public sealed class FirstRunAuthenticationApiTests
         login.GetProperty("user").GetProperty("id").GetInt32().Should().Be(unclaimed.Id);
     }
 
-    [Fact]
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     [CoversEndpoint("GET", "/api/auth/bootstrap-status")]
-    public async Task GivenAuthenticationOff_WhenARequestArrivesFromOutside_ThenAuthenticationIsTurnedOnAndTheOwnerStaysUnclaimed()
+    public async Task GivenAuthenticationOff_WhenARequestArrivesFromOutside_ThenAuthenticationIsTurnedOnAndTheOwnerStaysUnclaimed(bool claimsToBeLocal)
     {
         var ct = TestContext.Current.CancellationToken;
         await using var server = await CoveApiServer.StartAsync(
             new Dictionary<string, string> { ["COVE__Auth__Enabled"] = "false" }, ct);
         using var local = new HttpClient { BaseAddress = server.BaseAddress };
         using var outside = CreateOutsideClient(server.BaseAddress);
+        if (claimsToBeLocal)
+            outside.DefaultRequestHeaders.Add("X-Real-IP", "127.0.0.1");
         var ownerId = int.Parse((await GetJsonAsync(local, "/api/auth/me", ct)).GetProperty("user").GetProperty("id").GetString()!);
 
         using (var tripped = await outside.GetAsync("/api/auth/bootstrap-status", ct))

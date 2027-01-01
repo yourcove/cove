@@ -1,3 +1,4 @@
+import { displayTimestampDays, expandTimestampDays, timestampInputValue, timestampChip } from "./timestampFilter";
 import { useMemo } from "react";
 import { Plus, X } from "lucide-react";
 import type {
@@ -275,6 +276,8 @@ export function createCustomFieldFilterSection(definitions: CustomFieldQueryDefi
     return { ...criterion, type: definition.type, jsonPath: definition.jsonPath, modifier };
   };
 
+  const displayCriterion = (item: CustomFieldCriterion) =>
+    item.type === "timestamp" ? { ...item, ...displayTimestampDays(item) } : item;
   return {
     id: CUSTOM_FIELD_FILTER_SECTION_ID,
     label: "Custom Fields",
@@ -283,11 +286,15 @@ export function createCustomFieldFilterSection(definitions: CustomFieldQueryDefi
     isActive: (value) => normalizeCustomFieldCriteria(value).map(normalizeCriterion).some(isCustomFieldCriterionActive),
     shouldKeepDraft: (value) => normalizeCustomFieldCriteria(value).some((criterion) => Boolean(criterion.key)),
     sanitize: (value) =>
-      normalizeCustomFieldCriteria(value).map(normalizeCriterion).filter(isCustomFieldCriterionActive),
+      normalizeCustomFieldCriteria(value)
+        .map(normalizeCriterion)
+        .filter(isCustomFieldCriterionActive)
+        .map((item) => (item.type === "timestamp" ? { ...item, ...expandTimestampDays(item) } : item)),
     summarize: (value) => {
       const activeCriteria = normalizeCustomFieldCriteria(value)
         .map(normalizeCriterion)
-        .filter(isCustomFieldCriterionActive);
+        .filter(isCustomFieldCriterionActive)
+        .map((item) => (item.type === "timestamp" ? { ...item, ...timestampChip(item) } : item));
       if (activeCriteria.length === 0) return "";
       return activeCriteria
         .map((criterion) => {
@@ -309,7 +316,7 @@ export function createCustomFieldFilterSection(definitions: CustomFieldQueryDefi
     renderEditor: (value, onChange) => (
       <CustomFieldCriteriaEditor
         definitions={definitions}
-        value={normalizeCustomFieldCriteria(value)}
+        value={normalizeCustomFieldCriteria(value).map(normalizeCriterion).map(displayCriterion)}
         onChange={onChange}
       />
     ),
@@ -594,10 +601,11 @@ function CustomFieldValueInput({
       {definition.type === "date" || definition.type === "timestamp" ? (
         <IsoDateInput
           allowRelative
+          dateFirst={definition.type === "timestamp"}
           pickerType={definition.type === "timestamp" ? "datetime-local" : "date"}
           disabled={disabled}
           value={value}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) => onChange(timestampInputValue(event.target))}
           className={className}
         />
       ) : (

@@ -21,6 +21,18 @@ Treat write access as authority over the mounted source tree. Keep source media 
 
 Adding a path makes it eligible for future scans. Moving, renaming, or removing a configured root can make stored file paths unavailable until the filesystem and configuration agree again. A scan reconciles what Cove can currently observe; it is not a filesystem migration tool.
 
+## Offline folders
+
+Cove treats a library path as offline while the folder is missing, empty, or not readable. Cove applies the same rule to each folder directly inside a library path. This protects a library path that holds one mount point for each drive.
+
+While a folder is offline, the Clean task and File Health keep its records. File Health shows one **Library folder offline** issue for the folder instead of one issue for each record. The issue closes after the folder is readable and the missing-files check runs again.
+
+Cove cannot tell a disconnected drive from a folder that you deleted. If you deleted or emptied a folder directly inside a library path, select **Folder was removed** on its issue. This action deletes the library records of the files that were in the folder.
+
+Select **May be offline** on a library path to hide these issues for the path and for the folders directly inside it. Clear the option to see the issues again.
+
+Cove does not detect a disconnected drive that is mounted deeper inside a library path. Add such a drive as a library path of its own.
+
 ## Related reference
 
 - [Library](../library/)

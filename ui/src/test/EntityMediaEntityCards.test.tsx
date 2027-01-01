@@ -1,4 +1,6 @@
 import { faces } from "../api/client";
+import userEvent from "@testing-library/user-event";
+import { focusResults } from "../keyboard/resultNavigation";
 import { fireEvent, render as renderWithoutProviders, screen, type RenderOptions } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement, ReactNode } from "react";
@@ -418,8 +420,11 @@ describe("entity card host boundaries", () => {
     expect(screen.getByRole("button", { name: "Deselect item" })).toBeInTheDocument();
   });
 
-  it("keeps ImageTile preview clicks host-owned around replacement media", () => {
+  it("keeps thumbnail clicks, image links and selection separate around replacement media", async () => {
+    const user = userEvent.setup();
     const onPreview = vi.fn();
+    const onDetails = vi.fn();
+    const onSelect = vi.fn();
     const { container } = render(
       <ImageTile
         image={
@@ -439,6 +444,9 @@ describe("entity card host boundaries", () => {
           } as any
         }
         onClick={vi.fn()}
+        onDetails={onDetails}
+        selected={false}
+        onSelect={onSelect}
         onPreview={onPreview}
       />,
     );
@@ -446,11 +454,79 @@ describe("entity card host boundaries", () => {
     fireEvent.click(container.querySelector(".card-media")!);
 
     expect(onPreview).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("link", { name: "Sample Image" })).toHaveAttribute("href", "/image/3");
+    const link = screen.getByRole("link", { name: "Sample Image" });
+    expect(link).toHaveAttribute("href", "/image/3");
+    await user.tab();
+    expect(link).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(onDetails).toHaveBeenCalledOnce();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Select item" })).toHaveFocus();
+    await user.keyboard("{Shift>}{Enter}{/Shift}");
+    expect(onSelect).toHaveBeenCalledOnce();
+    expect(onPreview).toHaveBeenCalledOnce();
+    expect(onDetails).toHaveBeenCalledOnce();
   });
 });
 
 describe("entity list media contexts", () => {
+  it.each(["grid", "list", "wall", "feed", "feed title"] as const)(
+    "opens image details with Enter and the same image in the lightbox with Shift+Enter in %s",
+    async (target) => {
+      const user = userEvent.setup();
+      const onNavigate = vi.fn();
+      const onImagePreview = vi.fn();
+      const items = [31, 42].map((id) => ({
+        id,
+        title: "Image " + id,
+        organized: false,
+        urls: [],
+        tags: [],
+        performers: [],
+        galleryCount: 0,
+        galleryIds: [],
+        galleries: [],
+        files: [],
+        createdAt: "",
+        updatedAt: "",
+      }));
+      const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+      client.setQueryData(["engagement", "image", "batch", [31, 42]], []);
+      const { container } = render(
+        <QueryClientProvider client={client}>
+          <RelatedEntityListView
+            entityType="images"
+            items={items}
+            displayMode={target === "feed title" ? "feed" : target}
+            infinitePageSize={false}
+            onNavigate={onNavigate}
+            onImagePreview={onImagePreview}
+          />
+        </QueryClientProvider>,
+      );
+      if (target === "feed title") screen.getByRole("button", { name: "Image 42" }).focus();
+      else focusResults(container, container.querySelectorAll<HTMLElement>("[data-result-item]")[1]);
+      await user.keyboard("{Enter}");
+      expect(onNavigate).toHaveBeenCalledWith({ page: "image", id: 42 });
+      expect(onImagePreview).not.toHaveBeenCalled();
+      await user.keyboard("{Shift>}{Enter}{/Shift}");
+      expect(onNavigate).toHaveBeenCalledOnce();
+      expect(onImagePreview).toHaveBeenCalledOnce();
+      expect(onImagePreview).toHaveBeenCalledWith(items[1], 1);
+      expect(document.activeElement).toHaveAttribute("aria-keyshortcuts", "Shift+Enter");
+      for (const extra of [
+        { repeat: true },
+        { isComposing: true },
+        { ctrlKey: true },
+        { metaKey: true },
+        { altKey: true },
+      ]) {
+        fireEvent.keyDown(document.activeElement!, { key: "Enter", shiftKey: true, ...extra });
+      }
+      expect(onImagePreview).toHaveBeenCalledOnce();
+    },
+  );
+
   it("uses the embedded zoom level to size wall columns", () => {
     vi.stubGlobal("innerWidth", 1440);
     const items = Array.from({ length: 8 }, (_, index) => ({
@@ -692,4 +768,55 @@ describe("face source links", () => {
       }
     },
   );
+});
+
+describe("entity card names", () => {
+  it.each([
+    ["gallery", <GalleryTile key="card" gallery={gallery as never} onClick={vi.fn()} />, "Sample Gallery"],
+    ["group", <GroupTile key="card" group={group as never} onClick={vi.fn()} />, "Sample Group"],
+    ["studio", <StudioTile key="card" studio={studio as never} onClick={vi.fn()} />, "Sample Studio"],
+  ])("gives the %s name a tooltip with its full text", (_type, card, name) => {
+    render(card);
+    expect(screen.getByText(name)).toHaveAttribute("title", name);
+  });
+});
+
+describe("FaceTile name", () => {
+  const face = {
+    id: 2,
+    label: "Sample Face",
+    ignored: false,
+    detectionCount: 1,
+    videoCount: 0,
+    imageCount: 0,
+    createdAt: "2026-07-11T00:00:00Z",
+    updatedAt: "2026-07-11T00:00:00Z",
+    appearanceCount: 1,
+    frameSampleCount: 1,
+  };
+
+  it("shows the name and update date by default", () => {
+    render(<FaceTile face={face} onClick={vi.fn()} />);
+    expect(screen.getByRole("heading", { name: "Sample Face" })).toBeInTheDocument();
+    expect(screen.getByText(/^Updated /)).toBeInTheDocument();
+  });
+
+  it("leaves both out with hideName but keeps the children and the link's name", () => {
+    render(
+      <FaceTile face={face} onClick={vi.fn()} hideName>
+        <span>Card details</span>
+      </FaceTile>,
+    );
+    expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Updated /)).not.toBeInTheDocument();
+    expect(screen.getAllByText("Card details")).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "Open face Sample Face" })).toBeInTheDocument();
+  });
+
+  it("marks only linked faces with hideName", () => {
+    const { container, rerender } = render(<FaceTile face={face} onClick={vi.fn()} hideName />);
+    expect(container.querySelector(".card-body")).not.toHaveClass("border-t-emerald-500/50");
+    rerender(<FaceTile face={{ ...face, performerId: 4, performerName: "Sample" }} onClick={vi.fn()} hideName />);
+    expect(container.querySelector(".card-body")).toHaveClass("border-t-emerald-500/50");
+  });
 });

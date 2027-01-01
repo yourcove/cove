@@ -1,55 +1,27 @@
-// Single source of truth for the changelog is /CHANGELOG.md at the repo root.
-// The Vite "cove-changelog" plugin reads that file and exposes it here as a raw
-// string, so the About page and the markdown file never drift. To add a release,
-// edit CHANGELOG.md only.
-import changelogRaw from "virtual:changelog-raw";
+import { parseDraft, releaseHistory } from "./releaseFormat";
+const articles = import.meta.glob<string>("../../../docs/releases/*.md", {
+  eager: true,
+  query: "?raw",
+  import: "default",
+});
+const {
+  "../../../docs/releases/archive.md": archive,
+  "../../../docs/releases/next.md": rawDraft,
+  ...published
+} = articles;
+export const releases = releaseHistory(Object.values(published), archive);
 
-export interface ChangelogEntry {
-  /** Semantic version without a leading "v", e.g. "0.0.35". */
-  version: string;
-  /** Release date as written in the changelog heading, e.g. "2026-06-06". */
-  date: string;
-  /** Optional short summary line shown under the version heading. */
-  summary?: string;
-  /** Notable changes for this version. */
-  highlights: string[];
+// ASP.NET's SPA fallback treats dotted final path segments as files.
+export function releaseUrl(version: string) {
+  return "/releases?" + new URLSearchParams({ version });
 }
 
-// Matches headings like "## [0.0.35] - 2026-06-06" or "## 0.0.35 - 2026-06-06",
-// including semver prerelease suffixes such as "0.0.35-beta.1".
-const HEADING_RE = /^##\s+\[?v?([0-9]+(?:\.[0-9]+){1,3}(?:[-+][0-9A-Za-z.-]+)?)\]?\s*(?:-\s*(.+))?$/;
+const draft = rawDraft === undefined ? undefined : parseDraft(rawDraft);
 
-function parseChangelog(markdown: string): ChangelogEntry[] {
-  const entries: ChangelogEntry[] = [];
-  let current: ChangelogEntry | null = null;
-
-  for (const rawLine of markdown.split(/\r?\n/)) {
-    const line = rawLine.trim();
-
-    const heading = HEADING_RE.exec(line);
-    if (heading) {
-      if (current) entries.push(current);
-      current = { version: heading[1], date: (heading[2] ?? "").trim(), highlights: [] };
-      continue;
-    }
-
-    if (!current || line === "") continue;
-
-    if (line.startsWith("- ") || line.startsWith("* ")) {
-      current.highlights.push(line.slice(2).trim());
-    } else if (!current.summary && !line.startsWith("#")) {
-      current.summary = line;
-    }
-  }
-
-  if (current) entries.push(current);
-  return entries;
+// Both local builds and nightly.yml use the next patch number with a -dev.N suffix.
+export function visibleReleases(build?: string, preview = draft) {
+  return preview && build && /^\d+\.\d+\.\d+-dev\.\d+$/.test(build) ? [preview, ...releases] : releases;
 }
-
-// Newest first (matches the top-to-bottom order in CHANGELOG.md).
-export const CHANGELOG: ChangelogEntry[] = parseChangelog(changelogRaw);
-
-/** The most recent N changelog entries (defaults to 3). */
-export function recentChangelog(count = 3): ChangelogEntry[] {
-  return CHANGELOG.slice(0, count);
+export function releaseTitle(version: string) {
+  return version === "next" ? "Upcoming release" : "Cove " + version;
 }

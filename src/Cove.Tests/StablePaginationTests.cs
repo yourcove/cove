@@ -293,6 +293,8 @@ public class StablePaginationTests(StablePaginationTests.SeededDatabases seeded)
         {
             "audios" => Extract(await new AudiosController(context, null!, null!, null!, null!, null).FindPost(new FilteredQueryRequest<AudioFilter> { FindFilter = filter }, TestContext.Current.CancellationToken), item => item.Id),
             "texts" => Extract(await new TextsController(context, null!, null!, null!, null!, null!, null).FindPost(new FilteredQueryRequest<TextDocumentFilter> { FindFilter = filter }, TestContext.Current.CancellationToken), item => item.Id),
+            // The endpoint offers this sort only to users who may review faces, so ask the repository.
+            "faces" when filter.Sort == "suspicious_count" => Project(await new FaceRepository(context).FindAsync(null, filter, TestContext.Current.CancellationToken)),
             "faces" => await QueryFaceIdsAsync(context, filter),
             "segments" => await QuerySegmentIdsAsync(context, filter),
             "videos" => Project(await new VideoRepository(context).FindAsync(null, filter, TestContext.Current.CancellationToken)),

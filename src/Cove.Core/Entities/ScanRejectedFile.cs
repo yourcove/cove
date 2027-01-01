@@ -2,8 +2,8 @@ namespace Cove.Core.Entities;
 
 /// <summary>
 /// A file the scan refused to import, with the size and modified time it had then. A later scan leaves the file alone
-/// while both still match instead of validating it again, and tries it again as soon as either changes. The row goes
-/// when the file validates or is gone from a directory a scan lists in full.
+/// while both still match instead of validating it again, and tries it again as soon as either changes or a later version
+/// of Cove accepts its container. The row goes when the file validates or is gone from a directory a scan lists in full.
 /// </summary>
 public sealed class ScanRejectedFile
 {

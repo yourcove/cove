@@ -148,7 +148,7 @@ export function VideoQueue({ videos: initialVideos, initialIndex = 0, onClose }:
             <button onClick={onClose} className="p-1.5 text-white/70 hover:text-white rounded hover:bg-white/10">
               <X size={18} />
             </button>
-            <span className="text-white text-sm font-medium truncate">
+            <span className="text-white text-sm font-medium truncate" title={current.title || "Untitled"}>
               {current.title || "Untitled"}{" "}
               <span className="text-white/50">
                 ({currentIndex + 1}/{queue.length})
@@ -257,7 +257,9 @@ export function VideoQueue({ videos: initialVideos, initialIndex = 0, onClose }:
 
                 {/* Info */}
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs text-foreground truncate">{video.title || "Untitled"}</p>
+                  <p className="text-xs text-foreground truncate" title={video.title || "Untitled"}>
+                    {video.title || "Untitled"}
+                  </p>
                   <p className="text-[10px] text-muted">{formatQueueDuration(video.duration)}</p>
                 </div>
 

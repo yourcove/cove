@@ -1306,6 +1306,8 @@ function SegmentPlaybackPanel({
               streamUrl={videos.streamUrl(segment.hostId)}
               posterUrl={videos.screenshotUrl(segment.hostId, segment.updatedAt)}
               format={file.format}
+              audioTracks={file.probe?.audioTracks}
+              subtitleTracks={file.probe?.subtitleTracks}
               duration={file.duration}
               resumeTime={segment.startSec}
               videoId={segment.hostId}

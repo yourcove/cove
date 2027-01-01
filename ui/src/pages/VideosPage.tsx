@@ -1,9 +1,9 @@
-import { toolbarActionClass } from "../components/listToolbarStyles";
 import { VideoCreateModal } from "../components/VideoCreateModal";
 import { useEntityTags } from "../hooks/useEntityTags";
 import { useMemo, useState, useCallback, useEffect, useRef, useSyncExternalStore, lazy, Suspense } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { entityEngagement, entityImages, videos } from "../api/client";
+import { useEntityEngagement } from "../hooks/useEntityEngagement";
+import { useQuery } from "@tanstack/react-query";
+import { entityImages, videos } from "../api/client";
 import type {
   BoolCriterion,
   EntityEngagement,
@@ -21,6 +21,7 @@ import { useSettledListKey } from "../hooks/useSettledListKey";
 import { useVisualSimilarityApi } from "../hooks/useVisualSimilarityApi";
 import { RELEVANCE_SORT_VALUE } from "../utils/relevanceSort";
 import { VideoTagger } from "../components/VideoTagger";
+import { ResearchPanel } from "../components/ResearchPanel";
 import {
   toggleOptionsFromEvent,
   useMultiSelect,
@@ -33,21 +34,7 @@ import { formatDuration } from "../components/shared";
 import { VIDEO_CRITERIA } from "../components/filterCriteriaCatalogs";
 import type { CriterionDefinition } from "../components/filterCriteriaTypes";
 import { FILTER_EXPRESSION_STATE_KEY } from "../utils/filterExpressionTree";
-import {
-  Film,
-  Eye,
-  Loader2,
-  Play,
-  Pause,
-  Layers,
-  Maximize2,
-  Minimize2,
-  Volume2,
-  VolumeX,
-  ThumbsUp,
-  Heart,
-} from "lucide-react";
-import { useVideoQueue } from "../state/VideoQueueContext";
+import { Film, Eye, Play, Pause, Layers, Maximize2, Minimize2, Volume2, VolumeX, ThumbsUp, Heart } from "lucide-react";
 import { VideoSelectionActions } from "../components/VideoSelectionActions";
 import { VideoCard } from "../components/EntityCards";
 import { CardSelectionToggle, RouteCardLinkOverlay } from "../components/RouteCardLinkOverlay";
@@ -56,7 +43,7 @@ import { canReadEntity, canWriteEntity } from "../auth/visibility";
 import { VIDEO_SORT_OPTIONS } from "../components/videoSortOptions";
 import { useWallColumns } from "../hooks/useWallColumns";
 import { useAppConfig } from "../state/AppConfigContext";
-import { reshuffleRandomSort, withSeededRandomSort } from "../utils/seededRandomSort";
+import { withSeededRandomSort } from "../utils/seededRandomSort";
 import { WallMediaCard, type WallMediaVideoControlsState } from "../components/WallMediaCard";
 import {
   FeedActionPill,
@@ -70,14 +57,13 @@ import {
   getFeedMediaStyle,
 } from "../components/FeedCardFrame";
 import { NarrativeText } from "../components/NarrativeText";
-import { BookmarkButton } from "../components/BookmarkButton";
+import { CardBookmarkButton } from "../components/CardBookmarkButton";
 import { VirtualizedInfiniteList } from "../components/VirtualizedInfiniteList";
 import { VirtualizedEntityGrid, VirtualizedWallColumns } from "../components/VirtualizedEntityLayouts";
 import { VideoListTable } from "../components/VideoListTable";
 import { VideoListColumnPicker } from "../components/VideoListColumnPicker";
 import {
   getVideoDisplayDuration,
-  getVideoListTitle,
   getVideoPrimaryFile,
   hasVideoListColumnWidths,
   isDefaultVideoListColumns,
@@ -99,6 +85,9 @@ import { listKey, type VrListSource } from "../vr/vrListRegistry";
 import { LoadedImage } from "../components/LoadedImage";
 import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
 
+const IdentifyDialog = lazy(() =>
+  import("../components/IdentifyDialog").then((module) => ({ default: module.IdentifyDialog })),
+);
 const VideoDownloadDialog = lazy(() =>
   import("../components/VideoDownloadDialog").then((module) => ({ default: module.VideoDownloadDialog })),
 );
@@ -173,7 +162,7 @@ export function VideosPage({ onNavigate }: Props) {
       objectFilter: savedFilter?.objectFilter ?? {},
       displayMode: resolveSavedDisplayMode(
         savedFilter?.uiOptions,
-        ["grid", "list", "wall", "tagger", "feed", "vertical"] as const,
+        ["grid", "list", "wall", "research", "tagger", "feed", "vertical"] as const,
         "grid",
       ) as DisplayMode,
       listColumns: resolveVideoListColumns(savedFilter?.uiOptions),
@@ -204,7 +193,7 @@ export function VideosPage({ onNavigate }: Props) {
       defaultFilter: defaultState.filter,
       defaultObjectFilter: defaultState.objectFilter,
       defaultDisplayMode: defaultState.displayMode,
-      allowedDisplayModes: ["grid", "list", "wall", "tagger", "feed", "vertical"] as const,
+      allowedDisplayModes: ["grid", "list", "wall", "research", "tagger", "feed", "vertical"] as const,
       defaultSearchMode: "text",
       allowedSearchModes: visualSimilarityAvailable ? ["text", "visual"] : ["text"],
       allowInfinitePageSize: true,
@@ -230,7 +219,6 @@ export function VideosPage({ onNavigate }: Props) {
     perPage: defaultState.filter.perPage,
   });
   const [downloadTarget, setDownloadTarget] = useState<Video | "new" | null>(null);
-  const { setQueue } = useVideoQueue();
   const { hasPermission, user } = useAuth();
   const { config } = useAppConfig();
   const canWriteVideo = canWriteEntity("video", hasPermission);
@@ -240,7 +228,6 @@ export function VideosPage({ onNavigate }: Props) {
   const defaultFeedVideoSound = feedVideoSound && !isMobileViewer;
   const feedVideoStartPercent = config?.ui.feedVideoStartPercent ?? 0;
   const feedVideoStartMinDuration = config?.ui.feedVideoStartMinDuration ?? 0;
-  const continuePlaylistDefault = config?.ui.continuePlaylistDefault ?? false;
   const infiniteOnlyDisplayMode = displayMode === "feed" || displayMode === "vertical";
   const verticalItemHeight = verticalFullscreen
     ? typeof window !== "undefined"
@@ -487,6 +474,12 @@ export function VideosPage({ onNavigate }: Props) {
         Object.keys(objectFilter).length === 0
       ) {
         setObjectFilter({ [VERTICAL_PORTRAIT_FILTER_KEY]: { value: "portrait" } });
+      }
+
+      // Research works through its bins a page at a time.
+      if (mode === "research" && filter.perPage === 0) {
+        setFilter({ ...filter, page: 1, perPage: lastPagedFilterRef.current.perPage || 40 });
+        return;
       }
 
       if (requiresInfinite && filter.perPage !== 0) {
@@ -789,6 +782,8 @@ export function VideosPage({ onNavigate }: Props) {
         ? unifiedIsPlaceholder
         : pageIsPlaceholder,
   );
+  // The list as Research counts and researches it: its filters and search, whatever page is open.
+  const researchList = { findFilter: { q: filter.q }, objectFilter: backendObjectFilter, filterExpression };
   const selecting = selectedIds.size > 0;
   const selectedIdList = useMemo(() => [...selectedIds].map(Number).sort((left, right) => left - right), [selectedIds]);
   const { data: selectedAggregate, isLoading: selectedAggregateLoading } = useQuery({
@@ -823,47 +818,6 @@ export function VideosPage({ onNavigate }: Props) {
     infinitePageSize,
     queryPage: queryVideoQueuePage,
     onNavigate,
-  });
-
-  const playRandomMutation = useMutation({
-    mutationFn: async () => {
-      const randomFilter = reshuffleRandomSort({ ...filter, page: 1, perPage: 1, sort: "random", direction: "asc" });
-      const result =
-        visualSearchActive && visualSimilarity
-          ? await visualSimilarity.searchVideos({
-              findFilter: randomFilter,
-              objectFilter: hasObjectFilter ? (backendObjectFilter as VideoFilterCriteria) : undefined,
-              filterExpression,
-            })
-          : hasObjectFilter
-            ? await videos.findFiltered({
-                findFilter: randomFilter,
-                objectFilter: backendObjectFilter as VideoFilterCriteria,
-                filterExpression,
-              })
-            : await videos.find(randomFilter);
-      return result.items[0] ?? null;
-    },
-    onSuccess: (video) => {
-      if (!video) {
-        return;
-      }
-
-      setQueue(
-        [video.id],
-        video.id,
-        [
-          {
-            id: video.id,
-            title: getVideoListTitle(video),
-            subtitle: video.studioName || video.date || undefined,
-            imagePath: videos.screenshotUrl(video.id, video.updatedAt),
-          },
-        ],
-        { autoplay: continuePlaylistDefault },
-      );
-      onNavigate({ page: "video", id: video.id });
-    },
   });
 
   const handleSelectAllMatching = useCallback(async () => {
@@ -965,7 +919,7 @@ export function VideosPage({ onNavigate }: Props) {
         multiSortKeys={searchMode === "text" && !includeCompilationGroups ? VIDEO_MULTI_SORT_KEYS : undefined}
         displayMode={displayMode}
         onDisplayModeChange={handleDisplayModeChange}
-        availableDisplayModes={["grid", "list", "wall", "tagger", "feed", "vertical"]}
+        availableDisplayModes={["grid", "list", "wall", "research", "tagger", "feed", "vertical"]}
         allowInfinitePageSize
         infinitePageSizeOnly={infiniteOnlyDisplayMode}
         criteriaDefinitions={VIDEO_FILTER_CRITERIA}
@@ -1024,32 +978,16 @@ export function VideosPage({ onNavigate }: Props) {
         onApplySavedFilterUIOptions={applySavedFilterUIOptions}
         vrListSource={vrListSource}
         onNavigate={onNavigate}
-        renderOperations={() => (
-          <>
-            {displayMode === "list" && (
-              <VideoListColumnPicker
-                columnIds={listColumns}
-                onChange={setListColumns}
-                columnWidths={listColumnWidths}
-                onColumnWidthsChange={setListColumnWidths}
-              />
-            )}
-            <button
-              type="button"
-              onClick={() => playRandomMutation.mutate()}
-              disabled={playRandomMutation.isPending || loading || (totalCount ?? items.length) === 0}
-              className={`${toolbarActionClass} disabled:cursor-not-allowed disabled:opacity-60`}
-              title="Play random"
-              aria-label="Play random"
-            >
-              {playRandomMutation.isPending ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <Play className="size-4" aria-hidden="true" />
-              )}
-            </button>
-          </>
-        )}
+        renderOperations={() =>
+          displayMode === "list" && (
+            <VideoListColumnPicker
+              columnIds={listColumns}
+              onChange={setListColumns}
+              columnWidths={listColumnWidths}
+              onColumnWidthsChange={setListColumnWidths}
+            />
+          )
+        }
         onNew={canWriteVideo ? () => setShowCreate(true) : undefined}
         selectedIds={selectedIds}
         selectionMetadata={
@@ -1084,7 +1022,7 @@ export function VideosPage({ onNavigate }: Props) {
                   setVerticalFullscreenDismissed(false);
                 }
               }}
-              className={`fixed ${verticalFullscreen ? "left-3" : "right-3"} z-[95] rounded-full border border-white/15 bg-black/55 p-2 text-white shadow-lg backdrop-blur transition-colors hover:bg-black/75`}
+              className={`fixed ${verticalFullscreen ? "left-3 mt-10" : "right-3"} z-[95] rounded-full border border-white/15 bg-black/55 p-2 text-white shadow-lg backdrop-blur transition-colors hover:bg-black/75`}
               style={{ top: verticalOverlayTop }}
               aria-label={verticalFullscreen ? "Exit full screen" : "Enter full screen"}
               title={verticalFullscreen ? "Exit full screen" : "Enter full screen"}
@@ -1331,6 +1269,56 @@ export function VideosPage({ onNavigate }: Props) {
             )}
           />
         )}
+        {displayMode === "research" && (
+          <ResearchPanel
+            noun={["video", "videos"]}
+            jobType="identify"
+            items={items}
+            totalCount={totalCount ?? 0}
+            page={filter.page ?? 1}
+            pageSize={filter.perPage ?? 0}
+            onPageChange={(page) => setFilter({ ...filter, page })}
+            listKey={taggerResetKey}
+            ready={videoLoadState.status === "success" || videoLoadState.status === "empty"}
+            objectFilter={objectFilter}
+            onObjectFilterChange={(next) => {
+              setObjectFilter(next);
+              setFilter({ ...filter, page: 1 });
+            }}
+            bins={
+              visualSearchActive
+                ? undefined
+                : {
+                    key: [filter.q, backendObjectFilter, filterExpression],
+                    load: () => videos.matchResultBins(researchList),
+                  }
+            }
+            results={{ key: "match-results", load: videos.getMatchResults, itemId: (result) => result.videoId }}
+            canStart={canWriteVideo && hasPermission("library.identify")}
+            renderDialog={(dialog) => (
+              <Suspense fallback={null}>
+                <IdentifyDialog
+                  open
+                  videoIds={selectedIdList}
+                  list={visualSearchActive ? undefined : researchList}
+                  {...dialog}
+                />
+              </Suspense>
+            )}
+          >
+            {(shownVideos, savedResults) => (
+              <VideoTagger
+                videos={shownVideos}
+                savedResults={savedResults}
+                onNavigate={navigateToVideo}
+                selectedIds={selectedIds}
+                selecting={selecting}
+                onSelect={toggle}
+                resetKey={taggerResetKey}
+              />
+            )}
+          </ResearchPanel>
+        )}
         {displayMode === "tagger" && (
           <VideoTagger
             videos={items}
@@ -1341,7 +1329,7 @@ export function VideosPage({ onNavigate }: Props) {
             resetKey={taggerResetKey}
           />
         )}
-        {listEntries.length === 0 && (
+        {listEntries.length === 0 && displayMode !== "research" && (
           <div className="text-center py-20">
             <Film className="w-16 h-16 mx-auto mb-4 text-muted opacity-50" />
             <p className="text-secondary text-lg">No videos found</p>
@@ -1361,7 +1349,10 @@ export function VideosPage({ onNavigate }: Props) {
 
 function CompilationGroupCard({ group, onNavigate }: { group: Group; onNavigate: (r: any) => void }) {
   return (
-    <div className="entity-card relative flex h-full cursor-pointer flex-col overflow-hidden rounded border border-border bg-card transition-colors hover:border-accent/60 group">
+    <div
+      data-result-item
+      className="entity-card relative flex h-full cursor-pointer flex-col overflow-hidden rounded border border-border bg-card transition-colors hover:border-accent/60 group"
+    >
       <RouteCardLinkOverlay
         route={{ page: "compilation", id: group.id }}
         onClick={() => onNavigate({ page: "compilation", id: group.id })}
@@ -1369,12 +1360,7 @@ function CompilationGroupCard({ group, onNavigate }: { group: Group; onNavigate:
         selectionSafeZone
       />
       <div className="relative flex aspect-video items-center justify-center overflow-hidden bg-surface">
-        <BookmarkButton
-          hostType="group"
-          hostId={group.id}
-          compact
-          className="absolute left-1 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
-        />
+        <CardBookmarkButton hostType="group" hostId={group.id} position="left-1" />
         {group.frontImagePath ? (
           <LoadedImage
             src={group.frontImagePath}
@@ -1393,8 +1379,14 @@ function CompilationGroupCard({ group, onNavigate }: { group: Group; onNavigate:
         </div>
       </div>
       <div className="border-t border-border/50 px-2.5 py-2">
-        <p className="line-clamp-2 text-sm font-semibold text-foreground group-hover:text-accent">{group.name}</p>
-        {group.studioName ? <p className="mt-1 truncate text-xs text-muted">{group.studioName}</p> : null}
+        <p className="line-clamp-2 text-sm font-semibold text-foreground group-hover:text-accent" title={group.name}>
+          {group.name}
+        </p>
+        {group.studioName ? (
+          <p className="mt-1 truncate text-xs text-muted" title={group.studioName}>
+            {group.studioName}
+          </p>
+        ) : null}
       </div>
     </div>
   );
@@ -1486,7 +1478,9 @@ function VideoWallCard({
       />
       {showTitle ? (
         <div className="absolute bottom-0 left-0 right-0 p-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
-          <p className="text-xs text-white font-medium truncate">{title}</p>
+          <p className="text-xs text-white font-medium truncate" title={title}>
+            {title}
+          </p>
         </div>
       ) : null}
       {duration > 0 && (
@@ -1546,16 +1540,11 @@ function VideoFeedCard({
   );
   const visitCount = engagement?.pageVisitCount ?? 0;
   const likeCount = engagement?.likeCount ?? 0;
-  const queryClient = useQueryClient();
-  const ratingMut = useMutation({
-    mutationFn: (value: number | undefined) =>
-      entityEngagement.setRating("video", video.id, { value: value ?? null, aspect: "overall" }),
-    onSuccess: (nextEngagement) => {
-      queryClient.setQueryData(["engagement", "video", video.id], nextEngagement);
-      queryClient.invalidateQueries({ queryKey: ["engagement", "video", "batch"] });
-    },
-  });
-  const ratingValue = ratingMut.data?.rating ?? engagement?.rating;
+  const {
+    rating: ratingValue,
+    setRating,
+    ratingPending,
+  } = useEntityEngagement("video", video.id, { enabled: false, fallbackRating: engagement?.rating });
   const visibleTags = videoTags.slice(0, 4);
   const hiddenTags = videoTags.slice(4);
   const renderVideoControls = (controls: WallMediaVideoControlsState) => (
@@ -1574,14 +1563,7 @@ function VideoFeedCard({
         disabled={selecting}
         selectionSafeZone
       />
-      {!selecting && (
-        <BookmarkButton
-          hostType="video"
-          hostId={video.id}
-          compact
-          className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
-        />
-      )}
+      {!selecting && <CardBookmarkButton hostType="video" hostId={video.id} />}
     </>
   );
 
@@ -1599,12 +1581,7 @@ function VideoFeedCard({
       }
       headerActions={
         <>
-          <FeedInlineRating
-            value={ratingValue}
-            onChange={(value) => ratingMut.mutate(value)}
-            readOnly={!canEngage}
-            pending={ratingMut.isPending}
-          />
+          <FeedInlineRating value={ratingValue} onChange={setRating} readOnly={!canEngage} pending={ratingPending} />
           <FeedActionPill>
             <ThumbsUp className={["h-3.5 w-3.5", likeCount > 0 ? "fill-accent text-accent" : ""].join(" ")} />
             {likeCount}
@@ -1928,14 +1905,7 @@ function VideoVerticalViewerCard({
           disabled={selecting}
           selectionSafeZone
         />
-        {!selecting && (
-          <BookmarkButton
-            hostType="video"
-            hostId={video.id}
-            compact
-            className="absolute left-9 top-1 z-10 border-white/20 bg-black/60 text-white opacity-0 shadow transition-opacity hover:bg-black/80 group-hover:opacity-100 focus:opacity-100"
-          />
-        )}
+        {!selecting && <CardBookmarkButton hostType="video" hostId={video.id} />}
         {duration > 0 ? (
           <span className="absolute right-2 top-12 rounded bg-black/65 px-2 py-0.5 text-xs text-white">
             {formatDuration(duration)}
@@ -1947,7 +1917,9 @@ function VideoVerticalViewerCard({
             {video.date ? <span>{video.date}</span> : null}
             <span>{feedVideoSource === "video" ? "Full video" : "Preview clip"}</span>
           </div>
-          <p className="mt-1 line-clamp-2 text-base font-semibold leading-tight sm:text-lg">{title}</p>
+          <p className="mt-1 line-clamp-2 text-base font-semibold leading-tight sm:text-lg" title={title}>
+            {title}
+          </p>
           <div className="mt-2 flex flex-wrap gap-1.5 text-xs text-white/85">
             {video.performers.slice(0, 3).map((performer) => (
               <span key={performer.id}>@{performer.name}</span>

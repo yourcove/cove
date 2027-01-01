@@ -130,7 +130,9 @@ export function GalleryDetailPage({ id, onNavigate }: Props) {
       hasImageObjectFilter
         ? images.findFiltered({
             findFilter: nextFilter,
-            objectFilter: withRequiredMultiId(imageObjectFilter as ImageFilterCriteria, "galleriesCriterion", id),
+            ...splitFilterExpression(
+              withRequiredMultiId(imageObjectFilter as ImageFilterCriteria, "galleriesCriterion", id),
+            ),
           })
         : images.find(nextFilter, { galleryId: id }),
     [hasImageObjectFilter, id, imageObjectFilter],
@@ -153,7 +155,11 @@ export function GalleryDetailPage({ id, onNavigate }: Props) {
   const effectiveImageCount = galleryImages?.totalCount ?? gallery?.imageCount ?? 0;
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const { allTabs: galleryTabs, renderExtensionTab } = useExtensionTabs(
+  const {
+    allTabs: galleryTabs,
+    renderExtensionTab,
+    isAwaitingExtensionTab,
+  } = useExtensionTabs(
     "gallery",
     orderDetailTabsByMenuItems(
       [
@@ -267,10 +273,11 @@ export function GalleryDetailPage({ id, onNavigate }: Props) {
   );
 
   useEffect(() => {
+    if (isAwaitingExtensionTab(activeTab)) return;
     if (visibleGalleryTabs.length > 0 && !visibleGalleryTabs.some((tab) => tab.key === activeTab)) {
       setActiveTab(visibleGalleryTabs[0].key);
     }
-  }, [activeTab, setActiveTab, visibleGalleryTabs]);
+  }, [activeTab, isAwaitingExtensionTab, setActiveTab, visibleGalleryTabs]);
 
   const deleteMut = useMutation({
     mutationFn: () => galleries.delete(id),
@@ -445,9 +452,10 @@ export function GalleryDetailPage({ id, onNavigate }: Props) {
         imageFallback={<ImageIcon className="h-14 w-14" />}
         title={
           <FieldProvenanceHover fieldProvenance={gallery.fieldProvenance} fieldKey="title">
-            {galleryTitle}
+            <span className="min-w-0 truncate">{galleryTitle}</span>
           </FieldProvenanceHover>
         }
+        titleText={galleryTitle}
         subtitle={
           <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
             {gallery.date ? (
@@ -899,6 +907,7 @@ function GalleryImagesPanel({
       selectAllMatchingLabel="Select shown"
       onSelectNone={selectNone}
       criteriaDefinitions={IMAGE_CRITERIA}
+      supportsFilterExpressions
       objectFilter={objectFilter}
       onObjectFilterChange={setObjectFilter}
       filterMode="images"

@@ -60,6 +60,39 @@ public sealed class ConfigServiceTests
     }
 
     [Fact]
+    public async Task ResearchOrganizedDefault_IsOffUntilItIsSaved()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-config-service-{Guid.NewGuid():N}");
+        var configuration = new CoveConfiguration();
+        var service = new ConfigService(
+            configuration,
+            NullLogger<ConfigService>.Instance,
+            Path.Combine(tempRoot, "cove-config.json"));
+
+        try
+        {
+            Assert.False(service.GetConfig().Scraping.IdentifyDefaults.MarkOrganized);
+
+            await service.UpdateConfigAsync(current => current with
+            {
+                Scraping = current.Scraping with
+                {
+                    IdentifyDefaults = current.Scraping.IdentifyDefaults with { MarkOrganized = true },
+                },
+            });
+
+            Assert.True(configuration.Scraping.IdentifyDefaults.MarkOrganized);
+            Assert.True(service.GetConfig().Scraping.IdentifyDefaults.MarkOrganized);
+            Assert.True((await service.LoadSavedConfigAsync())!.Scraping.IdentifyDefaults.MarkOrganized);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task UiUpdate_PersistsHiddenScrubberSprites()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-config-service-{Guid.NewGuid():N}");
@@ -82,6 +115,38 @@ public sealed class ConfigServiceTests
             Assert.False(configuration.Ui.ShowScrubberSprites);
             Assert.NotNull(persisted);
             Assert.False(persisted.Ui.ShowScrubberSprites);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ConfigUpdate_PersistsAMetadataServersUserAgent()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-config-service-{Guid.NewGuid():N}");
+        var configPath = Path.Combine(tempRoot, "cove-config.json");
+        var configuration = new CoveConfiguration();
+        var service = new ConfigService(
+            configuration,
+            NullLogger<ConfigService>.Instance,
+            configPath);
+
+        try
+        {
+            var dto = service.GetConfig();
+            dto.Scraping.MetadataServers.Add(new MetadataServerDto { Endpoint = "https://metadata.example/graphql", UserAgent = " Custom/1.0 " });
+            await service.SaveConfigAsync(dto);
+
+            var persisted = JsonSerializer.Deserialize<CoveConfigDto>(
+                await File.ReadAllTextAsync(configPath, TestContext.Current.CancellationToken),
+                JsonOptions);
+            Assert.Equal("Custom/1.0", Assert.Single(configuration.Scraping.MetadataServers).UserAgent);
+            Assert.NotNull(persisted);
+            Assert.Equal("Custom/1.0", Assert.Single(persisted.Scraping.MetadataServers).UserAgent);
+            Assert.Equal("Custom/1.0", Assert.Single(service.GetConfig().Scraping.MetadataServers).UserAgent);
         }
         finally
         {
@@ -213,6 +278,64 @@ public sealed class ConfigServiceTests
         Assert.NotNull(persisted);
         Assert.False(persisted.Ui.ShowAbLoopControls);
         Assert.True(persisted.Ui.ShowScrubberSprites);
+    }
+
+    [Theory]
+    [InlineData(null, 60)] // A settings file or client from before the setting has no key for it.
+    [InlineData(0, 0)]
+    [InlineData(300, 300)]
+    [InlineData(1, 15)]
+    [InlineData(-1, 15)]
+    [InlineData(int.MaxValue, 3600)]
+    public async Task RequestTimeout_IsKeptInRangeAndSaved(int? submitted, int expected)
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-config-service-{Guid.NewGuid():N}");
+        var configPath = Path.Combine(tempRoot, "cove-config.json");
+        var configuration = new CoveConfiguration { RequestTimeoutSeconds = 60 };
+        var service = new ConfigService(configuration, NullLogger<ConfigService>.Instance, configPath);
+
+        try
+        {
+            await service.UpdateConfigAsync(config => config with { RequestTimeoutSeconds = submitted });
+
+            var persisted = JsonSerializer.Deserialize<CoveConfigDto>(
+                await File.ReadAllTextAsync(configPath, TestContext.Current.CancellationToken),
+                JsonOptions);
+            Assert.Equal(expected, configuration.RequestTimeoutSeconds);
+            Assert.Equal(expected, persisted?.RequestTimeoutSeconds);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task UpdateVideoDetailsAfterUpgrade_IsSaved_AndKeptWhenAClientDoesNotKnowIt()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-config-service-{Guid.NewGuid():N}");
+        var configPath = Path.Combine(tempRoot, "cove-config.json");
+        var configuration = new CoveConfiguration();
+        var service = new ConfigService(configuration, NullLogger<ConfigService>.Instance, configPath);
+
+        try
+        {
+            Assert.True(configuration.UpdateVideoDetailsAfterUpgrade);
+            await service.UpdateConfigAsync(config => config with { UpdateVideoDetailsAfterUpgrade = false });
+            await service.UpdateConfigAsync(config => config with { UpdateVideoDetailsAfterUpgrade = null });
+
+            var persisted = JsonSerializer.Deserialize<CoveConfigDto>(
+                await File.ReadAllTextAsync(configPath, TestContext.Current.CancellationToken),
+                JsonOptions);
+            Assert.False(configuration.UpdateVideoDetailsAfterUpgrade);
+            Assert.Equal(false, persisted?.UpdateVideoDetailsAfterUpgrade);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)

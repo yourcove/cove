@@ -1,7 +1,8 @@
-import { useMemo, useState, useEffect, type ReactNode } from "react";
+import { useCallback, useMemo, useState, useEffect, type ReactNode } from "react";
 import { useExtensions } from "../extensions/ExtensionLoader";
 import { extensionTabIcon } from "../extensions/extensionIcon";
 import { ExtensionErrorBoundary } from "./ExtensionErrorBoundary";
+import { ExtensionTabLoading } from "./ExtensionTabLoading";
 import { serverAwareFetch } from "../state/serverAvailability";
 
 interface Tab {
@@ -18,9 +19,12 @@ interface Tab {
  * Returns the merged tab list and a renderer for extension tab content.
  *
  * Pass `entityId` to enable dynamic count fetching for extension tabs that declare a `countEndpoint`.
+ *
+ * `isAwaitingExtensionTab` is true for an extension tab that is not offered yet because extensions are
+ * still loading. A page that falls back from an unknown tab must keep such a tab, as the URL can name it.
  */
 export function useExtensionTabs(pageType: string, builtInTabs: Tab[], entityId?: number) {
-  const { getTabsForPage, getExtensionRevision, resolveComponent } = useExtensions();
+  const { getTabsForPage, getExtensionRevision, resolveComponent, loaded } = useExtensions();
 
   const extTabs = useMemo(() => getTabsForPage(pageType), [getTabsForPage, pageType]);
 
@@ -95,12 +99,19 @@ export function useExtensionTabs(pageType: string, builtInTabs: Tab[], entityId?
     () =>
       extTabs
         .filter((t) => t.countEndpoint && extCounts[t.key] != null)
-        .map((t) => ({ key: t.key, label: t.label, count: extCounts[t.key], icon: t.icon })),
+        .map((t) => ({ key: t.key, label: t.label, count: extCounts[t.key], icon: extensionTabIcon(t.icon) })),
     [extTabs, extCounts],
+  );
+
+  const isAwaitingExtensionTab = useCallback(
+    (activeTab: string) =>
+      !loaded && activeTab.startsWith("ext:") && !extTabs.some((t) => `ext:${t.key}` === activeTab),
+    [loaded, extTabs],
   );
 
   const renderExtensionTab = (activeTab: string, entityId: number, onNavigate?: (r: any) => void) => {
     if (!activeTab.startsWith("ext:")) return null;
+    if (isAwaitingExtensionTab(activeTab)) return <ExtensionTabLoading />;
     const extTabKey = activeTab.replace("ext:", "");
     const extTab = extTabs.find((t) => t.key === extTabKey);
     if (!extTab) return null;
@@ -115,5 +126,5 @@ export function useExtensionTabs(pageType: string, builtInTabs: Tab[], entityId?
     );
   };
 
-  return { allTabs, renderExtensionTab, extensionCounts };
+  return { allTabs, renderExtensionTab, extensionCounts, isAwaitingExtensionTab };
 }

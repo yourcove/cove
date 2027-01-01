@@ -259,6 +259,81 @@ public class CustomFieldServiceTests
         Assert.Equal(largeValue, roundTripped[42][definition.Key]);
     }
 
+    [Theory]
+    [InlineData("2015", "2015")]
+    [InlineData("2015-03", "2015-03")]
+    [InlineData("2015-03-02", "2015-03-02")]
+    [InlineData("2015-3", "2015-03")]
+    [InlineData("2015/03/02", "2015-03-02")]
+    public async Task SaveValuesAsync_DatePreservesPrecision(string input, string expected)
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var context = database.CreateContext();
+        var service = new CustomFieldService(context);
+        await CreateDateDefinitionAsync(service);
+
+        Assert.True(await SaveDateAsync(service, input));
+        context.ChangeTracker.Clear();
+
+        Assert.Equal(expected, await GetDateAsync(service));
+        Assert.False(await SaveDateAsync(service, input));
+    }
+
+    [Fact]
+    public async Task SaveValuesAsync_DatePrecisionChangeAloneIsSaved()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var context = database.CreateContext();
+        var service = new CustomFieldService(context);
+        await CreateDateDefinitionAsync(service);
+
+        foreach (var value in new[] { "2015-01-01", "2015", "2015-01", "2015-01-01" })
+        {
+            Assert.True(await SaveDateAsync(service, value));
+            context.ChangeTracker.Clear();
+            Assert.Equal(value, await GetDateAsync(service));
+        }
+    }
+
+    [Fact]
+    public async Task DateValuesKeepPrecisionInMultiValueAndBulkUpdates()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var context = database.CreateContext();
+        var service = new CustomFieldService(context);
+        await CreateDateDefinitionAsync(service, isMultiValue: true);
+        await SaveDateAsync(service, JsonSerializer.SerializeToElement(new[] { "2015-01-01", "2015" }));
+
+        async Task<object> BulkAsync(string value, BulkUpdateMode mode)
+        {
+            await service.ApplyBulkValuesAsync(CustomFieldEntityTypes.Video, [41],
+                new Dictionary<string, object?> { ["recorded_on"] = value }, mode, [], TestContext.Current.CancellationToken);
+            await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+            context.ChangeTracker.Clear();
+            return await GetDateAsync(service);
+        }
+
+        Assert.Equal(new object[] { "2015-01-01", "2015", "2015-01" }, await BulkAsync("2015-01", BulkUpdateMode.Add));
+        Assert.Equal(new object[] { "2015-01-01", "2015-01" }, await BulkAsync("2015", BulkUpdateMode.Remove));
+    }
+
+    private static Task CreateDateDefinitionAsync(CustomFieldService service, bool isMultiValue = false)
+        => service.CreateDefinitionAsync(new CustomFieldDefinitionCreateDto
+        {
+            Key = "recorded_on",
+            Label = "Recorded on",
+            Type = CustomFieldTypes.Date,
+            EntityTypes = [CustomFieldEntityTypes.Video],
+            IsMultiValue = isMultiValue,
+        }, TestContext.Current.CancellationToken);
+
+    private static Task<bool> SaveDateAsync(CustomFieldService service, object value)
+        => service.SaveValuesAsync(CustomFieldEntityTypes.Video, 41,
+            new Dictionary<string, object> { ["recorded_on"] = value }, TestContext.Current.CancellationToken);
+
+    private static async Task<object> GetDateAsync(CustomFieldService service)
+        => (await service.GetValuesAsync(CustomFieldEntityTypes.Video, 41, TestContext.Current.CancellationToken))["recorded_on"];
+
     [Fact]
     public async Task CreateDefinitionAsync_NormalizesJsonAndDisablesUnsupportedBehaviors()
     {

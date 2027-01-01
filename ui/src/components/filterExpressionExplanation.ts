@@ -42,6 +42,7 @@ function explainCriterionValue(
       "hash",
       "tagDuration",
       "aiAnalysis",
+      "timestamp",
     ].includes(criterion.type)
   ) {
     return `${criterion.label}: ${formatFilterChipValue(criterion, value, undefined, ratingOptions)}`;

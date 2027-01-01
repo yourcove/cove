@@ -39,7 +39,30 @@ public static class RelatedFilterQuery
     {
         if (criterion == null) return query;
         var videoSegments = db.Segments.Where(segment => segment.HostType == SegmentHostType.Video);
-        var matching = await BuildMatchingSegmentsAsync(db, videoSegments, criterion, ct);
+        if (!string.IsNullOrWhiteSpace(criterion.FindFilter?.Q))
+            throw new FilterCriterionException("Related segments can't be matched by text search.");
+        var filter = criterion.ObjectFilter ?? new SegmentFilter();
+        if (SegmentFilterQuery.UnsupportedRelatedFields(filter, SegmentHostType.Video) is { Count: > 0 } unsupported)
+            throw new FilterCriterionException($"Related segments can't be matched by {string.Join(", ", unsupported)}: the video they belong to already decides those.");
+
+        // A different segment on the same video must never rescue an excluded tag.
+        var tags = filter.TagsCriterion;
+        var excludedIds = await SegmentFilterQuery.ExpandTagIdsAsync(db, tags?.Excludes, tags?.Depth, ct);
+        if (tags != null && excludedIds.Count > 0)
+        {
+            query = query.Where(video => !videoSegments.Any(segment => segment.HostId == video.Id
+                && segment.TagId.HasValue && excludedIds.Contains(segment.TagId.Value)));
+            tags = new MultiIdCriterion
+            {
+                Value = tags.Value, Modifier = tags.Modifier, Depth = tags.Depth,
+                RequiredIds = tags.RequiredIds, RequiredIdsDepth = tags.RequiredIdsDepth,
+            };
+        }
+
+        var conditions = await SegmentFilterQuery.BuildSegmentConditionsAsync(db, filter, tags, ct);
+        // An exclusion alone also accepts videos without segments.
+        if (excludedIds.Count > 0 && conditions.Count == 0) return query;
+        var matching = BuildMatchingSegments(videoSegments, criterion, conditions);
 
         return Mode(criterion) switch
         {
@@ -52,19 +75,11 @@ public static class RelatedFilterQuery
         };
     }
 
-    private static async Task<IQueryable<Segment>> BuildMatchingSegmentsAsync(
-        CoveContext db,
+    private static IQueryable<Segment> BuildMatchingSegments(
         IQueryable<Segment> segments,
         RelatedFilterCriterion<SegmentFilter> criterion,
-        CancellationToken ct)
+        IReadOnlyList<Func<IQueryable<Segment>, IQueryable<Segment>>> conditions)
     {
-        if (!string.IsNullOrWhiteSpace(criterion.FindFilter?.Q))
-            throw new FilterCriterionException("Related segments can't be matched by text search.");
-        var filter = criterion.ObjectFilter ?? new SegmentFilter();
-        if (SegmentFilterQuery.UnsupportedRelatedFields(filter, SegmentHostType.Video) is { Count: > 0 } unsupported)
-            throw new FilterCriterionException($"Related segments can't be matched by {string.Join(", ", unsupported)}: the video they belong to already decides those.");
-
-        var conditions = await SegmentFilterQuery.BuildSegmentConditionsAsync(db, filter, ct);
         if (conditions.Count == 0) return segments;
         if (criterion.ConditionOperator == RelatedFilterConditionOperator.Or)
         {
@@ -145,6 +160,44 @@ public static class RelatedFilterQuery
             Expression.Lambda<Func<AudioPerformer, bool>>(condition, link));
     }
 
+    /// <summary>Requires a different visible performer of the image for each of <paramref name="criteria"/>.</summary>
+    public static async Task<IQueryable<Image>> ApplyDistinctImagePerformersAsync(
+        CoveContext db,
+        IQueryable<Image> query,
+        IReadOnlyList<RelatedFilterCriterion<PerformerFilter>> criteria,
+        CancellationToken ct = default)
+    {
+        if (criteria.Count < 2) return query;
+        var matches = new List<Expression<Func<ImagePerformer, bool>>>(criteria.Count);
+        foreach (var criterion in criteria)
+        {
+            var performerIds = await MatchingPerformerIdsAsync(db, criterion, ct);
+            matches.Add(link => performerIds.Contains(link.PerformerId));
+        }
+        var image = Expression.Parameter(typeof(Image), "image");
+        var predicate = BuildDistinctLinkPredicate(Expression.Property(image, nameof(Image.ImagePerformers)), nameof(ImagePerformer.PerformerId), matches, 0, []);
+        return query.Where(Expression.Lambda<Func<Image, bool>>(predicate, image));
+    }
+
+    /// <summary>Requires a different visible performer of the gallery for each of <paramref name="criteria"/>.</summary>
+    public static async Task<IQueryable<Gallery>> ApplyDistinctGalleryPerformersAsync(
+        CoveContext db,
+        IQueryable<Gallery> query,
+        IReadOnlyList<RelatedFilterCriterion<PerformerFilter>> criteria,
+        CancellationToken ct = default)
+    {
+        if (criteria.Count < 2) return query;
+        var matches = new List<Expression<Func<GalleryPerformer, bool>>>(criteria.Count);
+        foreach (var criterion in criteria)
+        {
+            var performerIds = await MatchingPerformerIdsAsync(db, criterion, ct);
+            matches.Add(link => performerIds.Contains(link.PerformerId));
+        }
+        var gallery = Expression.Parameter(typeof(Gallery), "gallery");
+        var predicate = BuildDistinctLinkPredicate(Expression.Property(gallery, nameof(Gallery.GalleryPerformers)), nameof(GalleryPerformer.PerformerId), matches, 0, []);
+        return query.Where(Expression.Lambda<Func<Gallery, bool>>(predicate, gallery));
+    }
+
     public static async Task<IQueryable<Performer>> ApplyDistinctAudiosToPerformersAsync(
         CoveContext db,
         IQueryable<Performer> query,
@@ -200,13 +253,13 @@ public static class RelatedFilterQuery
         string mediaId)
     {
         var performer = Expression.Parameter(typeof(Performer), "performer");
-        var predicate = BuildDistinctMediaPredicate(Expression.Property(performer, navigation), mediaId, matches, 0, []);
+        var predicate = BuildDistinctLinkPredicate(Expression.Property(performer, navigation), mediaId, matches, 0, []);
         return query.Where(Expression.Lambda<Func<Performer, bool>>(predicate, performer));
     }
 
-    private static Expression BuildDistinctMediaPredicate<TLink>(
+    private static Expression BuildDistinctLinkPredicate<TLink>(
         Expression links,
-        string mediaId,
+        string linkedId,
         IReadOnlyList<Expression<Func<TLink, bool>>> matches,
         int index,
         IReadOnlyList<ParameterExpression> previousLinks)
@@ -215,9 +268,9 @@ public static class RelatedFilterQuery
         var condition = new ParameterReplacer(matches[index].Parameters[0], link).Visit(matches[index].Body)!;
         foreach (var previous in previousLinks)
             condition = Expression.AndAlso(condition,
-                Expression.NotEqual(Expression.Property(link, mediaId), Expression.Property(previous, mediaId)));
+                Expression.NotEqual(Expression.Property(link, linkedId), Expression.Property(previous, linkedId)));
         if (index + 1 < matches.Count)
-            condition = Expression.AndAlso(condition, BuildDistinctMediaPredicate(links, mediaId, matches, index + 1, [.. previousLinks, link]));
+            condition = Expression.AndAlso(condition, BuildDistinctLinkPredicate(links, linkedId, matches, index + 1, [.. previousLinks, link]));
         return Expression.Call(typeof(Enumerable), nameof(Enumerable.Any), [typeof(TLink)],
             links,
             Expression.Lambda<Func<TLink, bool>>(condition, link));
@@ -488,6 +541,66 @@ public static class RelatedFilterQuery
             RelatedFilterMode.None => query.Where(image => !image.ImagePerformers.Any(link => performerIds.Contains(link.PerformerId))),
             _ => query.Where(image => image.ImagePerformers.Any(link => performerIds.Contains(link.PerformerId))),
         };
+    }
+
+    /// <summary>
+    /// Matches images by the galleries that contain them, reading the gallery filter as the gallery list does.
+    /// A filter without conditions matches every gallery, so "at least one" means the image is in a gallery.
+    /// Only galleries the reader may see count.
+    /// </summary>
+    public static async Task<IQueryable<Image>> ApplyGalleriesToImagesAsync(
+        CoveContext db,
+        IQueryable<Image> query,
+        RelatedFilterCriterion<GalleryFilter>? criterion,
+        CancellationToken ct = default)
+    {
+        if (criterion == null) return query;
+        var galleryIds = await MatchingGalleryIdsAsync(db, criterion, ct);
+        var visibleGalleryIds = db.Galleries.Select(gallery => gallery.Id);
+        return Mode(criterion) switch
+        {
+            RelatedFilterMode.Every => query.Where(image => image.ImageGalleries.Any(link => visibleGalleryIds.Contains(link.GalleryId))
+                && !image.ImageGalleries.Any(link => visibleGalleryIds.Contains(link.GalleryId) && !galleryIds.Contains(link.GalleryId))),
+            RelatedFilterMode.None when !UsesLegacyNone(criterion) => query.Where(image => image.ImageGalleries.Any(link => visibleGalleryIds.Contains(link.GalleryId))
+                && !image.ImageGalleries.Any(link => galleryIds.Contains(link.GalleryId))),
+            RelatedFilterMode.None => query.Where(image => !image.ImageGalleries.Any(link => galleryIds.Contains(link.GalleryId))),
+            _ => query.Where(image => image.ImageGalleries.Any(link => galleryIds.Contains(link.GalleryId))),
+        };
+    }
+
+    private static async Task<IQueryable<int>> MatchingGalleryIdsAsync(
+        CoveContext db,
+        RelatedFilterCriterion<GalleryFilter> criterion,
+        CancellationToken ct)
+    {
+        var repository = new GalleryRepository(db);
+        async Task<IQueryable<int>> IdsAsync(GalleryFilter? filter, FindFilter? findFilter)
+            => (await repository.BuildFilteredQueryAsync(filter, findFilter, ct)).Select(gallery => gallery.Id);
+
+        if (criterion.ConditionOperator != RelatedFilterConditionOperator.Or || !HasEntityCondition(criterion))
+            return await IdsAsync(criterion.ObjectFilter, criterion.FindFilter);
+
+        IQueryable<int>? union = null;
+        if (!string.IsNullOrWhiteSpace(criterion.FindFilter?.Q))
+            union = await IdsAsync(null, criterion.FindFilter);
+        if (criterion.ObjectFilter is { } filter)
+        {
+            foreach (var property in typeof(GalleryFilter).GetProperties())
+            {
+                var value = property.GetValue(filter);
+                if (!HasFilterValue(value)) continue;
+                if (property.Name == nameof(GalleryFilter.CustomFieldCriteria))
+                {
+                    foreach (var customField in filter.CustomFieldCriteria)
+                        union = Union(union, await IdsAsync(new GalleryFilter { CustomFieldCriteria = [customField] }, null));
+                    continue;
+                }
+                var branch = new GalleryFilter();
+                property.SetValue(branch, value);
+                union = Union(union, await IdsAsync(branch, null));
+            }
+        }
+        return union!;
     }
 
     public static async Task<IQueryable<Gallery>> ApplyToGalleriesAsync(

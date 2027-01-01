@@ -2,6 +2,7 @@ import { ConfirmationProvider } from "./components/ConfirmationProvider";
 import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from "react";
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, Database, Loader2 } from "lucide-react";
+import { MainContent } from "./components/MainContent";
 import { Navbar } from "./components/Navbar";
 import { TUTORIAL_STORYBOARD_EVENT, openTutorialStoryboard } from "./components/tutorialStoryboardEvents";
 import type { TutorialOpenRequest } from "./components/ManualContext";
@@ -13,6 +14,8 @@ import { ExtensionLoadNotice } from "./extensions/ExtensionLoadStatus";
 import { InstallAppPrompt } from "./components/InstallAppPrompt";
 import { UpdateAvailableBanner } from "./components/UpdateAvailableBanner";
 import { canAccessExtensionContribution } from "./extensions/extension-permissions";
+import { AudioQueueProvider } from "./state/AudioQueueContext";
+import { TextQueueProvider } from "./state/TextQueueContext";
 import { VideoQueueProvider } from "./state/VideoQueueContext";
 import { SetupWizardPage } from "./pages/SetupWizardPage";
 import { LoginPage } from "./pages/LoginPage";
@@ -93,6 +96,7 @@ const BUILT_IN_PAGES = new Set<string>([
   "home",
   "dashboard",
   "manual",
+  "releases",
   "videos",
   "video",
   "audios",
@@ -157,6 +161,7 @@ const BUILTIN_ROUTE_PERMISSIONS: Partial<Record<Route["page"], string>> = {
 };
 
 // Lazy-loaded page components for code splitting
+const ReleasePage = lazy(() => import("./pages/ReleasePage"));
 const VideosPage = lazy(() => import("./pages/VideosPage").then((m) => ({ default: m.VideosPage })));
 const AudiosPage = lazy(() => import("./pages/AudiosPage").then((m) => ({ default: m.AudiosPage })));
 const TextsPage = lazy(() => import("./pages/TextsPage").then((m) => ({ default: m.TextsPage })));
@@ -295,12 +300,16 @@ export default function App() {
               <ThemeGate>
                 <KeyboardShortcutProvider>
                   <VideoQueueProvider>
-                    <AppFloatingUI />
-                    <AppKeyboardShortcuts navigate={navigate} />
-                    <ExtensionKeyboardActions route={route} />
-                    <ConfirmationProvider>
-                      <AppShell route={route} navigate={navigate} />
-                    </ConfirmationProvider>
+                    <AudioQueueProvider>
+                      <TextQueueProvider>
+                        <AppFloatingUI />
+                        <AppKeyboardShortcuts navigate={navigate} />
+                        <ExtensionKeyboardActions route={route} />
+                        <ConfirmationProvider>
+                          <AppShell route={route} navigate={navigate} />
+                        </ConfirmationProvider>
+                      </TextQueueProvider>
+                    </AudioQueueProvider>
                   </VideoQueueProvider>
                 </KeyboardShortcutProvider>
               </ThemeGate>
@@ -655,8 +664,18 @@ function AppShell({ route, navigate }: { route: Route; navigate: (r: Route) => v
 
   return (
     <div className="cove-app-shell min-h-screen bg-background text-foreground">
+      <a
+        href="#main-content"
+        className="keyboard-skip"
+        onClick={(event) => {
+          event.preventDefault();
+          document.getElementById("main-content")?.focus();
+        }}
+      >
+        Skip to main content
+      </a>
       <Navbar currentPage={route.page} navigate={navigate} />
-      <main className="w-full px-(--main-gutter-x) py-(--main-gutter-y) [--main-gutter-x:--spacing(3)] [--main-gutter-y:--spacing(3)] sm:[--main-gutter-x:--spacing(4)] sm:[--main-gutter-y:--spacing(5)] md:[--main-gutter-x:--spacing(6)]">
+      <MainContent route={route}>
         <ErrorBoundary>
           <Suspense
             fallback={
@@ -673,7 +692,7 @@ function AppShell({ route, navigate }: { route: Route; navigate: (r: Route) => v
             <AppRoutes route={route} navigate={navigate} />
           </Suspense>
         </ErrorBoundary>
-      </main>
+      </MainContent>
       {tutorialLoaded ? (
         <Suspense fallback={null}>
           <TutorialStoryboardDialog
@@ -782,6 +801,7 @@ export function AppRoutes({ route, navigate }: { route: Route; navigate: (r: Rou
         <HomePage dashboardId={route.page === "dashboard" ? route.id : undefined} onNavigate={navigate} />
       )}
       {route.page === "manual" && <HomePage onNavigate={navigate} />}
+      {route.page === "releases" && <ReleasePage />}
       {route.page === "videos" && <VideosPage onNavigate={navigate} />}
       {route.page === "video" && route.id !== undefined && (
         <VideoDetailPage

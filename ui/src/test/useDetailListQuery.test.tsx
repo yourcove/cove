@@ -11,6 +11,36 @@ function createWrapper(queryClient: QueryClient) {
 }
 
 describe("useDetailListQuery", () => {
+  it.each([
+    ["paged", 24],
+    ["infinite", 0],
+  ])("lets a %s request finish after leaving when the list does not read the signal", async (_mode, perPage) => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    let resolvePage!: (value: { items: { id: number }[]; totalCount: number; page: number; perPage: number }) => void;
+    const queryFn = vi.fn().mockReturnValue(
+      new Promise((resolve) => {
+        resolvePage = resolve;
+      }),
+    );
+    const { unmount } = renderHook(
+      () => useDetailListQuery({ queryKey: ["related-items-left"], filter: { page: 1, perPage }, queryFn }),
+      { wrapper: createWrapper(queryClient) },
+    );
+    await waitFor(() => expect(queryFn).toHaveBeenCalledOnce());
+
+    unmount();
+    resolvePage({ items: [{ id: 1 }], totalCount: 1, page: 1, perPage: 24 });
+
+    await waitFor(() =>
+      expect(
+        queryClient
+          .getQueryCache()
+          .getAll()
+          .some((query) => query.state.status === "success"),
+      ).toBe(true),
+    );
+  });
+
   it("keeps the current page visible while a changed filter loads", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     let resolveSearch!: (value: { items: { id: number }[]; totalCount: number; page: number; perPage: number }) => void;

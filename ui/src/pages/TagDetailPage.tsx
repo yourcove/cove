@@ -1,3 +1,4 @@
+import { segmentRequestForCriteria } from "./segments/useRawSegmentsQuery";
 import { MediaDetailListToolbar } from "../components/MediaDetailListToolbar";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -52,7 +53,6 @@ import {
   Layers,
   Loader2,
   MoreVertical,
-  Music,
   Pencil,
   Search,
   Tag as TagIcon,
@@ -85,7 +85,12 @@ import { CoverImageDialog } from "../components/CoverImageDialog";
 import { FloatingActionMenu } from "../components/FloatingActionMenu";
 import { TagMetadataTaggerDialog } from "../components/MetadataTaggerDialog";
 import { RelatedEntityListView } from "../components/RelatedEntityListView";
-import { ContextualImageListView, ContextualVideoListView } from "../components/ContextualMediaListViews";
+import {
+  ContextualAudioListView,
+  ContextualImageListView,
+  ContextualTextListView,
+  ContextualVideoListView,
+} from "../components/ContextualMediaListViews";
 import { VIDEO_SORT_OPTIONS } from "../components/videoSortOptions";
 import {
   AUDIO_CRITERIA,
@@ -189,6 +194,7 @@ export function TagDetailPage({ id, onNavigate }: Props) {
     allTabs: tagTabs,
     renderExtensionTab,
     extensionCounts,
+    isAwaitingExtensionTab,
   } = useExtensionTabs(
     "tag",
     orderDetailTabsByMenuItems(
@@ -273,10 +279,11 @@ export function TagDetailPage({ id, onNavigate }: Props) {
   );
 
   useEffect(() => {
+    if (isAwaitingExtensionTab(activeTab)) return;
     if (visibleTagTabs.length > 0 && !visibleTagTabs.some((tab) => tab.key === activeTab)) {
       setActiveTab(visibleTagTabs[0].key as TabKey);
     }
-  }, [activeTab, setActiveTab, visibleTagTabs]);
+  }, [activeTab, isAwaitingExtensionTab, setActiveTab, visibleTagTabs]);
 
   useEffect(() => {
     if (!showOpsMenu) return;
@@ -368,9 +375,10 @@ export function TagDetailPage({ id, onNavigate }: Props) {
         imageFallback={<TagIcon className="h-14 w-14 text-accent" />}
         title={
           <FieldProvenanceHover fieldProvenance={tag.fieldProvenance} fieldKey="name">
-            {tag.name}
+            <span className="min-w-0 truncate">{tag.name}</span>
           </FieldProvenanceHover>
         }
+        titleText={tag.name}
         sortName={
           tag.sortName && tag.sortName !== tag.name ? (
             <FieldProvenanceHover fieldProvenance={tag.fieldProvenance} fieldKey="sortName">
@@ -416,7 +424,7 @@ export function TagDetailPage({ id, onNavigate }: Props) {
             key: ec.key,
             label: ec.label,
             value: ec.count,
-            icon: ec.icon === "music" ? <Music className="h-4 w-4" /> : undefined,
+            icon: ec.icon,
           })),
         ]}
         metaRow={
@@ -512,7 +520,7 @@ export function TagDetailPage({ id, onNavigate }: Props) {
           activeTab={activeTab}
           onTabChange={(key) => setActiveTab(key as TabKey)}
         />
-        <div className="mx-auto mt-4 max-w-7xl px-4">
+        <div className="mt-4 px-4">
           <HierarchyContentToggle
             checked={includeSubTags}
             label="Include sub-tag content"
@@ -991,11 +999,13 @@ function TagImagesPanel({
       hasObjectFilter || includeSubTags
         ? images.findFiltered({
             findFilter: nextFilter,
-            objectFilter: withRequiredMultiId(
-              objectFilter as ImageFilterCriteria,
-              "tagsCriterion",
-              tagId,
-              includeSubTags ? -1 : undefined,
+            ...splitFilterExpression(
+              withRequiredMultiId(
+                objectFilter as ImageFilterCriteria,
+                "tagsCriterion",
+                tagId,
+                includeSubTags ? -1 : undefined,
+              ),
             ),
           })
         : images.find(nextFilter, { tagIds: String(tagId) }),
@@ -1053,6 +1063,7 @@ function TagImagesPanel({
         />
       }
       criteriaDefinitions={IMAGE_CRITERIA}
+      supportsFilterExpressions
       objectFilter={objectFilter}
       onObjectFilterChange={setObjectFilter}
       filterMode="images"
@@ -1147,11 +1158,13 @@ function TagGalleriesPanel({
       hasObjectFilter || includeSubTags
         ? galleries.findFiltered({
             findFilter: nextFilter,
-            objectFilter: withRequiredMultiId(
-              objectFilter as GalleryFilterCriteria,
-              "tagsCriterion",
-              tagId,
-              includeSubTags ? -1 : undefined,
+            ...splitFilterExpression(
+              withRequiredMultiId(
+                objectFilter as GalleryFilterCriteria,
+                "tagsCriterion",
+                tagId,
+                includeSubTags ? -1 : undefined,
+              ),
             ),
           })
         : galleries.find(nextFilter, { tagIds: String(tagId) }),
@@ -1193,6 +1206,7 @@ function TagGalleriesPanel({
         />
       }
       criteriaDefinitions={GALLERY_CRITERIA}
+      supportsFilterExpressions
       objectFilter={objectFilter}
       onObjectFilterChange={setObjectFilter}
       filterMode="galleries"
@@ -1260,6 +1274,21 @@ function TagAudiosPanel({
       builtInFilter: { page: 1, perPage: 18, direction: "desc" },
       defaultFilterKey: "audios",
     });
+  const queryPage = useCallback(
+    (nextFilter: FindFilter) =>
+      audios.findFiltered({
+        findFilter: nextFilter,
+        ...splitFilterExpression(
+          withRequiredMultiId(
+            objectFilter as AudioFilterCriteria,
+            "tagsCriterion",
+            tagId,
+            includeSubTags ? -1 : undefined,
+          ),
+        ),
+      }),
+    [includeSubTags, objectFilter, tagId],
+  );
   const {
     data,
     isLoading,
@@ -1273,18 +1302,7 @@ function TagAudiosPanel({
   } = useDetailListQuery<Audio>({
     queryKey: ["tag-audios", tagId, objectFilter, includeSubTags],
     filter,
-    queryFn: (nextFilter) =>
-      audios.findFiltered({
-        findFilter: nextFilter,
-        ...splitFilterExpression(
-          withRequiredMultiId(
-            objectFilter as AudioFilterCriteria,
-            "tagsCriterion",
-            tagId,
-            includeSubTags ? -1 : undefined,
-          ),
-        ),
-      }),
+    queryFn: queryPage,
   });
   const items = data?.items ?? [];
   const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
@@ -1350,9 +1368,11 @@ function TagAudiosPanel({
       empty={<EmptyPanel icon={<Headphones className="h-12 w-12" />} message="No audios with this tag" />}
     >
       <>
-        <RelatedEntityListView
-          entityType="audios"
+        <ContextualAudioListView
           items={items}
+          filter={filter}
+          totalCount={data.totalCount}
+          queryPage={queryPage}
           displayMode={displayMode}
           zoomLevel={zoomLevel}
           selectedIds={selectedIds}
@@ -1393,6 +1413,19 @@ function TagTextsPanel({
       builtInFilter: { page: 1, perPage: 18, direction: "desc" },
       defaultFilterKey: "texts",
     });
+  const queryPage = useCallback(
+    (nextFilter: FindFilter) =>
+      texts.findFiltered({
+        findFilter: nextFilter,
+        objectFilter: withRequiredMultiId(
+          objectFilter as TextFilterCriteria,
+          "tagsCriterion",
+          tagId,
+          includeSubTags ? -1 : undefined,
+        ),
+      }),
+    [includeSubTags, objectFilter, tagId],
+  );
   const {
     data,
     isLoading,
@@ -1406,16 +1439,7 @@ function TagTextsPanel({
   } = useDetailListQuery<TextDocument>({
     queryKey: ["tag-texts", tagId, objectFilter, includeSubTags],
     filter,
-    queryFn: (nextFilter) =>
-      texts.findFiltered({
-        findFilter: nextFilter,
-        objectFilter: withRequiredMultiId(
-          objectFilter as TextFilterCriteria,
-          "tagsCriterion",
-          tagId,
-          includeSubTags ? -1 : undefined,
-        ),
-      }),
+    queryFn: queryPage,
   });
   const items = data?.items ?? [];
   const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
@@ -1451,6 +1475,7 @@ function TagTextsPanel({
           onDone={selectNone}
           textItems={items}
           downloadItems={items}
+          onNavigate={onNavigate}
           removeFromParent={{ type: "tag", id: tagId }}
         />
       }
@@ -1479,9 +1504,11 @@ function TagTextsPanel({
       empty={<EmptyPanel icon={<FileText className="h-12 w-12" />} message="No texts with this tag" />}
     >
       <>
-        <RelatedEntityListView
-          entityType="texts"
+        <ContextualTextListView
           items={items}
+          filter={filter}
+          totalCount={data.totalCount}
+          queryPage={queryPage}
           displayMode={displayMode}
           zoomLevel={zoomLevel}
           selectedIds={selectedIds}
@@ -1562,8 +1589,19 @@ function TagSegmentsPanel({
   } = useDetailListQuery<SegmentRecord>({
     queryKey: ["tag-segments", tagId, objectFilter, includeSubTags],
     filter,
-    queryFn: (nextFilter) =>
-      segmentLibrary.list({
+    queryFn: (nextFilter) => {
+      if (rawFilter.expression) {
+        const req = segmentRequestForCriteria(objectFilter);
+        return segmentLibrary.findFiltered({
+          ...req,
+          findFilter: nextFilter,
+          objectFilter: {
+            ...req.objectFilter,
+            tagsCriterion: { value: [tagId], modifier: "INCLUDES", depth: includeSubTags ? -1 : undefined },
+          },
+        });
+      }
+      return segmentLibrary.list({
         q: nextFilter.q,
         tagId,
         tagDepth: includeSubTags ? -1 : undefined,
@@ -1610,7 +1648,8 @@ function TagSegmentsPanel({
         seed: nextFilter.seed,
         page: nextFilter.page,
         perPage: nextFilter.perPage,
-      }),
+      });
+    },
   });
   const items = data?.items ?? [];
   const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({

@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { savedFilters } from "../api/client";
 import { SavedFilterMenu } from "../components/SavedFilterMenu";
+import { editableComposition, savedGroup } from "../utils/savedFilterComposition";
 
 vi.mock("../api/client", () => ({
   savedFilters: {
@@ -36,29 +37,121 @@ afterEach(() => {
 });
 
 describe("SavedFilterMenu", () => {
+  it("opens Saved filters with Shift+F", async () => {
+    vi.mocked(savedFilters.list).mockResolvedValue([]);
+    const user = userEvent.setup();
+    renderMenu();
+    await user.keyboard("{Shift>}f{/Shift}");
+    expect(screen.getByLabelText("Search saved filters")).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  it("opens Save current filter from the list with Cmd+S and saves a valid name with Ctrl+S", async () => {
+    const user = userEvent.setup();
+    vi.mocked(savedFilters.list).mockResolvedValue([{ id: 1, mode: "videos", name: "Taken", findFilter: "{}" }]);
+    vi.mocked(savedFilters.create).mockResolvedValue({ id: 2, mode: "videos", name: "New", findFilter: "{}" });
+    renderMenu();
+    await user.keyboard("{Meta>}s{/Meta}");
+    const name = screen.getByRole("textbox", { name: "Filter name" });
+    expect(name).toHaveFocus();
+    await user.keyboard("Taken{Control>}s{/Control}");
+    expect(savedFilters.create).not.toHaveBeenCalled();
+    await user.clear(name);
+    await user.keyboard("New{Control>}s{/Control}");
+    await waitFor(() => expect(savedFilters.create).toHaveBeenCalledTimes(1));
+    expect(savedFilters.create).toHaveBeenCalledWith(expect.objectContaining({ name: "New", mode: "videos" }));
+    await waitFor(() => expect(screen.getByLabelText("Search saved filters")).toHaveFocus());
+  });
+
+  it("saves the focused rename even when a combination prevents creating a filter", async () => {
+    const user = userEvent.setup();
+    const filter = { id: 1, mode: "videos", name: "Existing", findFilter: JSON.stringify({ q: "example" }) };
+    vi.mocked(savedFilters.list).mockResolvedValue([filter]);
+    vi.mocked(savedFilters.update).mockResolvedValue({ ...filter, name: "Changed" });
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <SavedFilterMenu
+          mode="videos"
+          currentFilter={{}}
+          onApplyFilter={vi.fn()}
+          composition={{ ...editableComposition({}), groups: [savedGroup(filter)!] }}
+        />
+      </QueryClientProvider>,
+    );
+    await user.click(screen.getByTitle("Saved filters"));
+    await user.click(await screen.findByRole("button", { name: 'Actions for saved filter "Existing"' }));
+    await user.click(screen.getByRole("button", { name: "Rename" }));
+    await user.clear(screen.getByLabelText(/New name for saved filter/));
+    await user.keyboard("Changed{Meta>}s{/Meta}");
+    await waitFor(() => expect(savedFilters.update).toHaveBeenCalledWith(1, { name: "Changed" }));
+    expect(savedFilters.create).not.toHaveBeenCalled();
+  });
+
+  it("opens the name field with Cmd+S in saved filter search without updating the highlighted filter", async () => {
+    vi.mocked(savedFilters.list).mockResolvedValue([{ id: 1, mode: "videos", name: "Existing", findFilter: "{}" }]);
+    const user = userEvent.setup();
+    renderMenu();
+    await user.click(screen.getByTitle("Saved filters"));
+    await user.keyboard("Ex{Meta>}s{/Meta}");
+    const name = screen.getByLabelText("Filter name");
+    expect(name).toHaveFocus();
+    expect(name).toHaveValue("");
+    expect(savedFilters.update).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    expect(screen.getByLabelText("Search saved filters")).toHaveFocus();
+    expect(screen.getByLabelText("Search saved filters")).toHaveValue("Ex");
+  });
+
   it("closes when clicking outside the menu", async () => {
     vi.mocked(savedFilters.list).mockResolvedValue([]);
     const user = userEvent.setup();
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-
-    render(
-      <QueryClientProvider client={queryClient}>
-        <div>
-          <button type="button">Outside</button>
-          <SavedFilterMenu mode="videos" currentFilter={{ page: 1, perPage: 40 }} onApplyFilter={vi.fn()} />
-        </div>
-      </QueryClientProvider>,
-    );
+    renderMenu();
 
     await user.click(screen.getByTitle("Saved filters"));
-    expect(screen.getByRole("dialog", { name: "Saved filters" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Saved filters" })).toHaveAttribute("aria-modal", "true");
 
     await user.click(screen.getByRole("button", { name: "Save current filter" }));
     expect(screen.getByPlaceholderText("Filter name...")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Outside" }));
+    await user.click(screen.getByRole("dialog").parentElement!);
 
     expect(screen.queryByRole("dialog", { name: "Saved filters" })).not.toBeInTheDocument();
+  });
+
+  it("wraps keyboard focus inside the modal and restores the trigger on close", async () => {
+    vi.mocked(savedFilters.list).mockResolvedValue([]);
+    const user = userEvent.setup();
+    renderMenu();
+    const trigger = screen.getByTitle("Saved filters");
+    await user.click(trigger);
+    const close = screen.getByRole("button", { name: "Close saved filters" });
+    await user.tab({ shift: true });
+    expect(close).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(screen.getByRole("button", { name: "Save current filter" })).toHaveFocus();
+    await user.tab();
+    expect(close).toHaveFocus();
+    await user.click(close);
+    expect(trigger).toHaveFocus();
+  });
+
+  it("keeps keyboard navigation in the dialog after clicking the heading", async () => {
+    vi.mocked(savedFilters.list).mockResolvedValue([]);
+    const user = userEvent.setup();
+    renderMenu();
+    await user.click(screen.getByTitle("Saved filters"));
+    const heading = screen.getByRole("heading", { name: "Saved filters" });
+    await user.click(heading);
+    await user.tab({ shift: true });
+    expect(screen.getByRole("button", { name: "Save current filter" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Manage" }));
+    expect(screen.getByRole("button", { name: "Set current as default" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: "Manage" })).toHaveFocus();
+    await user.click(heading);
+    await user.keyboard("{Escape}");
+    expect(screen.getByTitle("Saved filters")).toHaveFocus();
   });
 
   it("exposes its open state and closes on Escape", async () => {
@@ -156,9 +249,32 @@ describe("SavedFilterMenu", () => {
     fireEvent(visualViewport as unknown as Window, new Event("resize"));
 
     const dialog = await screen.findByRole("dialog", { name: "Saved filters" });
-    await waitFor(() => expect(dialog).toHaveStyle({ top: "8px" }));
-    expect(dialog).toHaveStyle({ maxHeight: "384px", maxWidth: "374px", minWidth: "224px" });
+    await waitFor(() => expect(dialog.parentElement).toHaveStyle({ height: "400px" }));
+
     expect(input).toHaveFocus();
+  });
+
+  it("sets a default from the selected row without applying the current page settings", async () => {
+    vi.mocked(savedFilters.list).mockResolvedValue([
+      {
+        id: 1,
+        mode: "videos",
+        name: "Short",
+        findFilter: '{"sort":"random","seed":25}',
+        objectFilter: '{"duration":10}',
+      },
+    ]);
+    const user = userEvent.setup();
+    renderMenu();
+    await user.click(screen.getByTitle("Saved filters"));
+    expect(screen.queryByRole("button", { name: "Set as default" })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: 'Actions for saved filter "Short"' }));
+    await user.click(screen.getByRole("button", { name: "Set as default" }));
+    expect(JSON.parse(localStorage.getItem("cove-default-filter-videos")!)).toEqual({
+      findFilter: { sort: "random" },
+      objectFilter: { duration: 10 },
+    });
+    expect(screen.getByTitle("Saved filters")).toHaveFocus();
   });
 
   it("updates a saved filter from the current state", async () => {
@@ -177,7 +293,23 @@ describe("SavedFilterMenu", () => {
 
     await user.click(screen.getByTitle("Saved filters"));
     await screen.findByRole("button", { name: "alpha" });
-    await user.click(screen.getByRole("button", { name: 'Update saved filter "alpha"' }));
+    await user.click(await screen.findByRole("button", { name: 'Actions for saved filter "alpha"' }));
+    const updateButton = screen.getByRole("button", { name: "Update with current" });
+    await user.click(updateButton);
+    const confirmation = screen.getByRole("dialog", { name: "Overwrite saved filter?" });
+    expect(confirmation).toHaveTextContent("alpha");
+    expect(savedFilters.update).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    expect(confirmation).not.toBeInTheDocument();
+    expect(savedFilters.update).not.toHaveBeenCalled();
+    expect(updateButton).toHaveFocus();
+
+    await user.click(updateButton);
+    await user.click(
+      within(screen.getByRole("dialog", { name: "Overwrite saved filter?" })).getByRole("button", {
+        name: "Overwrite",
+      }),
+    );
 
     await waitFor(() =>
       expect(savedFilters.update).toHaveBeenCalledWith(2, {
@@ -187,6 +319,7 @@ describe("SavedFilterMenu", () => {
       }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Saved filters" })).not.toBeInTheDocument());
+    expect(screen.getByTitle("Saved filters")).toHaveFocus();
   });
 
   it("applies saved display and zoom options", async () => {
@@ -281,7 +414,9 @@ describe("SavedFilterMenu", () => {
     renderMenu();
 
     await user.click(screen.getByTitle("Saved filters"));
-    await user.click(await screen.findByRole("button", { name: 'Update saved filter "Favorites"' }));
+    await user.click(await screen.findByRole("button", { name: 'Actions for saved filter "Favorites"' }));
+    await user.click(await screen.findByRole("button", { name: "Update with current" }));
+    await user.click(screen.getByRole("button", { name: "Overwrite" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not update this saved filter.");
     expect(screen.getByRole("dialog", { name: "Saved filters" })).toBeInTheDocument();
@@ -321,13 +456,83 @@ describe("SavedFilterMenu", () => {
       return onApplyFilter;
     }
 
+    it("tabs into the highlighted filter once and uses arrows to browse the visible rows", async () => {
+      const user = userEvent.setup();
+      const apply = renderGroupedMenu();
+      await user.click(screen.getByTitle("Saved filters"));
+      const last = await screen.findByRole("button", { name: "Recently added" });
+      const first = screen.getByRole("button", { name: "Over 1 hour" });
+      const second = screen.getByRole("button", { name: "Under 5 min" });
+      await user.keyboard("{ArrowDown}{ArrowDown}");
+      await user.tab();
+      expect(second).toHaveFocus();
+      await user.keyboard("{ArrowDown}");
+      expect(screen.getByRole("button", { name: "No tags" })).toHaveFocus();
+      await user.keyboard("{End}");
+      expect(last).toHaveFocus();
+      await user.keyboard("{Home}");
+      expect(first).toHaveFocus();
+      await user.tab();
+      expect(screen.getByRole("button", { name: "Manage" })).toHaveFocus();
+      await user.tab({ shift: true });
+      expect(first).toHaveFocus();
+      await user.keyboard("{ArrowDown}{Enter}");
+      expect(apply).toHaveBeenCalledWith(expect.objectContaining({ sort: "duration" }));
+    });
+
+    it("uses Left and Right for groups and row actions and keeps inline rename editable", async () => {
+      const user = userEvent.setup();
+      renderGroupedMenu();
+      await user.click(screen.getByTitle("Saved filters"));
+      const first = await screen.findByRole("button", { name: "Over 1 hour" });
+      const header = screen.getByRole("button", { name: "Length, 2 filters" });
+      await user.tab();
+      expect(first).toHaveFocus();
+      await user.keyboard("{ArrowLeft}");
+      expect(header).toHaveFocus();
+      await user.keyboard("{ArrowLeft}");
+      expect(header).toHaveAttribute("aria-expanded", "false");
+      await user.keyboard("{ArrowDown}");
+      expect(screen.getByRole("button", { name: "No tags" })).toHaveFocus();
+      await user.keyboard("{ArrowUp}");
+      expect(header).toHaveFocus();
+      await user.keyboard("{ArrowRight}{ArrowRight}");
+      expect(screen.getByRole("button", { name: "Over 1 hour" })).toHaveFocus();
+      await user.keyboard("{ArrowRight}{Enter}");
+      expect(screen.getByRole("button", { name: "Rename" })).toBeInTheDocument();
+      await user.tab();
+      expect(screen.getByRole("button", { name: "Rename" })).toHaveFocus();
+      await user.keyboard("{Enter}{Home}{ArrowRight}{ArrowDown}");
+      const rename = screen.getByRole("textbox", { name: /New name for saved filter/ });
+      expect(rename).toHaveFocus();
+      await user.clear(rename);
+      await user.keyboard("Renamed{Meta>}s{/Meta}");
+      expect(savedFilters.update).toHaveBeenCalledWith(2, { name: "Renamed" });
+      expect(savedFilters.create).not.toHaveBeenCalled();
+    });
+
+    it("does not submit a hidden rename when saving from another filter", async () => {
+      const user = userEvent.setup();
+      renderGroupedMenu();
+      await user.click(screen.getByTitle("Saved filters"));
+      await user.click(await screen.findByRole("button", { name: 'Actions for saved filter "Recently added"' }));
+      await user.click(screen.getByRole("button", { name: "Rename" }));
+      await user.keyboard("Other");
+      await user.type(screen.getByLabelText("Search saved filters"), "length");
+      await user.tab();
+      expect(screen.getByRole("button", { name: "Over 1 hour" })).toHaveFocus();
+      await user.keyboard("{Meta>}s{/Meta}");
+      expect(savedFilters.update).not.toHaveBeenCalled();
+      expect(screen.getByLabelText("Filter name")).toHaveFocus();
+    });
+
     it("focuses the header search and narrows the list as you type", async () => {
       const user = userEvent.setup();
       renderGroupedMenu();
 
       await user.click(screen.getByTitle("Saved filters"));
       const search = screen.getByRole("textbox", { name: "Search saved filters" });
-      expect(search).toHaveAttribute("placeholder", "Saved filters");
+      expect(search).toHaveAttribute("placeholder", "Search saved filters…");
       await waitFor(() => expect(search).toHaveFocus());
       await screen.findByRole("button", { name: "Recently added" });
 
@@ -404,7 +609,8 @@ describe("SavedFilterMenu", () => {
       renderGroupedMenu();
 
       await user.click(screen.getByTitle("Saved filters"));
-      await user.click(await screen.findByRole("button", { name: 'Rename saved filter "Recently added"' }));
+      await user.click(await screen.findByRole("button", { name: 'Actions for saved filter "Recently added"' }));
+      await user.click(await screen.findByRole("button", { name: "Rename" }));
       const input = screen.getByRole("textbox", { name: 'New name for saved filter "Recently added"' });
       expect(input).toHaveFocus();
 
@@ -417,7 +623,8 @@ describe("SavedFilterMenu", () => {
       expect(screen.getByRole("dialog", { name: "Saved filters" })).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Recently added" })).toBeInTheDocument();
 
-      await user.click(screen.getByRole("button", { name: 'Rename saved filter "Recently added"' }));
+      await user.click(await screen.findByRole("button", { name: 'Actions for saved filter "Recently added"' }));
+      await user.click(screen.getByRole("button", { name: "Rename" }));
       const again = screen.getByRole("textbox", { name: 'New name for saved filter "Recently added"' });
       await user.clear(again);
       await user.type(again, "  Recent / Added {Enter}");
@@ -462,7 +669,7 @@ describe("SavedFilterMenu", () => {
       fireEvent.scroll(window);
     }
 
-    it("still closes on desktop when the trigger scrolls away while the empty search is focused", async () => {
+    it("remains open on desktop when the trigger scrolls away while the empty search is focused", async () => {
       const user = userEvent.setup();
       renderEdgeMenu();
 
@@ -470,8 +677,7 @@ describe("SavedFilterMenu", () => {
       await waitFor(() => expect(screen.getByRole("textbox", { name: "Search saved filters" })).toHaveFocus());
       moveTriggerOffscreen();
 
-      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Saved filters" })).not.toBeInTheDocument());
-      expect(screen.getByTitle("Saved filters")).toHaveFocus();
+      expect(screen.getByRole("textbox", { name: "Search saved filters" })).toHaveFocus();
     });
 
     it("stays open when the trigger scrolls away while typing a search", async () => {
@@ -487,13 +693,20 @@ describe("SavedFilterMenu", () => {
 
     it("does not focus the search on touch devices", async () => {
       vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("coarse"), media: query }));
+      vi.mocked(savedFilters.delete).mockResolvedValue(undefined);
       const user = userEvent.setup();
       renderEdgeMenu();
 
-      await user.click(screen.getByTitle("Saved filters"));
-      await screen.findByRole("button", { name: "Recently added" });
-
+      const trigger = screen.getByTitle("Saved filters");
+      await user.click(trigger);
+      await user.click(await screen.findByRole("button", { name: 'Actions for saved filter "Recently added"' }));
+      const deleteButton = await screen.findByRole("button", { name: "Delete" });
       expect(screen.getByRole("textbox", { name: "Search saved filters" })).not.toHaveFocus();
+      await user.click(deleteButton);
+      await user.click(
+        within(screen.getByRole("dialog", { name: "Delete saved filter?" })).getByRole("button", { name: "Delete" }),
+      );
+      expect(screen.getByRole("button", { name: "Close saved filters" })).toHaveFocus();
     });
 
     it("returns focus to the trigger when Escape closes the menu and to the search when a rename ends", async () => {
@@ -507,13 +720,15 @@ describe("SavedFilterMenu", () => {
       expect(screen.getByTitle("Saved filters")).toHaveFocus();
 
       await user.click(screen.getByTitle("Saved filters"));
-      await user.click(await screen.findByRole("button", { name: 'Rename saved filter "Recently added"' }));
+      await user.click(await screen.findByRole("button", { name: 'Actions for saved filter "Recently added"' }));
+      await user.click(await screen.findByRole("button", { name: "Rename" }));
       expect(screen.getByRole("textbox", { name: 'New name for saved filter "Recently added"' })).toHaveFocus();
       await user.keyboard("{Escape}");
       expect(screen.getByRole("textbox", { name: "Search saved filters" })).toHaveFocus();
 
       // Saving an unchanged name just ends the rename.
-      await user.click(screen.getByRole("button", { name: 'Rename saved filter "Recently added"' }));
+      await user.click(await screen.findByRole("button", { name: 'Actions for saved filter "Recently added"' }));
+      await user.click(screen.getByRole("button", { name: "Rename" }));
       await user.keyboard("{Enter}");
       expect(savedFilters.update).not.toHaveBeenCalled();
       expect(screen.getByRole("textbox", { name: "Search saved filters" })).toHaveFocus();
@@ -524,7 +739,8 @@ describe("SavedFilterMenu", () => {
       renderEdgeMenu();
 
       await user.click(screen.getByTitle("Saved filters"));
-      await user.click(await screen.findByRole("button", { name: 'Rename saved filter "Recently added"' }));
+      await user.click(await screen.findByRole("button", { name: 'Actions for saved filter "Recently added"' }));
+      await user.click(await screen.findByRole("button", { name: "Rename" }));
       const search = screen.getByRole("textbox", { name: "Search saved filters" });
       await user.click(search);
       await user.keyboard("zz{Backspace}{Backspace}");
@@ -546,9 +762,23 @@ describe("SavedFilterMenu", () => {
       expect(search).toHaveAttribute("aria-activedescendant", screen.getByRole("button", { name: "Under 5 min" }).id);
 
       vi.mocked(savedFilters.list).mockResolvedValue(filters.filter((filter) => filter.id !== 2));
-      await user.click(screen.getByRole("button", { name: 'Delete saved filter "Length / Over 1 hour"' }));
+      await user.click(await screen.findByRole("button", { name: 'Actions for saved filter "Length / Over 1 hour"' }));
+      const deleteButton = screen.getByRole("button", { name: "Delete" });
+      await user.click(deleteButton);
+      const confirmation = screen.getByRole("dialog", { name: "Delete saved filter?" });
+      expect(confirmation).toHaveTextContent("Length / Over 1 hour");
+      expect(savedFilters.delete).not.toHaveBeenCalled();
+      await user.click(within(confirmation).getByRole("button", { name: "Cancel" }));
+      expect(savedFilters.delete).not.toHaveBeenCalled();
+      expect(deleteButton).toHaveFocus();
+
+      await user.click(deleteButton);
+      await user.click(
+        within(screen.getByRole("dialog", { name: "Delete saved filter?" })).getByRole("button", { name: "Delete" }),
+      );
+      expect(savedFilters.delete).toHaveBeenCalledExactlyOnceWith(2);
       await waitFor(() => expect(screen.queryByRole("button", { name: "Over 1 hour" })).not.toBeInTheDocument());
-      await user.click(search);
+      expect(search).toHaveFocus();
       await user.keyboard("{Enter}");
 
       expect(onApplyFilter).toHaveBeenCalledWith(expect.objectContaining({ sort: "duration" }));
@@ -560,7 +790,8 @@ describe("SavedFilterMenu", () => {
       renderEdgeMenu();
 
       await user.click(screen.getByTitle("Saved filters"));
-      await user.click(await screen.findByRole("button", { name: 'Rename saved filter "Recently added"' }));
+      await user.click(await screen.findByRole("button", { name: 'Actions for saved filter "Recently added"' }));
+      await user.click(await screen.findByRole("button", { name: "Rename" }));
       const input = screen.getByRole("textbox", { name: 'New name for saved filter "Recently added"' });
       await user.clear(input);
       await user.type(input, "Recent / Added");
@@ -577,7 +808,8 @@ describe("SavedFilterMenu", () => {
       await user.click(screen.getByTitle("Saved filters"));
       const search = screen.getByRole("textbox", { name: "Search saved filters" });
       await user.type(search, "len");
-      await user.click(screen.getByRole("button", { name: 'Rename saved filter "Length / Over 1 hour"' }));
+      await user.click(await screen.findByRole("button", { name: 'Actions for saved filter "Length / Over 1 hour"' }));
+      await user.click(screen.getByRole("button", { name: "Rename" }));
       await user.click(search);
 
       expect(search).toHaveAttribute("aria-activedescendant", screen.getByRole("button", { name: "Under 5 min" }).id);

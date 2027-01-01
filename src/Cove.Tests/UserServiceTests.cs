@@ -332,29 +332,34 @@ public class UserServiceTests
 
     [Fact]
     [RequiresPostgres]
-    public async Task Refresh_is_rejected_during_a_lockout_and_works_again_after_it_ends()
+    public async Task Failed_login_lockout_leaves_sessions_and_api_tokens_working_but_an_open_ended_lock_does_not()
     {
         await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
         await using var db = database.CreateContext();
         await SeedOwnerAsync(db);
 
+        var ct = TestContext.Current.CancellationToken;
         var config = new CoveConfiguration { Auth = { JwtSecret = "test-secret-that-is-long-enough-for-hmac" } };
         var tokens = new TokenService(db, config, new PermissionRegistry(), NullLogger<TokenService>.Instance);
-        var pair = await tokens.IssueForUserAsync(1, "127.0.0.1", "test", TestContext.Current.CancellationToken);
+        var users = new UserService(db, new NoopAudit(), NullLogger<UserService>.Instance);
+        var pair = await tokens.IssueForUserAsync(1, "127.0.0.1", "test", ct);
+        var apiToken = await tokens.CreateApiTokenAsync(1, "script", null, null, null, ct);
 
-        await db.Users.Where(u => u.Id == 1).ExecuteUpdateAsync(s => s
-            .SetProperty(u => u.IsLocked, true)
-            .SetProperty(u => u.FailedLoginCount, UserService.MaxFailedLogins)
-            .SetProperty(u => u.LockedUntil, DateTime.UtcNow.AddMinutes(10)), TestContext.Current.CancellationToken);
+        for (var attempt = 0; attempt < UserService.MaxFailedLogins; attempt++)
+            await users.RecordLoginFailureAsync(1, ct);
 
-        await Assert.ThrowsAsync<UnauthorizedException>(
-            () => tokens.RefreshAsync(pair.RefreshToken, "127.0.0.1", "test", TestContext.Current.CancellationToken));
+        Assert.True((await users.GetAsync(1, ct))!.IsLocked);
+        Assert.NotNull(await tokens.ResolveAsync($"Bearer {pair.AccessToken}", "127.0.0.1", "test", ct));
+        Assert.NotNull(await tokens.ResolveAsync($"Bearer {apiToken.PlaintextToken}", "127.0.0.1", "test", ct));
+        var refreshed = await tokens.RefreshAsync(pair.RefreshToken, "127.0.0.1", "test", ct);
+        Assert.NotNull(await tokens.ResolveAsync($"Bearer {refreshed.AccessToken}", "127.0.0.1", "test", ct));
 
-        await db.Users.Where(u => u.Id == 1).ExecuteUpdateAsync(s => s
-            .SetProperty(u => u.LockedUntil, DateTime.UtcNow.AddSeconds(-1)), TestContext.Current.CancellationToken);
+        await db.Users.Where(u => u.Id == 1).ExecuteUpdateAsync(s => s.SetProperty(u => u.LockedUntil, (DateTime?)null), ct);
 
-        var refreshed = await tokens.RefreshAsync(pair.RefreshToken, "127.0.0.1", "test", TestContext.Current.CancellationToken);
-        Assert.NotNull(await tokens.ResolveAsync($"Bearer {refreshed.AccessToken}", "127.0.0.1", "test", TestContext.Current.CancellationToken));
+        Assert.Null(await tokens.ResolveAsync($"Bearer {refreshed.AccessToken}", "127.0.0.1", "test", ct));
+        Assert.Null(await tokens.ResolveAsync($"Bearer {apiToken.PlaintextToken}", "127.0.0.1", "test", ct));
+        await Assert.ThrowsAsync<UnauthorizedException>(() => tokens.RefreshAsync(refreshed.RefreshToken, "127.0.0.1", "test", ct));
+        await Assert.ThrowsAsync<UnauthorizedException>(() => tokens.IssueForUserAsync(1, "127.0.0.1", "test", ct));
     }
 
     [Fact]
@@ -394,7 +399,7 @@ public class UserServiceTests
         Assert.True((await svc.GetAsync(current.Id, TestContext.Current.CancellationToken))!.IsLocked);
         Assert.True((await svc.GetAsync(indefinite.Id, TestContext.Current.CancellationToken))!.IsLocked);
         Assert.NotNull(await tokens.ResolveExistingUserAsync(expired.Id, null, null, TestContext.Current.CancellationToken));
-        Assert.Null(await tokens.ResolveExistingUserAsync(current.Id, null, null, TestContext.Current.CancellationToken));
+        Assert.NotNull(await tokens.ResolveExistingUserAsync(current.Id, null, null, TestContext.Current.CancellationToken));
         Assert.Null(await tokens.ResolveExistingUserAsync(indefinite.Id, null, null, TestContext.Current.CancellationToken));
     }
 
@@ -855,6 +860,30 @@ public class UserServiceTests
         });
         db.UserRoleAssignments.Add(new UserRoleAssignment { UserId = 1, RoleId = 1, GrantedAt = now });
         await db.SaveChangesAsync();
+    }
+
+    [Fact]
+    [RequiresPostgres]
+    public async Task A_role_that_already_bypasses_every_check_keeps_doing_so_but_no_other_role_can_start()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var database = await CovePostgresDatabase.CreateAsync(ct);
+        await using var db = database.CreateContext();
+        db.Permissions.Add(new Permission { Key = Permissions.All, Category = "System", Description = "All", Source = "core", RegisteredAt = DateTime.UtcNow });
+        var older = new Role { Name = "Older", Source = "core", Permissions = [new RolePermission { PermissionKey = Permissions.All }] };
+        var other = new Role { Name = "Other", Source = "core" };
+        db.Roles.AddRange(older, other);
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+        var roles = new RoleService(db, new PermissionRegistry(), new NoopAudit());
+
+        var updated = await roles.UpdateAsync(older.Id, new UpdateRoleRequest("Described", [Permissions.All]), null, ct);
+
+        Assert.Equal([Permissions.All], updated.Permissions);
+        await Assert.ThrowsAsync<SuperuserRoleException>(
+            () => roles.UpdateAsync(other.Id, new UpdateRoleRequest(null, [Permissions.All]), null, ct));
+        await Assert.ThrowsAsync<SuperuserRoleException>(
+            () => roles.CreateAsync(new CreateRoleRequest("New", null, [Permissions.All]), null, ct));
     }
 
     private sealed class NoopAudit : IAuditService

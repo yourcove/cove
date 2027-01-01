@@ -588,6 +588,74 @@ public class ExtensionBundleSupportTests
     }
 
     [Fact]
+    public void GetManifest_ReplacesOwnIconsWithTheirAssetAddresses()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"cove-own-icons-{Guid.NewGuid():N}");
+        var package = Path.Combine(root, "com.example.icons");
+        Directory.CreateDirectory(Path.Combine(package, "icons"));
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "outside.svg"), "<svg/>");
+            File.WriteAllText(Path.Combine(package, "icons", "logo.svg"), "<svg/>");
+            File.WriteAllText(Path.Combine(package, "icons", "queue #1.svg"), "<svg/>");
+            File.WriteAllText(Path.Combine(package, "extension.json"), """
+            {
+              "id": "com.example.icons", "name": "Icons", "version": "1.2.0",
+              "icons": {
+                "default": "icons/logo.svg", "queue": "icons/queue #1.svg",
+                "missing": "icons/missing.svg", "outside": "../outside.svg", "empty": null
+              }
+            }
+            """);
+            var manager = new ExtensionManager(new ExtensionContext
+            {
+                Configuration = new ConfigurationBuilder().Build(),
+                DataDirectory = root,
+                CoveVersion = "1.0.0",
+            });
+            manager.DiscoverExtensions(root);
+            manager.Register(new OwnIconsExtension(), "local");
+
+            var result = Assert.IsType<OkObjectResult>(CreateController(manager).GetManifest().Result);
+            var manifest = Assert.IsType<UIManifest>(result.Value);
+
+            const string assets = "/api/extensions/assets/com.example.icons/icons/";
+            Assert.StartsWith($"{assets}logo.svg?v=", Assert.Single(manifest.Pages).Icon);
+            Assert.StartsWith($"{assets}queue%20%231.svg?", Assert.Single(manifest.SettingsTabs).Icon);
+            Assert.All(manifest.Actions, action => Assert.StartsWith($"{assets}logo.svg?v=", action.Icon));
+            Assert.Equal(["manifest", "method"], manifest.Actions.Select(action => action.Id).Order());
+            // The UI shows its fallback for a name it does not know.
+            Assert.Equal(
+                ["history", "extension:unknown", "extension:missing", "extension:outside", "extension:empty"],
+                manifest.Tabs.Select(tab => tab.Icon));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private sealed class OwnIconsExtension : CoveExtensionBase, IActionExtension
+    {
+        public override string Id => "com.example.icons";
+        public override string Name => "Icons";
+        public override string Version => "1.2.0";
+
+        public override UIManifest GetUIManifest()
+        {
+            var builder = ManifestBuilder()
+                .AddPage(new UIPageDefinition("icons", "Icons"))
+                .AddSettingsTab("icons", "Icons", icon: "extension:queue")
+                .AddAction("manifest", "Manifest", "toolbar", ["video"]);
+            foreach (var icon in new[] { "history", "extension:unknown", "extension:missing", "extension:outside", "extension:empty" })
+                builder.AddTab("video", icon, icon, "Tab", icon: icon);
+            return builder.Build();
+        }
+
+        public IReadOnlyList<ExtensionAction> GetActions() => [new("method", "Method", Id, "bulk", ["video"])];
+    }
+
+    [Fact]
     public void AggregatedManifest_OrdersEqualPriorityComponentOverridesByExtensionAndComponentName()
     {
         var manager = new ExtensionManager(new ExtensionContext

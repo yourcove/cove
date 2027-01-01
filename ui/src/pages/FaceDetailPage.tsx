@@ -21,10 +21,11 @@ import {
 } from "lucide-react";
 import { FaceMatchesView } from "../components/FaceMatchesView";
 import { FaceReviewPanel } from "../components/FaceReviewPanel";
-import { faces, performers } from "../api/client";
+import { faces } from "../api/client";
 import type {
   Face,
   FaceAppearance,
+  FaceAppearanceGroup,
   FaceDeleteImpact,
   FaceSimilar,
   FaceSuggestion,
@@ -34,9 +35,7 @@ import type {
 import { useAuth } from "../auth/AuthContext";
 import { canDeleteEntity, canReadEntity, canWriteEntity } from "../auth/visibility";
 import { useBackNavigation } from "../hooks/useBackNavigation";
-import { useAutocomplete } from "../hooks/useAutocomplete";
 import { useEntityEngagement } from "../hooks/useEntityEngagement";
-import { AutocompleteDropdown } from "../components/AutocompleteDropdown";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { FaceMergedFaces } from "../components/FaceMergedFaces";
 import { DetailListPagination, DetailListToolbar } from "../components/DetailListToolbar";
@@ -48,15 +47,13 @@ import { FaceSplitDialog } from "../components/FaceSplitDialog";
 import { useFaceCapabilities } from "../hooks/useFaceCapabilities";
 import { FaceCompareDialog, readReferenceLinkInfo } from "../components/FaceCompareDialog";
 import { buildFaceCarouselSampleImageUrls, buildFaceHeroImageUrls } from "../components/faceComparisonImages";
-import {
-  FaceAppearanceBreakdown,
-  type FaceMoveOutcome,
-  MoveOutcomeList,
-  useFaceImageSources,
-} from "../components/FaceAppearanceBreakdown";
+import { FaceAppearanceBreakdown, useFaceImageSources } from "../components/FaceAppearanceBreakdown";
+import { type FaceMoveOutcome, MoveOutcomeList } from "../components/faceAppearanceMoves";
+import { FaceSuspiciousAppearances, NOTHING_SELECTED } from "../components/FaceSuspiciousAppearances";
 import { faceDisplayName, faceShownName } from "../utils/faceDisplay";
 import { DetailSkeleton } from "../components/DetailSkeleton";
 import { EditModal } from "../components/EditModal";
+import { EntityReferenceSelector } from "../components/EntityReferenceSelector";
 import { EntityHeroLayout, HERO_PRIMARY_ACTION_BUTTON_CLASS } from "../components/EntityHeroLayout";
 import { FloatingActionMenu } from "../components/FloatingActionMenu";
 import { EntityDetailTabs } from "../components/EntityDetailTabs";
@@ -67,6 +64,8 @@ import { useDetailListQuery } from "../hooks/useDetailListQuery";
 import {
   DetailListStateCacheProvider,
   useDetailListUrlState,
+  useDetailBooleanUrlState,
+  useDetailStringUrlState,
   useDetailTabUrlState,
 } from "../hooks/useDetailListUrlState";
 import { VirtualizedEntityGrid } from "../components/VirtualizedEntityLayouts";
@@ -82,13 +81,16 @@ import {
 } from "../utils/queryLoadState";
 import { LoadedImage } from "../components/LoadedImage";
 import { buildCurrentUrl, buildRoutePath, emitLocationChange, navigateToUrl } from "../router/location";
+import { markPerformerListsStale } from "../components/performerListInvalidation";
 
 interface Props {
   id: number;
   onNavigate: (r: any) => void;
 }
 
-const FACE_TABS = ["overview", "appearances", "similar", "review"] as const;
+/** What the Appears In tab keeps in the URL besides its list state. */
+const FACE_TAB_URL_KEYS = ["show", "less"];
+const FACE_TABS = ["overview", "appearances", "similar", "review", "history"] as const;
 
 // A face can be merged into another while its page is open: linking it to a performer lets a face extension merge it
 // into the performer's other faces in the background. The page then moves on to the face that kept its appearances,
@@ -140,9 +142,10 @@ function isFaceTab(value: string): value is FaceTab {
   return (FACE_TABS as readonly string[]).includes(value);
 }
 
-type FaceAppearanceListItem = FaceAppearance & { id: string | number };
+type FaceAppearanceGroupListItem = Omit<FaceAppearanceGroup, "id"> & { id: string; groupId: number };
 
 const APPEARANCE_SORT_OPTIONS = [
+  { value: "date", label: "Date" },
   { value: "random", label: "Random" },
   { value: "last_seen", label: "Last Seen" },
   { value: "first_seen", label: "First Seen" },
@@ -162,7 +165,7 @@ const SIMILAR_SORT_OPTIONS = [
 ];
 
 const SIMILAR_DEFAULT_FILTER: FindFilter = { page: 1, perPage: 18, sort: "distance", direction: "asc" };
-const APPEARANCE_DEFAULT_FILTER: FindFilter = { page: 1, perPage: 24, sort: "last_seen", direction: "desc" };
+const APPEARANCE_DEFAULT_FILTER: FindFilter = { page: 1, perPage: 24, sort: "date", direction: "desc" };
 const GRID_OR_LIST = ["grid", "list"] as const;
 type GridOrList = (typeof GRID_OR_LIST)[number];
 
@@ -179,11 +182,11 @@ function querySimilarFaces(faceId: number, nextFilter: FindFilter) {
   });
 }
 
-async function queryFaceAppearances(
+async function queryFaceAppearanceGroups(
   faceId: number,
   nextFilter: FindFilter,
-): Promise<PaginatedResponse<FaceAppearanceListItem>> {
-  const page = await faces.appearances(faceId, {
+): Promise<PaginatedResponse<FaceAppearanceGroupListItem>> {
+  const page = await faces.appearanceGroups(faceId, {
     q: nextFilter.q?.trim() || undefined,
     sort: nextFilter.sort,
     direction: nextFilter.direction,
@@ -191,7 +194,11 @@ async function queryFaceAppearances(
     page: nextFilter.page ?? 1,
     perPage: nextFilter.perPage ?? 24,
   });
-  return { ...page, items: page.items.map((appearance) => ({ ...appearance, id: appearance.appearanceId })) };
+  return {
+    ...page,
+    // A video, a gallery and an image can share a number, so the list tells them apart by kind as well.
+    items: page.items.map((group) => ({ ...group, id: `${group.kind}:${group.id}`, groupId: group.id })),
+  };
 }
 
 /**
@@ -309,10 +316,10 @@ function useFaceAppearancesList(faceId: number) {
         : urlState.filter,
     [urlState.displayMode, urlState.filter],
   );
-  const query = useDetailListQuery<FaceAppearanceListItem>({
-    queryKey: ["face", faceId, "appearances"],
+  const query = useDetailListQuery<FaceAppearanceGroupListItem>({
+    queryKey: ["face", faceId, "appearance-groups"],
     filter,
-    queryFn: (nextFilter) => queryFaceAppearances(faceId, nextFilter),
+    queryFn: (nextFilter) => queryFaceAppearanceGroups(faceId, nextFilter),
   });
   return { ...urlState, filter, zoomLevel, setZoomLevel, query };
 }
@@ -390,7 +397,9 @@ function FaceDetailPage({ id, onNavigate }: Props) {
   const tabsRef = useRef<HTMLDivElement | null>(null);
 
   // The tab lives in the URL ("?tab=similar"), so a link, a reload or Back opens the same tab.
-  const { activeTab: urlTab, setActiveTab } = useDetailTabUrlState<string>("overview");
+  const { activeTab: urlTab, setActiveTab } = useDetailTabUrlState<string>("overview", FACE_TAB_URL_KEYS);
+  const [appearanceView, setAppearanceView] = useDetailStringUrlState("show");
+  const [includeLessSuspicious, setIncludeLessSuspicious] = useDetailBooleanUrlState("less");
   const canReview = canWriteFace && canReadPerformers && !!face?.performerId;
   const activeTab: FaceTab = isFaceTab(urlTab) && (urlTab !== "review" || canReview) ? urlTab : "overview";
 
@@ -404,12 +413,13 @@ function FaceDetailPage({ id, onNavigate }: Props) {
     queryFn: (nextFilter) => querySimilarFaces(id, nextFilter),
     enabled: activeTab !== "similar",
   });
-  const { data: appearancesCountPage } = useDetailListQuery<FaceAppearanceListItem>({
-    queryKey: ["face", id, "appearances"],
-    filter: APPEARANCE_DEFAULT_FILTER,
-    queryFn: (nextFilter) => queryFaceAppearances(id, nextFilter),
-    enabled: activeTab !== "appearances" && face != null && !face.appearanceCount,
+  // It counts videos and images, where the open list counts galleries, so it is asked for on that tab too.
+  const { data: appearancesCountPage } = useQuery({
+    queryKey: ["face", id, "appearances", "count"],
+    queryFn: () => faces.appearances(id, { page: 1, perPage: 1 }),
+    enabled: face != null && !face.appearanceCount,
   });
+  const appearanceCount = face?.appearanceCount || (appearancesCountPage?.totalCount ?? 0);
 
   const { data: deleteImpact, isLoading: deleteImpactLoading } = useQuery({
     queryKey: ["face", id, "delete-impact"],
@@ -442,7 +452,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
   const faceDetections = useMemo(() => faceDetectionsData ?? [], [faceDetectionsData]);
 
   const [label, setLabel] = useState("");
-  const [performerSearch, setPerformerSearch] = useState("");
+  const [performerSearchFailed, setPerformerSearchFailed] = useState(false);
   const [mergeSearch, setMergeSearch] = useState("");
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isMergeModalOpen, setIsMergeModalOpen] = useState(false);
@@ -514,18 +524,8 @@ function FaceDetailPage({ id, onNavigate }: Props) {
     return () => document.removeEventListener("pointerdown", handlePointerDown);
   }, [showActionsMenu]);
 
-  const performerSearchTerm = performerSearch.trim();
   const mergeSearchTerm = mergeSearch.trim();
   const normalizedNewPerformerName = newPerformerName.trim();
-
-  const performerMatchesQuery = useQuery({
-    queryKey: ["face", id, "performer-search", performerSearchTerm],
-    queryFn: () => performers.find({ q: performerSearchTerm, page: 1, perPage: 6 }),
-    enabled: canWriteFace && performerSearchTerm.length >= 2,
-    // Keep the last results on screen while the next keystroke searches, instead of flashing to a loading
-    // line on every key; they are disabled meanwhile because they answer the previous text.
-    placeholderData: keepPreviousData,
-  });
 
   const mergeMatchesQuery = useQuery({
     queryKey: ["face", id, "merge-search", mergeSearchTerm],
@@ -540,6 +540,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
     queryClient.invalidateQueries({ queryKey: ["face", id, "suggestions"] });
     queryClient.invalidateQueries({ queryKey: ["face", id, "similar"] });
     queryClient.invalidateQueries({ queryKey: ["faces"] });
+    markPerformerListsStale(queryClient);
     if (updated?.performerId != null) {
       queryClient.invalidateQueries({ queryKey: ["performer", updated.performerId] });
     }
@@ -565,7 +566,6 @@ function FaceDetailPage({ id, onNavigate }: Props) {
   const linkMutation = useMutation({
     mutationFn: (performerId?: number) => faces.link(id, { performerId }),
     onSuccess: (updated) => {
-      setPerformerSearch("");
       invalidateFace(updated);
     },
   });
@@ -585,13 +585,24 @@ function FaceDetailPage({ id, onNavigate }: Props) {
 
   // Correcting a cluster that swallowed someone else's appearances. Both actions re-home occurrences
   // onto other faces, so refresh every face query (this one's counts, appearances and similar list).
-  const { canEditOccurrences } = useFaceCapabilities(canWriteFace);
+  const { canEditOccurrences, canGroupSuggestions, isLoading: loadingCapabilities } = useFaceCapabilities(canWriteFace);
+  // The comparison needs a linked performer, and a provider that this user may use.
+  const canReviewSuspicious = canReview && canGroupSuggestions && face?.mergedIntoFaceId == null;
+  const showsSuspicious = canReviewSuspicious && appearanceView === "suspicious";
+  const [suspiciousSelection, setSuspiciousSelection] = useState(NOTHING_SELECTED);
+  // What was wrong for one performer can be right for another, so a new link starts without a selection.
+  const [selectionPerformerId, setSelectionPerformerId] = useState(face?.performerId);
+  if (face && face.performerId !== selectionPerformerId) {
+    setSelectionPerformerId(face.performerId);
+    setSuspiciousSelection(NOTHING_SELECTED);
+  }
   const canCorrectAppearances = canWriteFace && canEditOccurrences;
   const askConfirmation = useConfirmation(canCorrectAppearances, id);
   const [splitAppearance, setSplitAppearance] = useState<FaceAppearanceHost | null>(null);
   const refreshAfterAppearanceEdit = (hostType: FaceAppearance["hostType"]) => {
     queryClient.invalidateQueries({ queryKey: ["face"] });
     queryClient.invalidateQueries({ queryKey: ["faces"] });
+    markPerformerListsStale(queryClient);
     queryClient.invalidateQueries({ queryKey: [hostType] });
   };
   const markNotPresentMutation = useMutation({
@@ -617,6 +628,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
     mutationFn: () => faces.delete(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["faces"] });
+      markPerformerListsStale(queryClient);
       goToOrigin();
     },
   });
@@ -646,6 +658,8 @@ function FaceDetailPage({ id, onNavigate }: Props) {
       setSetNewPerformerImage(true);
       invalidateFace(updated);
       queryClient.invalidateQueries({ queryKey: ["performers"] });
+      // A search for this name made before the create would still say that no performer has it.
+      queryClient.invalidateQueries({ queryKey: ["entity-reference-selector", "performer"] });
       if (updated.performerId != null) {
         queryClient.invalidateQueries({ queryKey: ["performer", updated.performerId] });
       }
@@ -662,40 +676,10 @@ function FaceDetailPage({ id, onNavigate }: Props) {
   }, [face, normalizedLabel]);
 
   const mergeCandidates = (mergeMatchesQuery.data?.items ?? []).filter((candidate) => candidate.id !== id);
-  const performerMatches = performerMatchesQuery.data?.items ?? [];
-  const performerSearchState = getSearchResultState(performerMatchesQuery, performerMatches.length);
   const performerInputId = useId();
-  const performerOptions =
-    performerSearchTerm.length >= 2 && performerSearchState === "results"
-      ? performerMatches.map((performer) => ({
-          key: String(performer.id),
-          value: performer,
-          disabled: performerMatchesQuery.isPlaceholderData,
-        }))
-      : [];
-  const {
-    activeKey: activePerformerKey,
-    getOptionProps: getPerformerOptionProps,
-    inputProps: performerInputProps,
-    inputRef: performerInputRef,
-    isOpen: performerResultsOpen,
-    listboxProps: performerListboxProps,
-    listboxRef: performerListboxRef,
-  } = useAutocomplete({
-    items: performerOptions,
-    inputValue: performerSearch,
-    onInputValueChange: setPerformerSearch,
-    onSelect: (performer) => linkMutation.mutate(performer.id),
-    disabled: linkMutation.isPending || activeTab !== "overview",
-    busy: performerMatchesQuery.isPlaceholderData,
-    preserveActiveKeyOnInputChange: true,
-  });
-  const showPerformerResults =
-    performerResultsOpen && performerSearchTerm.length > 0 && performerSearchState !== "error";
   const mergeSearchState = getSearchResultState(mergeMatchesQuery, mergeCandidates.length);
   // A failed search cannot say whether the performer already exists, so creating one now could duplicate it.
-  const createPerformerBlocked = performerSearchTerm.length >= 2 && performerSearchState === "error";
-  const createPerformerBlockedTitle = createPerformerBlocked
+  const createPerformerBlockedTitle = performerSearchFailed
     ? "The performer search failed, so it is not known whether this performer exists. Try the search again first."
     : undefined;
   // Shares its request with the Appears In tab. A cover whose detection is known replaces that detection in the
@@ -714,6 +698,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
   const [undoMergeBusy, setUndoMergeBusy] = useState(false);
   const pageBusy =
     appearancesBusy ||
+    Object.keys(suspiciousSelection.chosen).length > 0 ||
     reviewBusy ||
     undoMergeBusy ||
     comparingSuggestion != null ||
@@ -771,7 +756,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
   const tabs = useMemo(
     () => [
       { key: "overview", label: "Overview" },
-      { key: "appearances", label: "Appears In", count: face?.appearanceCount || appearancesCountPage.totalCount },
+      { key: "appearances", label: "Appears In", count: appearanceCount },
       {
         key: "similar",
         label: "Similar Performers",
@@ -780,8 +765,9 @@ function FaceDetailPage({ id, onNavigate }: Props) {
         count: hasSimilarCount ? similarCountPage.totalCount : undefined,
       },
       ...(canReview ? [{ key: "review", label: "Review Faces" }] : []),
+      { key: "history", label: "History" },
     ],
-    [canReview, face?.appearanceCount, appearancesCountPage.totalCount, hasSimilarCount, similarCountPage.totalCount],
+    [canReview, appearanceCount, hasSimilarCount, similarCountPage.totalCount],
   );
 
   useDocumentTitle(face ? title : null);
@@ -885,7 +871,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
                 <button
                   type="button"
                   onClick={() => setIsCreatePerformerModalOpen(true)}
-                  disabled={createPerformerBlocked}
+                  disabled={performerSearchFailed}
                   title={createPerformerBlockedTitle}
                   className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm text-foreground transition-colors hover:border-accent disabled:cursor-not-allowed disabled:opacity-50"
                 >
@@ -904,67 +890,21 @@ function FaceDetailPage({ id, onNavigate }: Props) {
               >
                 Link to performer
               </label>
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-                <input
-                  {...performerInputProps}
-                  ref={performerInputRef}
-                  id={performerInputId}
-                  type="text"
-                  value={performerSearch}
-                  disabled={linkMutation.isPending}
-                  aria-expanded={showPerformerResults}
-                  aria-controls={showPerformerResults ? performerListboxProps.id : undefined}
-                  placeholder="Search performers"
-                  className="w-full rounded-lg border border-border bg-input py-2 pl-9 pr-3 text-sm text-foreground outline-none focus:border-accent"
-                />
-              </div>
-              {createPerformerBlocked ? (
-                <ListLoadError
-                  error={normalizeQueryError(performerMatchesQuery.error) ?? new Error("Search failed")}
-                  onRetry={() => {
-                    performerInputRef.current?.focus();
-                    void performerMatchesQuery.refetch();
-                  }}
-                  title="Could not search performers"
-                  className="mt-1"
-                />
-              ) : null}
-              {showPerformerResults ? (
-                <AutocompleteDropdown
-                  anchorRef={performerInputRef}
-                  containerRef={performerListboxRef}
-                  className="rounded border border-border bg-surface"
-                  {...performerListboxProps}
-                >
-                  {performerSearchTerm.length < 2 ? (
-                    <div className="px-3 py-2 text-sm text-muted">
-                      Type at least two characters to search performers.
-                    </div>
-                  ) : performerSearchState === "searching" ? (
-                    <div className="px-3 py-2 text-sm text-muted">Searching performers...</div>
-                  ) : performerSearchState === "empty" ? (
-                    <div className="px-3 py-2 text-sm text-muted">No performers matched that search.</div>
-                  ) : null}
-                  {performerOptions.map((option) => (
-                    <button
-                      key={option.key}
-                      {...getPerformerOptionProps<HTMLButtonElement>(option)}
-                      type="button"
-                      disabled={option.disabled}
-                      className={`flex w-full min-w-0 items-center justify-between gap-2 px-3 py-2 text-left text-sm ${activePerformerKey === option.key ? "bg-accent text-white" : "text-foreground enabled:hover:bg-card"} disabled:cursor-wait!`}
-                    >
-                      <span className="truncate">{option.value.name}</span>
-                      <span className="shrink-0 text-xs">{option.value.videoCount ?? 0} videos</span>
-                    </button>
-                  ))}
-                </AutocompleteDropdown>
-              ) : null}
+              <EntityReferenceSelector
+                entityType="performer"
+                onChange={(performerId) => {
+                  if (performerId != null) linkMutation.mutate(performerId);
+                }}
+                inputId={performerInputId}
+                placeholder="Search performers"
+                disabled={linkMutation.isPending}
+                // Create Performer makes one from this face, with its image.
+                creatable={false}
+                onSearchFailedChange={setPerformerSearchFailed}
+              />
             </div>
           ) : null}
         </section>
-
-        <FaceMergedFaces faceId={id} canWrite={canWriteFace} onNavigate={onNavigate} onBusyChange={setUndoMergeBusy} />
 
         {!face.performerId && canWriteFace ? (
           <section className="space-y-4">
@@ -1027,7 +967,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
     </div>
   );
 
-  const appearancesContent = (
+  const allAppearancesContent = (
     <FaceAppearancesListScope faceId={id}>
       {({
         filter: appearanceFilter,
@@ -1051,23 +991,16 @@ function FaceDetailPage({ id, onNavigate }: Props) {
             <div>
               <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">Appears In</h2>
               <p className="mt-1 text-sm text-secondary">
-                Every video and image this face appears in, with the face as it looks in each appearance there.
+                Every video, gallery and image this face appears in, with the face as it looks there and the performers
+                of each.
               </p>
             </div>
             <div className="text-xs text-muted">
               {appearancesLoadError
                 ? "Unavailable"
-                : `${faceAppearancesPage.totalCount} appearance${faceAppearancesPage.totalCount === 1 ? "" : "s"}`}
+                : `${faceAppearancesPage.totalCount} ${faceAppearancesPage.totalCount === 1 ? "entry" : "entries"}`}
             </div>
           </div>
-
-          {moveResult?.faceId === id ? (
-            <MoveOutcomeList
-              outcomes={moveResult.outcomes}
-              onNavigate={onNavigate}
-              onDismiss={() => setMoveResult(null)}
-            />
-          ) : null}
 
           <ListQueryState
             header={
@@ -1108,7 +1041,8 @@ function FaceDetailPage({ id, onNavigate }: Props) {
                   key={face.id}
                   face={face}
                   faceTitle={title}
-                  appearances={faceAppearancesPage.items}
+                  groups={faceAppearancesPage.items.map((group) => ({ ...group, id: group.groupId }))}
+                  searchTerm={appearanceFilter.q?.trim() || undefined}
                   detections={faceDetections}
                   canWrite={canWriteFace}
                   canEditOccurrences={canEditOccurrences}
@@ -1122,7 +1056,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
                 />
               ) : (
                 <FaceAppearancesGrid
-                  appearances={faceAppearancesPage.items}
+                  groups={faceAppearancesPage.items}
                   onNavigate={onNavigate}
                   onSplit={canCorrectAppearances ? setSplitAppearance : undefined}
                   onMarkNotPresent={canCorrectAppearances ? confirmMarkNotPresent : undefined}
@@ -1146,6 +1080,57 @@ function FaceDetailPage({ id, onNavigate }: Props) {
       )}
     </FaceAppearancesListScope>
   );
+  const appearancesContent = (
+    <div className="space-y-4">
+      {canReviewSuspicious ? (
+        <div
+          className="inline-flex rounded-lg border border-border p-0.5"
+          role="group"
+          aria-label="Appearances to show"
+        >
+          {([null, "suspicious"] as const).map((view) => (
+            <button
+              key={view ?? "all"}
+              type="button"
+              aria-pressed={showsSuspicious === (view === "suspicious")}
+              className="rounded-md px-3 py-1 text-sm text-secondary hover:text-foreground aria-pressed:bg-accent/15 aria-pressed:text-accent"
+              onClick={() => setAppearanceView(view)}
+            >
+              {view ? "Suspicious" : "All"}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {moveResult?.faceId === id ? (
+        <MoveOutcomeList outcomes={moveResult.outcomes} onNavigate={onNavigate} onDismiss={() => setMoveResult(null)} />
+      ) : null}
+      {showsSuspicious ? (
+        <FaceSuspiciousAppearances
+          key={`${face.id}:${face.performerId}`}
+          face={face}
+          faceTitle={title}
+          includeLess={includeLessSuspicious}
+          onIncludeLessChange={setIncludeLessSuspicious}
+          selection={suspiciousSelection}
+          onSelectionChange={setSuspiciousSelection}
+          canMove={canCorrectAppearances}
+          onMoved={(outcomes) => setMoveResult({ faceId: id, outcomes })}
+          onBusyChange={setAppearancesBusy}
+          onChanged={(hostTypes) => {
+            invalidateFace();
+            hostTypes.forEach(refreshAfterAppearanceEdit);
+          }}
+        />
+      ) : canReview && loadingCapabilities && appearanceView === "suspicious" ? (
+        // Not known yet whether this view is available, so do not load every appearance for nothing.
+        <p className="text-sm text-secondary" role="status">
+          Loading appearances...
+        </p>
+      ) : (
+        allAppearancesContent
+      )}
+    </div>
+  );
 
   const activeTabContent =
     activeTab === "similar" ? (
@@ -1160,6 +1145,8 @@ function FaceDetailPage({ id, onNavigate }: Props) {
       />
     ) : activeTab === "appearances" ? (
       appearancesContent
+    ) : activeTab === "history" ? (
+      <FaceMergedFaces faceId={id} canWrite={canWriteFace} onNavigate={onNavigate} onBusyChange={setUndoMergeBusy} />
     ) : (
       overviewContent
     );
@@ -1211,7 +1198,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
                   setIsCreatePerformerModalOpen(true);
                   setShowActionsMenu(false);
                 }}
-                disabled={createPerformerBlocked}
+                disabled={performerSearchFailed}
                 title={createPerformerBlockedTitle}
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-foreground transition-colors hover:bg-surface disabled:cursor-not-allowed disabled:opacity-50"
               >
@@ -1254,11 +1241,12 @@ function FaceDetailPage({ id, onNavigate }: Props) {
         imageAlt={title}
         imageFallback={<Fingerprint className="h-14 w-14" />}
         title={titleWithProvenance}
+        titleText={title}
         counts={[
           {
             key: "appearances",
             label: "Appearances",
-            value: face.appearanceCount || appearancesCountPage.totalCount,
+            value: appearanceCount,
             icon: <Eye className="h-4 w-4" />,
           },
           { key: "videos", label: "Videos", value: face.videoCount, icon: <Film className="h-4 w-4" /> },
@@ -1380,13 +1368,13 @@ function FaceDetailPage({ id, onNavigate }: Props) {
               type="text"
               value={mergeSearch}
               onChange={(event) => setMergeSearch(event.target.value)}
-              placeholder="Search by face label or linked performer"
+              placeholder="Search by face label or performer"
               className="w-full rounded-lg border border-border bg-input py-2 pl-9 pr-3 text-sm text-foreground outline-none focus:border-accent"
             />
           </div>
           {mergeSearchTerm.length < 2 ? (
             <p className="text-sm text-secondary">
-              Type at least two characters to search merge targets by face label or linked performer name.
+              Type at least two characters to search merge targets by face label or performer name.
             </p>
           ) : mergeSearchState === "error" ? (
             <ListLoadError
@@ -1578,7 +1566,9 @@ function FaceCandidateRow({
         )}
       </div>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-medium text-foreground">{title}</div>
+        <div className="truncate text-sm font-medium text-foreground" title={title}>
+          {title}
+        </div>
         <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-secondary">
           {face.performerId && face.performerName ? (
             <span className="inline-flex items-center gap-1 text-accent">
@@ -1607,7 +1597,7 @@ function FaceCandidateRow({
 }
 
 function FaceAppearancesGrid({
-  appearances,
+  groups,
   onNavigate,
   onSplit,
   onMarkNotPresent,
@@ -1618,7 +1608,7 @@ function FaceAppearancesGrid({
   isFetchingNextPage,
   loadMore,
 }: {
-  appearances: FaceAppearanceListItem[];
+  groups: FaceAppearanceGroupListItem[];
   onNavigate: (r: any) => void;
   onSplit?: (host: FaceAppearanceHost) => void;
   onMarkNotPresent?: (host: FaceAppearanceHost) => void;
@@ -1631,8 +1621,8 @@ function FaceAppearancesGrid({
 }) {
   return (
     <VirtualizedEntityGrid
-      items={appearances}
-      getItemKey={(appearance) => appearance.appearanceId}
+      items={groups}
+      getItemKey={(group) => group.id}
       minCardWidth={`${getEntityCardMinWidthPx("faces", zoomLevel)}px`}
       virtualMinColumnWidth={getEntityCardMinWidthPx("faces", zoomLevel)}
       estimateRowHeight={280}
@@ -1642,14 +1632,16 @@ function FaceAppearancesGrid({
       hasNextPage={hasNextPage}
       isFetchingNextPage={isFetchingNextPage}
       loadMore={loadMore}
-      renderItem={(appearance) => (
+      renderItem={(group) => (
         <FaceAppearanceTile
-          appearance={appearance}
-          onClick={() => onNavigate({ page: appearance.hostType, id: appearance.hostId })}
+          group={{ ...group, id: group.groupId }}
+          onClick={() => onNavigate({ page: group.kind, id: group.groupId })}
+          onNavigate={onNavigate}
         >
-          {onSplit || onMarkNotPresent ? (
+          {/* A correction is about one video or image. Those in a gallery are picked out in the list view. */}
+          {group.kind !== "gallery" && (onSplit || onMarkNotPresent) ? (
             <AppearanceCorrectionActions
-              appearance={appearance}
+              appearance={group.items[0].appearance}
               onSplit={onSplit}
               onMarkNotPresent={onMarkNotPresent}
               markingNotPresent={markingNotPresent}
@@ -1764,7 +1756,10 @@ function FacePerformerChip({
   const content = (
     <>
       <Link2 className="h-3.5 w-3.5 shrink-0" />
-      <span className="sr-only">Linked to</span> <span className="min-w-0 truncate">{name}</span>
+      <span className="sr-only">Linked to</span>{" "}
+      <span className="min-w-0 truncate" title={name}>
+        {name}
+      </span>
     </>
   );
   return (

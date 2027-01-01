@@ -20,7 +20,8 @@ public class User : BaseEntity
 
     /// <summary>
     /// If true, user is temporarily locked out (e.g. by failed-login policy) until <see cref="LockedUntil"/>.
-    /// The flag stays set after that time passes, so check both together.
+    /// The flag stays set after that time passes, so check both together. The temporary lockout refuses
+    /// only the password; a lock without an end time also refuses sessions, API tokens and external sign-in.
     /// </summary>
     public bool IsLocked { get; set; }
 

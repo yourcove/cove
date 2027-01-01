@@ -65,6 +65,9 @@ public sealed class IdentifyJobService(
                     .Where(endpoint => !string.IsNullOrWhiteSpace(endpoint))
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToList();
+            // It leaves the scrapers out, so it would ask nobody and store "no candidates" for every new video.
+            if (dryRun && endpoints.Count == 0)
+                throw new InvalidOperationException("A run that applies nothing asks only metadata servers, and none is selected.");
             var sourceOrder = endpoints
                 .Select((endpoint, index) => new { endpoint, index })
                 .ToDictionary(item => item.endpoint, item => item.index, StringComparer.OrdinalIgnoreCase);
@@ -84,7 +87,7 @@ public sealed class IdentifyJobService(
                 OnlyExistingTags = !(opts?.CreateTags ?? identifyDefaults.CreateTags),
                 OnlyExistingPerformers = !(opts?.CreatePerformers ?? identifyDefaults.CreatePerformers),
                 OnlyExistingStudio = !(opts?.CreateStudios ?? identifyDefaults.CreateStudios),
-                MarkOrganized = opts?.MarkOrganized ?? false,
+                MarkOrganized = opts?.MarkOrganizedChoice ?? identifyDefaults.MarkOrganized,
                 FieldStrategies = opts?.FieldStrategies,
                 PerformerGenders = opts?.PerformerGenders,
                 SkipSingleNamePerformers = opts?.SkipSingleNamePerformers ?? true,
@@ -105,6 +108,12 @@ public sealed class IdentifyJobService(
                 if (!messages.Contains(message, StringComparer.Ordinal))
                     messages.Add(message);
             }
+
+            static bool SameEndpoint(string first, string second)
+                => string.Equals(first.Trim().TrimEnd('/'), second.Trim().TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+            // A match from a server that is no longer set up cannot be applied, so it only stays to say what a
+            // link on the video is.
+            bool IsConfigured(string endpoint) => config.Scraping.MetadataServers.Any(server => SameEndpoint(server.Endpoint, endpoint));
 
             Task<Video> LoadVideoAsync(int videoId) => dbCtx.Videos
                 .Include(entity => entity.Files).ThenInclude(file => file.Fingerprints)
@@ -138,6 +147,12 @@ public sealed class IdentifyJobService(
                     string? appliedSource = null;
                     string? appliedRemoteId = null;
                     string? mergeSource = null;
+                    var waitsForAPerson = false;
+                    // Which servers were checked in full: only their earlier matches are replaced.
+                    IReadOnlyList<string> answered = [];
+                    bool KeepsEarlier(string endpoint, bool linked) => (linked || IsConfigured(endpoint)) && !answered.Any(other => SameEndpoint(other, endpoint));
+                    // The best match's record on each server, so that applying it later chooses as this run would.
+                    IReadOnlyList<MatchServerRecordDto>? records = null;
 
                     if (metadataServerSvc != null && endpoints.Count > 0)
                     {
@@ -150,6 +165,7 @@ public sealed class IdentifyJobService(
                         try
                         {
                             scored = await evidence.ScoreAsync(video, candidates, ct);
+                            answered = gathered.AnsweredEndpoints;
                             foreach (var candidate in scored)
                             {
                                 logger.LogTrace(
@@ -163,7 +179,11 @@ public sealed class IdentifyJobService(
                             }
 
                             var best = ResearchPlanner.Group(scored, PrecedenceOf, threshold).FirstOrDefault(group => !group.Primary.Rejected);
-                            if (scored.Any(candidate => candidate.LinkQuestioned))
+                            var linkQuestioned = scored.Any(candidate => candidate.LinkQuestioned)
+                                || await evidence.LinkStaysQuestionedAsync(video.Id, scored, KeepsEarlier, ct);
+                            if (best != null && !linkQuestioned)
+                                records = ResearchPlanner.RecordsOf(best, PrecedenceOf);
+                            if (linkQuestioned)
                             {
                                 // The video is linked to one scene and the evidence says another. A run
                                 // neither refreshes the video from a link it doubts nor swaps the link
@@ -188,14 +208,18 @@ public sealed class IdentifyJobService(
                                 appliedSource = primary.Endpoint;
                                 appliedRemoteId = primary.Id;
 
-                                if (dryRun)
+                                waitsForAPerson = await evidence.WaitsForAPersonAsync(video.Id, threshold, scored, records, KeepsEarlier, ct);
+                                if (dryRun || waitsForAPerson)
                                 {
+                                    // Saving it beside the earlier matches is what turns it into one to review.
                                     outcome = VideoMatchOutcomes.WouldApply;
                                 }
                                 else
                                 {
                                     mergeSource = primary.MetadataServerName;
-                                    var imported = await metadataServerSvc.MergeVideoWithWarningsAsync(video, primary.Endpoint, primary.Id, importConfig, ct);
+                                    // Nobody looks at this apply, so it never replaces what a person entered.
+                                    var videoImport = VideoHandEdits.Protect(importConfig, await RefreshHandEditedAsync(dbCtx, video, ct));
+                                    var imported = await metadataServerSvc.MergeVideoWithWarningsAsync(video, primary.Endpoint, primary.Id, videoImport, ct);
                                     if (!imported.Imported)
                                     {
                                         RecordFailure(primary.MetadataServerName, "The scene could not be fetched again to apply it.");
@@ -209,7 +233,7 @@ public sealed class IdentifyJobService(
                                         await dbCtx.SaveChangesAsync(ct);
                                         var warnings = imported.Warnings.ToList();
                                         var added = await ResearchPlanner.ApplySecondariesAsync(
-                                            dbCtx, metadataServerSvc, video, primary, others, importConfig, multipleServers, logger, ct);
+                                            dbCtx, metadataServerSvc, video, primary, others, videoImport, multipleServers, logger, ct);
                                         warnings.AddRange(added.Warnings);
                                         // The first server's record is applied and saved; only the
                                         // addition from the failing one is lost.
@@ -251,7 +275,7 @@ public sealed class IdentifyJobService(
                     {
                         try
                         {
-                            var scraperId = await TryScraperResearchVideoAsync(video, enabledScraperIds, opts, identifyDefaults, scraperSvc, scrapeAttemptSvc, ct);
+                            var scraperId = await TryScraperResearchVideoAsync(dbCtx, video, enabledScraperIds, opts, identifyDefaults, scraperSvc, scrapeAttemptSvc, ct);
                             if (scraperId != null)
                             {
                                 outcome = VideoMatchOutcomes.Applied;
@@ -273,8 +297,11 @@ public sealed class IdentifyJobService(
 
                     dbCtx.ChangeTracker.Clear();
                     await evidence.SaveResultAsync(
-                        video.Id, runId, outcome, threshold, scored, appliedSource, appliedRemoteId,
-                        videoFailures.Count > 0 ? string.Join("; ", videoFailures) : null, ct);
+                        video.Id, runId, outcome, threshold, scored, records, appliedSource, appliedRemoteId,
+                        videoFailures.Count > 0 ? string.Join("; ", videoFailures) : null,
+                        KeepsEarlier, ct);
+                    if (waitsForAPerson && outcome == VideoMatchOutcomes.WouldApply)
+                        outcome = VideoMatchOutcomes.BelowThreshold;
 
                     switch (outcome)
                     {
@@ -287,7 +314,10 @@ public sealed class IdentifyJobService(
                             unit.Complete(JobUnitOutcome.Succeeded);
                             break;
                         case VideoMatchOutcomes.BelowThreshold:
-                            counts.BelowThreshold++;
+                            if (waitsForAPerson)
+                                counts.Contested++;
+                            else
+                                counts.BelowThreshold++;
                             unit.Complete(JobUnitOutcome.Skipped);
                             break;
                         case VideoMatchOutcomes.LinkQuestioned:
@@ -334,6 +364,8 @@ public sealed class IdentifyJobService(
         public int Applied { get; set; }
         public int WouldApply { get; set; }
         public int BelowThreshold { get; set; }
+        /// <summary>Sure enough, but a match this run did not check points at another scene.</summary>
+        public int Contested { get; set; }
         public int LinkQuestioned { get; set; }
         public int NoCandidates { get; set; }
         public int Failed { get; set; }
@@ -351,6 +383,8 @@ public sealed class IdentifyJobService(
         var summary = new StringBuilder($"Researched {counts.Total} {(counts.Total == 1 ? "video" : "videos")}: ");
         summary.Append(counts.DryRun ? $"{counts.WouldApply} would be applied" : $"{counts.Applied} applied");
         summary.Append($", {counts.BelowThreshold} below {Math.Round(counts.Threshold * 100):0}% confidence");
+        if (counts.Contested > 0)
+            summary.Append($", {counts.Contested} left for you to review because another match points at a different scene");
         if (counts.LinkQuestioned > 0)
             summary.Append($", {counts.LinkQuestioned} linked to a scene the evidence does not support (left as they are; filter videos by Research result to review them)");
         summary.Append($", {counts.NoCandidates} with no candidates");
@@ -429,10 +463,18 @@ public sealed class IdentifyJobService(
         return enabled;
     }
 
+    // The sources can take a while to answer, and the person may have edited the video since it was loaded.
+    private static async Task<List<string>?> RefreshHandEditedAsync(CoveContext dbCtx, Video video, CancellationToken ct)
+    {
+        await dbCtx.Entry(video).ReloadAsync(ct);
+        return (await VideoHandEdits.LoadAsync(dbCtx, [video], ct)).GetValueOrDefault(video.Id);
+    }
+
     // Applies what a scraper returns for a URL already on the video, and returns the scraper's id, or
     // null when nothing was applied. A scrape carries no duration and no fingerprint, so the URL is the
     // only thing tying it to the file; the checks here are what keeps that from being a guess.
     private async Task<string?> TryScraperResearchVideoAsync(
+        CoveContext dbCtx,
         Video video,
         HashSet<string>? enabledScraperIds,
         IdentifyOptionsDto? opts,
@@ -475,7 +517,8 @@ public sealed class IdentifyJobService(
                     continue;
                 }
 
-                var applied = await scrapeAttemptSvc.ApplyAttemptAsync(attempt.Id, BuildScraperIdentifyApplyDto(video, opts, identifyDefaults), ct);
+                var handEdited = await RefreshHandEditedAsync(dbCtx, video, ct);
+                var applied = await scrapeAttemptSvc.ApplyAttemptAsync(attempt.Id, BuildScraperIdentifyApplyDto(video, opts, identifyDefaults, handEdited), ct);
                 if (applied == null)
                     continue;
 
@@ -523,11 +566,11 @@ public sealed class IdentifyJobService(
 
     // Translates the research options into a scraper apply plan: per-field overwrite/merge/ignore plus
     // the create-missing / mark-organized toggles, mirroring the metadata-server import config. As
-    // there, "merge" fills a single-value field the video leaves empty.
-    private static ApplyVideoScrapeAttemptDto BuildScraperIdentifyApplyDto(Video video, IdentifyOptionsDto? opts, IdentifyDefaultsConfig identifyDefaults)
+    // there, "merge" fills a single-value field the video leaves empty, and a hand-edited field is left alone.
+    internal static ApplyVideoScrapeAttemptDto BuildScraperIdentifyApplyDto(Video video, IdentifyOptionsDto? opts, IdentifyDefaultsConfig identifyDefaults, IReadOnlyCollection<string>? handEdited = null)
     {
         var strategies = opts?.FieldStrategies;
-        string Strategy(string key) => strategies != null && strategies.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)
+        string Strategy(string key) => handEdited?.Contains(key, StringComparer.OrdinalIgnoreCase) == true ? "ignore" : strategies != null && strategies.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)
             ? value.Trim().ToLowerInvariant()
             : "merge";
 
@@ -571,6 +614,6 @@ public sealed class IdentifyJobService(
             CreateMissingTags: opts?.CreateTags ?? identifyDefaults.CreateTags,
             CreateMissingPerformers: opts?.CreatePerformers ?? identifyDefaults.CreatePerformers,
             CreateMissingStudio: opts?.CreateStudios ?? identifyDefaults.CreateStudios,
-            MarkOrganized: opts?.MarkOrganized ?? false);
+            MarkOrganized: opts?.MarkOrganizedChoice ?? identifyDefaults.MarkOrganized);
     }
 }

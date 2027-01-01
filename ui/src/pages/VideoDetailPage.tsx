@@ -1,3 +1,6 @@
+import { isPlainEscape } from "../keyboard/keybindings";
+import { useKeySequence } from "../hooks/useKeySequence";
+import { hasPageKeyboardOverlay } from "../utils/overlayState";
 import { VideoMergeEditor } from "../components/VideoMergeEditor";
 import { VideoCreateModal } from "../components/VideoCreateModal";
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
@@ -35,7 +38,6 @@ import {
   Clapperboard,
   FolderOpen,
   Layers,
-  List,
   RefreshCw,
   Camera,
   Image,
@@ -43,7 +45,6 @@ import {
   ExternalLink,
   AlertTriangle,
   Download,
-  X,
   Sparkles,
   Volume2,
   Scissors,
@@ -60,15 +61,7 @@ import { fileCopy } from "../components/duplicates/duplicateModel";
 import { NarrativeText } from "../components/NarrativeText";
 import { FaceSplitDialog } from "../components/FaceSplitDialog";
 import { IsoDateInput } from "../components/IsoDateInput";
-import type {
-  Face,
-  MetadataServer,
-  Video,
-  VideoUpdate,
-  TagApplication,
-  TagProvenance,
-  VideoFilterCriteria,
-} from "../api/types";
+import type { Face, MetadataServer, Video, VideoUpdate, TagProvenance, VideoFilterCriteria } from "../api/types";
 import { buildRouteUrl, navigateToUrl, type Route } from "../router/location";
 import { ExtensionSlot } from "../router/RouteRegistry";
 import { AspectRatingsPanel } from "../components/AspectRatingsPanel";
@@ -82,7 +75,8 @@ import {
 } from "../components/Rating";
 import { VideoSegmentsPanel } from "../components/VideoSegmentsPanel";
 import { type SegmentFilterState, type SegmentFilterContext, EMPTY_SEGMENT_FILTER } from "../components/segmentFilter";
-import { useVideoQueue, type VideoQueueItem } from "../state/VideoQueueContext";
+import { MediaQueuePanel, MediaQueueToggle } from "../components/MediaQueuePanel";
+import { useVideoQueue } from "../state/VideoQueueContext";
 import { useAppConfig } from "../state/AppConfigContext";
 import { useExtensions } from "../extensions/ExtensionLoader";
 import { extensionTabIcon } from "../extensions/extensionIcon";
@@ -91,6 +85,7 @@ import { StringListEditor } from "../components/StringListEditor";
 import { StudioSelector } from "../components/StudioSelector";
 import { ExtensionEntityActions } from "../components/ExtensionEntityActions";
 import { ExtensionErrorBoundary } from "../components/ExtensionErrorBoundary";
+import { ExtensionTabLoading } from "../components/ExtensionTabLoading";
 import { FloatingActionMenu } from "../components/FloatingActionMenu";
 import { RemoteIdsEditor, normalizeRemoteIds, type RemoteIdValue } from "../components/RemoteIdsEditor";
 import { useVideoSprites } from "../hooks/useVideoSprites";
@@ -115,13 +110,16 @@ import { PerformerTile, EntityRefBadge, StudioHeaderImage } from "../components/
 import { formatShownTitle, segmentFaceName } from "./segments/segmentDisplayUtils";
 import { VideoScrubber } from "./videoDetail/VideoTimeline";
 import { useVideoFaces } from "./videoDetail/useVideoFaces";
-import { assignPersonColors, videoPersonKeys } from "./videoDetail/segmentPeople";
+import { assignPersonColors, facePerson, faceSuggestion, videoPersonKeys } from "./videoDetail/segmentPeople";
+import { timelineName } from "./videoDetail/timelineFaces";
 import { VideoFacesList } from "./videoDetail/VideoFacesList";
 import {
   PerformerContextTagList,
   applyPerformerContextTagEdits,
+  buildPerformerContextTagIds,
   getPerformerContextTags,
   performerContextTagsEqual,
+  syncPerformerContextTags,
 } from "../components/PerformerContextTags";
 import { trackInteraction } from "../utils/interactionTracking";
 import { formatDateTime } from "../utils/dateFormat";
@@ -144,8 +142,16 @@ import { saveButtonTone } from "../components/EditModal";
 import { applyFormFields, untouchedFieldUpdates, type FormFieldSetters } from "../utils/rebaseEditForm";
 import { LikeHistorySection } from "../components/LikeHistorySection";
 import { PlaybackSessionCard } from "../components/PlaybackSessionCard";
+import { HevcDirectPlayStatus } from "../components/HevcDirectPlayStatus";
 import type { CutRange } from "../utils/videoCut";
-import { LoadedImage } from "../components/LoadedImage";
+import {
+  describeAudioTrack,
+  describeColor,
+  describeSubtitleTrack,
+  describeVideoCodec,
+  isInterlaced,
+} from "../utils/videoStreamDetails";
+import { markPerformerListsStale } from "../components/performerListInvalidation";
 
 function directorVideosRoute(director: string) {
   return {
@@ -214,104 +220,6 @@ interface Props {
   onNavigate: (r: any) => void;
 }
 
-function VideoQueuePanel({
-  items,
-  currentId,
-  autoplay,
-  onNavigate,
-  onClose,
-  onClear,
-  onToggleAutoplay,
-}: {
-  items: VideoQueueItem[];
-  currentId: number;
-  autoplay: boolean;
-  onNavigate: (videoId: number, index: number) => void;
-  onClose: () => void;
-  onClear: () => void;
-  onToggleAutoplay: () => void;
-}) {
-  return (
-    <div className="max-h-72 flex-shrink-0 overflow-hidden border-t border-border bg-[#161616] text-white shadow-[0_-8px_24px_rgba(0,0,0,0.28)]">
-      <div className="flex items-center justify-between border-b border-white/10 px-3 py-2">
-        <div>
-          <div className="text-sm font-semibold">Play Selected Queue</div>
-          <div className="text-xs text-white/50">
-            {items.length} video{items.length === 1 ? "" : "s"}
-          </div>
-        </div>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={onToggleAutoplay}
-            className={[
-              "rounded px-2 py-1 text-xs",
-              autoplay ? "bg-accent/20 text-accent" : "text-white/60 hover:bg-white/10 hover:text-white",
-            ].join(" ")}
-          >
-            Auto
-          </button>
-          <button
-            type="button"
-            onClick={onClear}
-            className="rounded px-2 py-1 text-xs text-white/60 hover:bg-white/10 hover:text-white"
-          >
-            Clear
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded p-1 text-white/60 hover:bg-white/10 hover:text-white"
-            aria-label="Close queue panel"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      </div>
-      <div className="max-h-56 overflow-y-auto p-2">
-        <div className="grid gap-1 sm:grid-cols-2 xl:grid-cols-3">
-          {items.map((item, index) => {
-            const active = item.id === currentId;
-            return (
-              <button
-                key={`${item.id}-${index}`}
-                type="button"
-                onClick={() => onNavigate(item.id, index)}
-                className={[
-                  "flex min-w-0 items-center gap-2 rounded border p-1.5 text-left transition",
-                  active
-                    ? "border-accent bg-accent/15"
-                    : "border-white/10 bg-white/[0.03] hover:border-accent/50 hover:bg-white/[0.06]",
-                ].join(" ")}
-              >
-                {item.imagePath ? (
-                  <LoadedImage
-                    src={item.imagePath}
-                    alt=""
-                    className="h-10 w-16 shrink-0 rounded object-cover bg-black"
-                    loading="lazy"
-                  />
-                ) : (
-                  <div className="flex h-10 w-16 shrink-0 items-center justify-center rounded bg-black/40 text-white/35">
-                    <Clapperboard className="h-4 w-4" />
-                  </div>
-                )}
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-xs font-medium text-white">{item.title || `Video ${item.id}`}</div>
-                  <div className="mt-0.5 truncate text-[10px] text-white/45">
-                    {index + 1}
-                    {active ? " · Now playing" : item.subtitle ? ` · ${item.subtitle}` : ""}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 type TabKey = "details" | "segments" | "filters" | "file-info" | "edit" | "history" | string;
 
 export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onNavigate }: Props) {
@@ -349,11 +257,16 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
     goPrevious,
     goNext,
     clearQueue,
-    removeVideo: removeVideoFromQueue,
+    removeItem: removeVideoFromQueue,
     autoplay: queueAutoplay,
     toggleAutoplay,
   } = useVideoQueue();
-  const { getTabsForPage, getExtensionRevision, resolveComponent: resolveExtComponent } = useExtensions();
+  const {
+    getTabsForPage,
+    getExtensionRevision,
+    resolveComponent: resolveExtComponent,
+    loaded: extensionsLoaded,
+  } = useExtensions();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [showGenerate, setShowGenerate] = useState(false);
   const [showConvert, setShowConvert] = useState(false);
@@ -540,7 +453,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
         stillShowingDeleted() &&
         queueCurrentId === videoId &&
         hasNext &&
-        (queueNextId != null || (queue?.videoIds.length ?? 0) > 1);
+        (queueNextId != null || (queue?.itemIds.length ?? 0) > 1);
       // The deleted video leaves the queue first, so Previous and the position count no longer include it. That
       // moves the queue onto the following video when it is loaded. When it is not, the queue rests on the one
       // before, and goNext loads the next page onto the deleted video's place; the total that page reports
@@ -653,12 +566,15 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
   const detections = useMemo(() => detectionsData ?? [], [detectionsData]);
   const segmentsTabLoadError = segmentsLoadError ?? displayProfilesLoadError ?? resolvedSpansLoadError;
 
-  // Every view on this page names a face, and the segments it appears in, the same way: its own name, else its top
-  // suggested performer marked as a suggestion.
+  // Every view on this page marks a face that still has an open suggestion, also when it has a name of its own.
   const { videoFaces, facesById } = useVideoFaces(detections, segments, canReadFaces && canReadSegments);
   const playerFaces = useMemo(
     () =>
       videoFaces.map(({ face }) => {
+        if (faceSuggestion(face)) {
+          const { label, suggested } = timelineName(facePerson(face.id, face));
+          return { ...face, displayName: formatShownTitle(label, suggested) };
+        }
         const shown = segmentFaceName(face);
         return { ...face, displayName: shown ? formatShownTitle(shown.name, shown.suggested) : undefined };
       }),
@@ -678,6 +594,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
       queryClient.invalidateQueries({ queryKey: ["video", id, "segments"] });
       queryClient.invalidateQueries({ queryKey: ["video", id] });
       queryClient.invalidateQueries({ queryKey: ["face"] });
+      markPerformerListsStale(queryClient);
     },
   });
 
@@ -689,6 +606,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
     queryClient.invalidateQueries({ queryKey: ["video", id, "segments"] });
     queryClient.invalidateQueries({ queryKey: ["video", id] });
     queryClient.invalidateQueries({ queryKey: ["face"] });
+    markPerformerListsStale(queryClient);
   };
 
   // "This detection is wrong": drop the AI's host-level applications for one tag so the wrongly-derived
@@ -739,8 +657,8 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
     return map;
   }, [video?.tags, tagGroupMemberTags]);
   const segmentFilterContext = useMemo<SegmentFilterContext>(
-    () => ({ rawSegmentsById: segmentRawById, tagIdToGroupId }),
-    [segmentRawById, tagIdToGroupId],
+    () => ({ rawSegmentsById: segmentRawById, tagIdToGroupId, facesById }),
+    [segmentRawById, tagIdToGroupId, facesById],
   );
 
   const visualSimilarityAvailability = useVideoVisualSimilarityAvailability(id);
@@ -782,10 +700,12 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
   );
 
   // Fall back to Details when the active tab is not offered, but not while a similarity tab is still
-  // finding out whether it is available. Details is always offered, so this settles after one update.
+  // finding out whether it is available, or while an extension tab can still load. Details is always
+  // offered, so this settles after one update.
   const activeTabAvailabilityLoading =
     (activeTab === "similar" && visualSimilarityAvailability.loading) ||
-    (activeTab === "audio-similar" && audioSimilarityAvailability.loading);
+    (activeTab === "audio-similar" && audioSimilarityAvailability.loading) ||
+    (activeTab.startsWith("ext:") && !extensionsLoaded);
   if (!activeTabAvailabilityLoading && !tabs.some((tab) => tab.key === activeTab)) {
     setActiveTab("details");
   }
@@ -795,7 +715,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
       return;
     }
 
-    const nextIndex = queue.videoIds.indexOf(id);
+    const nextIndex = queue.itemIds.indexOf(id);
     if (nextIndex >= 0) {
       goToIndex(nextIndex);
     }
@@ -1016,21 +936,12 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
       ) : null}
 
       {queueLength > 1 ? (
-        <button
-          type="button"
-          onClick={() => setShowQueuePanel((value) => !value)}
-          className={[
-            "inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs transition",
-            showQueuePanel ? "bg-accent/15 text-accent" : "text-secondary hover:bg-card hover:text-foreground",
-          ].join(" ")}
-          title="Show selected queue"
-          aria-pressed={showQueuePanel}
-        >
-          <List className="h-4 w-4" />
-          <span>
-            {currentPosition}/{queueLength}
-          </span>
-        </button>
+        <MediaQueueToggle
+          open={showQueuePanel}
+          position={currentPosition}
+          length={queueLength}
+          onToggle={() => setShowQueuePanel((value) => !value)}
+        />
       ) : null}
 
       <div className="relative" ref={opsMenuRef}>
@@ -1299,7 +1210,7 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
       (() => {
         const extTabKey = activeTab.replace("ext:", "");
         const extTab = videoExtTabs.find((tab) => tab.key === extTabKey);
-        if (!extTab) return null;
+        if (!extTab) return extensionsLoaded ? null : <ExtensionTabLoading />;
         const Component = resolveExtComponent(extTab.extensionId, extTab.componentName);
         if (!Component)
           return <div className="p-4 text-muted">Extension component not found: {extTab.componentName}</div>;
@@ -1365,6 +1276,9 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
               duration={file.duration}
               videoCodec={file.videoCodec}
               audioCodec={file.audioCodec}
+              audioTracks={file.probe?.audioTracks}
+              subtitleTracks={file.probe?.subtitleTracks}
+              sourceDetails={file}
               resumeTime={alternateFileId == null ? effectiveVideoResumeTime : undefined}
               resumeTimeLoaded={videoEngagementLoaded}
               seekTo={alternateFileId == null ? initialSeekTo : undefined}
@@ -1451,7 +1365,9 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
         />
       ) : null}
       {showQueuePanel && queueLength > 0 ? (
-        <VideoQueuePanel
+        <MediaQueuePanel
+          itemLabel="video"
+          placeholderIcon={<Clapperboard className="h-4 w-4" />}
           items={queueItems}
           currentId={id}
           autoplay={queueAutoplay}
@@ -1704,77 +1620,6 @@ export function VideoDetailPage({ id, initialSeekTo, initialTab, initialCut, onN
   );
 }
 
-function buildVideoEditPerformerContextTagIds(video: Video): Record<number, number[]> {
-  const result: Record<number, number[]> = {};
-  for (const application of video.contextTagApplications ?? []) {
-    if (application.contextType !== "performer" || application.contextId == null) {
-      continue;
-    }
-
-    result[application.contextId] = [...(result[application.contextId] ?? []), application.tag.id];
-  }
-
-  return result;
-}
-
-async function syncVideoEditPerformerContextTags(
-  videoId: number,
-  existingApplications: TagApplication[],
-  desiredByPerformer: Record<number, number[]>,
-  selectedPerformerIds: number[],
-) {
-  const selectedPerformers = new Set(selectedPerformerIds);
-  const desiredKeys = new Set<string>();
-
-  for (const [performerIdText, tagIds] of Object.entries(desiredByPerformer)) {
-    const performerId = Number(performerIdText);
-    if (!selectedPerformers.has(performerId)) {
-      continue;
-    }
-
-    for (const tagId of tagIds) {
-      desiredKeys.add(`${performerId}:${tagId}`);
-    }
-  }
-
-  const existingContextApplications = existingApplications.filter(
-    (application) => application.contextType === "performer" && application.contextId != null,
-  );
-
-  for (const application of existingContextApplications) {
-    const key = `${application.contextId}:${application.tag.id}`;
-    if (!desiredKeys.has(key)) {
-      await tagApplications.delete(application.id);
-    }
-  }
-
-  const existingKeys = new Set(
-    existingContextApplications.map((application) => `${application.contextId}:${application.tag.id}`),
-  );
-  for (const [performerIdText, tagIds] of Object.entries(desiredByPerformer)) {
-    const performerId = Number(performerIdText);
-    if (!selectedPerformers.has(performerId)) {
-      continue;
-    }
-
-    for (const tagId of tagIds) {
-      const key = `${performerId}:${tagId}`;
-      if (existingKeys.has(key)) {
-        continue;
-      }
-
-      await tagApplications.create({
-        hostType: "video",
-        hostId: videoId,
-        contextType: "performer",
-        contextId: performerId,
-        tagId,
-        sourceKey: "user",
-      });
-    }
-  }
-}
-
 // Renders the AI's evidence for a derived tag (" for 14s (3% of this video)") so the user can judge
 // whether it's a genuine mistake or just a minor-but-real detection before deciding to remove it.
 function describeTagEvidence(tag: {
@@ -1996,6 +1841,7 @@ export function DetailsTab({
                       target="_blank"
                       rel="noopener noreferrer"
                       className="text-accent hover:underline text-sm block truncate"
+                      title={url}
                     >
                       {url}
                     </a>
@@ -2286,16 +2132,66 @@ export function FileInfoTab({
               </dd>
 
               <dt className="text-muted">Frame Rate</dt>
-              <dd className="text-foreground">{file.frameRate.toFixed(2)} fps</dd>
+              <dd className="text-foreground">
+                {file.frameRate > 0 ? `${file.frameRate.toFixed(2)} fps` : "Unknown"}
+                {isInterlaced(file.probe) ? " · interlaced" : ""}
+              </dd>
 
               <dt className="text-muted">Bitrate</dt>
-              <dd className="text-foreground">{Math.round(file.bitRate / 1000)} kbps</dd>
+              <dd className="text-foreground">
+                {Math.round(file.bitRate / 1000)} kbps
+                {file.probe?.videoBitRate ? ` (video ${Math.round(file.probe.videoBitRate / 1000)} kbps)` : ""}
+              </dd>
 
               <dt className="text-muted">Video Codec</dt>
-              <dd className="text-foreground">{file.videoCodec}</dd>
+              <dd className="text-foreground">{describeVideoCodec(file.videoCodec, file.probe)}</dd>
 
-              <dt className="text-muted">Audio Codec</dt>
-              <dd className="text-foreground">{file.audioCodec}</dd>
+              <HevcDirectPlayStatus file={file} />
+
+              {describeColor(file.probe) ? (
+                <>
+                  <dt className="text-muted">Color</dt>
+                  <dd className="text-foreground">{describeColor(file.probe)}</dd>
+                </>
+              ) : null}
+
+              {file.probe?.indexAtStart != null ? (
+                <>
+                  <dt className="text-muted">Index</dt>
+                  <dd className="text-foreground">
+                    {file.probe.indexAtStart ? "At start" : "At end (playback reads the end of the file first)"}
+                  </dd>
+                </>
+              ) : null}
+
+              {file.probe?.audioTracks && file.probe.audioTracks.length > 0 ? (
+                <>
+                  <dt className="text-muted">{file.probe.audioTracks.length > 1 ? "Audio Tracks" : "Audio"}</dt>
+                  <dd className="text-foreground">
+                    {file.probe.audioTracks.map((track, trackIndex) => (
+                      <div key={trackIndex}>{describeAudioTrack(track)}</div>
+                    ))}
+                  </dd>
+                </>
+              ) : (
+                <>
+                  <dt className="text-muted">Audio Codec</dt>
+                  <dd className="text-foreground">
+                    {file.audioCodec || (file.probe?.audioTracks?.length === 0 ? "None" : "")}
+                  </dd>
+                </>
+              )}
+
+              {file.probe?.subtitleTracks && file.probe.subtitleTracks.length > 0 ? (
+                <>
+                  <dt className="text-muted">Subtitles</dt>
+                  <dd className="text-foreground">
+                    {file.probe.subtitleTracks.map((track, trackIndex) => (
+                      <div key={trackIndex}>{describeSubtitleTrack(track)}</div>
+                    ))}
+                  </dd>
+                </>
+              ) : null}
             </dl>
 
             {file.fingerprints && file.fingerprints.length > 0 && (
@@ -2544,7 +2440,7 @@ function videoFormValues(video: Video) {
     selectedPerformerIds: video.performers.map((p) => p.id),
     selectedGalleryIds: video.galleries.map((g) => g.id),
     selectedGroups: video.groups.map((g) => ({ groupId: g.id, videoIndex: g.videoIndex })),
-    contextTagIdsByPerformer: buildVideoEditPerformerContextTagIds(video),
+    contextTagIdsByPerformer: buildPerformerContextTagIds(video.contextTagApplications),
   };
 }
 
@@ -2612,7 +2508,7 @@ function VideoEditPanel({
   const [groupsAwaitingPlacement, setGroupsAwaitingPlacement] = useState<number[]>([]);
   const [groupPlacementError, setGroupPlacementError] = useState<string | null>(null);
   const [contextTagIdsByPerformer, setContextTagIdsByPerformer] = useState<Record<number, number[]>>(() =>
-    buildVideoEditPerformerContextTagIds(video),
+    buildPerformerContextTagIds(video.contextTagApplications),
   );
   const [performerOccurrenceTagsOpen, setPerformerOccurrenceTagsOpen] = useState(false);
   // The video the form was last filled from; saving sends only the fields changed since.
@@ -2675,22 +2571,25 @@ function VideoEditPanel({
   const mutation = useMutation({
     meta: { suppressGlobalError: true },
     mutationFn: async (data: VideoUpdate) => {
-      const updated = await videos.update(video.id, data);
+      await videos.update(video.id, data);
       // Apply only the user's context tag and performer edits, so ones changed elsewhere are kept.
-      await syncVideoEditPerformerContextTags(
+      await syncPerformerContextTags(
+        "video",
         video.id,
         video.contextTagApplications ?? [],
         applyPerformerContextTagEdits(
-          buildVideoEditPerformerContextTagIds(video),
-          buildVideoEditPerformerContextTagIds(baseline),
+          buildPerformerContextTagIds(video.contextTagApplications),
+          buildPerformerContextTagIds(baseline.contextTagApplications),
           contextTagIdsByPerformer,
         ),
         data.performerIds ?? video.performers.map((performer) => performer.id),
       );
-      return updated;
+      // The occurrence tags just added are also tags of the video, so read it again.
+      return videos.get(video.id);
     },
-    onSuccess: (_updated, data) => {
+    onSuccess: (saved, data) => {
       setSubmittedSave(pendingSave.current);
+      queryClient.setQueryData(["video", video.id], saved);
       queryClient.invalidateQueries({ queryKey: ["video", video.id] });
       queryClient.invalidateQueries({ queryKey: ["videos"] });
       // Links may have changed elsewhere since the edit started, so compare against both copies.
@@ -2712,14 +2611,26 @@ function VideoEditPanel({
     hasUpdateChanges(baselinePayload, currentPayload) ||
     !performerContextTagsEqual(
       contextTagIdsByPerformer,
-      buildVideoEditPerformerContextTagIds(baseline),
+      buildPerformerContextTagIds(baseline.contextTagApplications),
       selectedPerformerIds,
     );
 
+  const saveDisabled = mutation.isPending || !customFieldsValid || groupsAwaitingPlacement.length > 0;
   const handleSave = () => {
+    if (saveDisabled) return;
     pendingSave.current = { values: currentValues, baseline };
     mutation.mutate(changedUpdateFields(baselinePayload, currentPayload));
   };
+
+  useKeySequence([
+    {
+      id: "detail.video.save",
+      keys: "Ctrl+s",
+      surface: "detail",
+      global: true,
+      action: handleSave,
+    },
+  ]);
 
   const setPerformerContextTagIds = (performerId: number, tagIds: number[]) => {
     setContextTagIdsByPerformer((current) => ({ ...current, [performerId]: Array.from(new Set(tagIds)) }));
@@ -2785,15 +2696,31 @@ function VideoEditPanel({
     "w-full bg-input border border-border rounded px-3 py-2 text-sm text-foreground focus:outline-none focus:border-accent";
 
   return (
-    <div className="space-y-3">
+    <div
+      className="space-y-3"
+      onKeyDown={(event) => {
+        if (!isPlainEscape(event.nativeEvent)) return;
+        const target = event.target;
+        if (
+          !(target instanceof HTMLElement) ||
+          !event.currentTarget.contains(target) ||
+          !(target.isContentEditable || target.matches("input,textarea,select")) ||
+          hasPageKeyboardOverlay(target)
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        target.blur();
+      }}
+    >
       <div className="grid grid-cols-2 gap-3">
-        <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="title" block>
+        <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="title" block editable>
           <label className="space-y-1">
             <span className="text-xs text-secondary">Title</span>
             <input value={title} onChange={(e) => setTitle(e.target.value)} className={inputCls} />
           </label>
         </FieldProvenanceHover>
-        <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="date" block>
+        <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="date" block editable>
           <label className="space-y-1">
             <span className="text-xs text-secondary">Date</span>
             <IsoDateInput value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} />
@@ -2801,7 +2728,7 @@ function VideoEditPanel({
         </FieldProvenanceHover>
       </div>
       <div className="grid grid-cols-2 gap-3">
-        <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="productionDate" block>
+        <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="productionDate" block editable>
           <label className="space-y-1">
             <span className="text-xs text-secondary">Production Date</span>
             <IsoDateInput
@@ -2813,20 +2740,20 @@ function VideoEditPanel({
         </FieldProvenanceHover>
       </div>
       <div className="grid grid-cols-2 gap-3">
-        <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="code" block>
+        <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="code" block editable>
           <label className="space-y-1">
             <span className="text-xs text-secondary">Studio Code</span>
             <input value={code} onChange={(e) => setCode(e.target.value)} className={inputCls} />
           </label>
         </FieldProvenanceHover>
-        <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="director" block>
+        <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="director" block editable>
           <label className="space-y-1">
             <span className="text-xs text-secondary">Director</span>
             <input value={director} onChange={(e) => setDirector(e.target.value)} className={inputCls} />
           </label>
         </FieldProvenanceHover>
       </div>
-      <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="details" block>
+      <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="details" block editable>
         <label className="block space-y-1">
           <span className="text-xs text-secondary">Details</span>
           <textarea value={details} onChange={(e) => setDetails(e.target.value)} rows={3} className={inputCls} />
@@ -2850,13 +2777,13 @@ function VideoEditPanel({
           compact
         />
       ) : null}
-      <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="studio" block>
+      <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="studio" block editable>
         <div className="space-y-1">
           <span className="text-xs text-secondary">Studio</span>
           <StudioSelector value={studioId} onChange={setStudioId} placeholder="Search studios..." />
         </div>
       </FieldProvenanceHover>
-      <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="urls" block>
+      <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="urls" block editable>
         <div className="space-y-1">
           <span className="text-xs text-secondary">URLs</span>
           <StringListEditor
@@ -2889,7 +2816,7 @@ function VideoEditPanel({
       </div>
 
       {/* Performers */}
-      <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="performers" block>
+      <FieldProvenanceHover fieldProvenance={video.fieldProvenance} fieldKey="performers" block editable>
         <div className="space-y-1">
           <span className="text-xs text-secondary">Performers</span>
           <EntityReferenceMultiSelector
@@ -3017,7 +2944,7 @@ function VideoEditPanel({
         </button>
         <button
           onClick={handleSave}
-          disabled={mutation.isPending || !customFieldsValid || groupsAwaitingPlacement.length > 0}
+          disabled={saveDisabled}
           className={`px-4 py-2 text-sm ${saveButtonTone(hasChanges)} rounded disabled:opacity-50`}
         >
           {mutation.isPending ? "Saving…" : "Save"}

@@ -1095,6 +1095,21 @@ public sealed class DatabaseClient
         return appearance.Id;
     }
 
+    // Merging through the API moves the appearances to the target; this keeps them on the merged face, as older
+    // libraries still have them.
+    public async Task SetFaceMergedIntoAsync(int faceId, int targetFaceId, CancellationToken cancellationToken = default)
+    {
+        var options = new DbContextOptionsBuilder<CoveContext>()
+            .UseNpgsql(_connectionString, npgsql => npgsql.UseVector())
+            .Options;
+        await using var db = new CoveContext(options);
+        var updated = await db.Faces.IgnoreQueryFilters()
+            .Where(face => face.Id == faceId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(face => face.MergedIntoFaceId, targetFaceId), cancellationToken);
+        if (updated != 1)
+            throw new InvalidOperationException("The API test could not mark the face as merged.");
+    }
+
     // Stamps the materialized Face.TopSuggestion* projection the way the background materializer would.
     // The materializer scores every face globally and knows nothing about per-user reject decisions, so
     // this is how a suggestion a user already rejected ends up back in the cached columns.

@@ -1,3 +1,4 @@
+import { useOverlayFocus } from "../hooks/useOverlayFocus";
 import { useState, useEffect, useEffectEvent, useCallback, useId, useLayoutEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { usePublishActiveMedia } from "./ActiveMedia";
@@ -14,6 +15,8 @@ import {
   Minimize2,
   Settings,
   ThumbsUp,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { images as imageApi, playback } from "../api/client";
@@ -26,6 +29,10 @@ import { useKeySequence } from "../hooks/useKeySequence";
 import { buildRouteUrl, navigateToUrl, resolveContextualDetailRoute, type Route } from "../router/location";
 import { hasImageReferences, ImageReferencePopovers, type ImageReferences } from "./EntityCards";
 import { LoadedImage } from "./LoadedImage";
+import { DetectionBoxes } from "./DetectionBoxes";
+import { useImageFaceBoxes } from "../hooks/useImageFaceBoxes";
+import { useImageXray } from "../hooks/useImageXray";
+import { usePictureRect } from "../hooks/usePictureRect";
 
 // Movement (px) past which a pointer gesture counts as a pan rather than a click. Below it, releasing
 // the pointer toggles zoom; above it the gesture is a drag and must not also toggle zoom on release.
@@ -172,6 +179,7 @@ export function Lightbox({
   }, [zoom, pan]);
   const stageRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const likeButtonRef = useRef<HTMLButtonElement>(null);
   const slideshowTimer = useRef<ReturnType<typeof setInterval>>(undefined);
   const trackedOpen = useRef(false);
   const lastTrackedIndex = useRef<number | null>(null);
@@ -211,6 +219,18 @@ export function Lightbox({
     open,
   );
   const failed = failedSrc === current?.src;
+  const [xrayEnabled, toggleXray] = useImageXray();
+  const {
+    boxes: faceBoxes,
+    facesById,
+    canReadBoxes,
+    loaded: faceBoxesLoaded,
+  } = useImageFaceBoxes(current?.id, { enabled: open && xrayEnabled });
+  // The current image's element once its picture is on screen. The boxes belong to that picture only, not to the
+  // previous image that stays up while this one loads.
+  const [shownImage, setShownImage] = useState<HTMLImageElement | null>(null);
+  const pictureRect = usePictureRect(xrayEnabled ? shownImage : null);
+  const xrayTitle = xrayEnabled && faceBoxesLoaded && faceBoxes.length === 0 ? "X-ray (no faces found)" : "X-ray";
   // References describe the image on screen, so they keep showing the previous one until the next has loaded.
   const referenceImage = loading ? displayed : current;
   const visibleImages =
@@ -630,14 +650,48 @@ export function Lightbox({
     };
   }, [playing, open, goNext, currentSlideshowDelay]);
 
+  const panBy = useCallback(
+    (x: number, y: number) => {
+      if (zoom > 1) setPan((previous) => ({ x: previous.x + x, y: previous.y + y }));
+    },
+    [zoom],
+  );
+
   // Keyboard
   useKeySequence(
     useMemo(
       () =>
         open
           ? [
+              ...(canEngage
+                ? [
+                    {
+                      id: "detail.image.likes",
+                      keys: "l",
+                      surface: "viewer" as const,
+                      action: () => likeButtonRef.current?.click(),
+                    },
+                  ]
+                : []),
               { id: "viewer.previous", keys: "ArrowLeft", surface: "viewer" as const, action: goPrev },
               { id: "viewer.next", keys: "ArrowRight", surface: "viewer" as const, action: goNext },
+              { id: "viewer.zoomIn", keys: "+", surface: "viewer" as const, action: handleZoomIn },
+              { id: "viewer.zoomOut", keys: "-", surface: "viewer" as const, action: handleZoomOut },
+              { id: "viewer.reset", keys: "0", surface: "viewer" as const, action: resetView },
+              { id: "viewer.panLeft", keys: "Shift+ArrowLeft", surface: "viewer" as const, action: () => panBy(60, 0) },
+              {
+                id: "viewer.panRight",
+                keys: "Shift+ArrowRight",
+                surface: "viewer" as const,
+                action: () => panBy(-60, 0),
+              },
+              { id: "viewer.panUp", keys: "Shift+ArrowUp", surface: "viewer" as const, action: () => panBy(0, 60) },
+              {
+                id: "viewer.panDown",
+                keys: "Shift+ArrowDown",
+                surface: "viewer" as const,
+                action: () => panBy(0, -60),
+              },
               { id: "viewer.slideshow", keys: "Space", surface: "viewer" as const, action: toggleSlideshow },
               {
                 id: "viewer.fullscreen",
@@ -649,27 +703,32 @@ export function Lightbox({
               },
             ]
           : [],
-      [fullscreenSupported, goNext, goPrev, open, toggleFullscreen, toggleSlideshow],
+      [
+        canEngage,
+        fullscreenSupported,
+        goNext,
+        goPrev,
+        open,
+        toggleFullscreen,
+        toggleSlideshow,
+        handleZoomIn,
+        handleZoomOut,
+        resetView,
+        panBy,
+      ],
     ),
   );
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: KeyboardEvent) => {
-      switch (e.key) {
-        case "Escape":
-          e.preventDefault();
-          // Escape dismisses the settings panel before the lightbox itself, returning focus to its button
-          // so keyboard users are not dropped onto the page body.
-          if (settingsShown) {
-            setSettingsOpen(false);
-            settingsButtonRef.current?.focus();
-          } else handleClose();
-          break;
-      }
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [handleClose, open, settingsShown]);
+  useOverlayFocus(
+    open,
+    containerRef,
+    () => {
+      if (settingsShown) {
+        setSettingsOpen(false);
+        settingsButtonRef.current?.focus();
+      } else handleClose();
+    },
+    "viewer",
+  );
 
   // Scroll wheel zoom
   const handleWheel = useCallback((e: React.WheelEvent) => {
@@ -892,6 +951,11 @@ export function Lightbox({
   return createPortal(
     <div
       ref={containerRef}
+      tabIndex={-1}
+      role="dialog"
+      data-keyboard-viewer
+      aria-modal="true"
+      aria-label="Image viewer"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/90"
       onClick={(e) => {
         if (e.target === containerRef.current) handleClose();
@@ -995,6 +1059,17 @@ export function Lightbox({
           >
             <RotateCcw size={20} />
           </button>
+          {canReadBoxes ? (
+            <button
+              onClick={toggleXray}
+              className={`p-2 hover:text-white rounded-lg hover:bg-white/10 transition-colors ${xrayEnabled ? "text-accent" : "text-white/80"}`}
+              aria-label="X-ray"
+              aria-pressed={xrayEnabled}
+              title={xrayTitle}
+            >
+              {xrayEnabled ? <Eye size={20} /> : <EyeOff size={20} />}
+            </button>
+          ) : null}
           {fullscreenSupported ? (
             <button
               onClick={() => void toggleFullscreen()}
@@ -1085,6 +1160,7 @@ export function Lightbox({
           return (
             <LoadedImage
               key={image.src}
+              ref={shown && image.src === current?.src ? setShownImage : undefined}
               src={image.src}
               alt={image.title ?? ""}
               aria-hidden={image.src !== current?.src}
@@ -1149,6 +1225,15 @@ export function Lightbox({
             />
           );
         })}
+        {xrayEnabled && pictureRect ? (
+          <DetectionBoxes
+            detections={faceBoxes}
+            facesById={facesById}
+            picture={pictureRect}
+            fitLabels
+            view={{ zoom, pan, animated: !dragging }}
+          />
+        ) : null}
       </div>
 
       {/* The image name takes the bottom-left; rating, like and references sit on the right,
@@ -1172,7 +1257,8 @@ export function Lightbox({
                 value={shownRating}
                 onChange={rateImage}
                 readOnly={!canEngage}
-                disabled={(loading && Boolean(displayed)) || ratingPending}
+                disabled={loading && Boolean(displayed)}
+                pending={ratingPending}
                 compact
               />
             </div>
@@ -1180,6 +1266,7 @@ export function Lightbox({
             <div className="flex items-center gap-1 max-sm:order-first">
               <button
                 type="button"
+                ref={likeButtonRef}
                 disabled={(loading && Boolean(displayed)) || !canEngage || likeMutation.isPending}
                 onClick={() => likeMutation.mutate(current.id)}
                 className="inline-flex min-h-8 items-center gap-1.5 rounded-md px-2 text-white/80 transition-colors hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"

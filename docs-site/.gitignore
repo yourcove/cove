@@ -3,3 +3,4 @@ node_modules/
 dist/
 WEBSITE_PLAN.md
 .playwright-mcp
+/src/content/docs/docs/releases/

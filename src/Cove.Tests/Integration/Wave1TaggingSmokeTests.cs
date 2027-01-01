@@ -417,7 +417,11 @@ public sealed class Wave1TaggingSmokeTests
 
         await factory.WithDbContextAsync(async db =>
         {
-            Assert.Empty(await db.TagApplications.ToListAsync());
+            // The video keeps the tag it got from the performer's occurrence, and the record of where it came from.
+            var remaining = Assert.Single(await db.TagApplications.ToListAsync());
+            Assert.Null(remaining.ContextType);
+            Assert.Equal("performer-occurrence", remaining.SourceKey);
+            Assert.Equal(tagId, Assert.Single(await db.Set<VideoTag>().ToListAsync()).TagId);
         });
     }
 }

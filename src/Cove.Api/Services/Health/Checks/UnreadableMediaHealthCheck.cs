@@ -113,7 +113,12 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         {
             ct.ThrowIfCancellationRequested();
             progress.Report(reprobeShare * index++ / Math.Max(openCount, 1),$"Re-probing {openCount} unreadable files");
-            if (issue.Path is not null && (!context.InScope(issue.Path) || context.Roots.UnreachableRootFor(issue.Path) is not null)) continue;
+            if (issue.Path is not null && !context.InScope(issue.Path)) continue;
+            if (context.Roots.UnreachableFolderFor(issue.Path) is { } offline)
+            {
+                if (offline.IsSubfolder && !context.PreservedPaths.Contains(offline.Path)) context.PreservedPaths.Add(offline.Path);
+                continue;
+            }
             if (issue.EntityKind == HealthEntityKinds.Unimported)
             {
                 if (await ProbeUnimportedAsync(context, issue, ct) is { } unimported) yield return unimported;
@@ -160,7 +165,7 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         {
             await foreach (var page in EnumerateCandidatePagesAsync(context, kinds, ct))
             {
-                var work = page.Where(candidate => context.Roots.UnreachableRootFor(candidate.Path) is null && probed.Add(candidate.FileId)).ToList();
+                var work = page.Where(candidate => context.Roots.UnreachableFolderFor(candidate.Path) is null && probed.Add(candidate.FileId)).ToList();
                 if (work.Count == 0) continue;
                 var ids = work.Select(candidate => candidate.FileId).ToList();
                 var known = reprobeUnchanged
@@ -459,12 +464,13 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
     /// probed like any other), or no longer something a scan would try: outside every library folder, or left out by the
     /// folder's media types, the exclude patterns or an ignore file. It stays as recorded while its folder is unreachable
     /// or when the validator itself fails, which says nothing about the file. It also stays while the scan remembers
-    /// refusing the file as it is now, even if validation passes, because the scan will not import it.
+    /// refusing the file as it is now, even if validation passes, because the scan will not import it. A remembered
+    /// truncation that the container check no longer finds does not count, because the scan tries that file again.
     /// </summary>
     private async Task<HealthFinding?> ProbeUnimportedAsync(HealthCheckContext context, FileHealthIssue issue, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(issue.Path) || context.Roots.RootFor(issue.Path) is not { } root) return null;
-        if (!context.Roots.IsReachable(root))
+        if (string.IsNullOrWhiteSpace(issue.Path) || context.Roots.RootFor(issue.Path) is null) return null;
+        if (context.Roots.UnreachableFolderFor(issue.Path) is not null)
             return new HealthFinding(issue.EntityKind, 0, 0, issue.Code, issue.Path, issue.Detail, issue.DataJson, issue.ApplicableFixes, issue.SubjectKey);
         var config = context.Services.GetService<CoveConfiguration>() ?? new CoveConfiguration();
         if (!ScanDiscoveryService.WouldScan(config, issue.Path)) return null;
@@ -475,10 +481,12 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         var kind = ReadMediaKind(issue.DataJson) ?? ScanMediaKind.Video;
         var validation = await validator.ValidateAsync(nativePath, info.Length, info.LastWriteTimeUtc, kind, ct);
         // Validation does not read everything importing does: an archive can list its images and still fail when they are
-        // extracted. While the scan remembers refusing this very file, it stays out of the library, so the issue stays too.
+        // extracted. While the scan remembers refusing this very file, it stays out of the library, so the issue stays too,
+        // unless the scan would try the file again because its container check now accepts it.
         if (validation.Status == ScanFileValidationStatus.Ready
             && await context.Db.ScanRejectedFiles.AsNoTracking().FirstOrDefaultAsync(file => file.Path == issue.Path, ct) is { } rejection
-            && ScanRejectedFileIndex.IsSameFile(rejection, info.Length, info.LastWriteTimeUtc))
+            && ScanRejectedFileIndex.IsSameFile(rejection, info.Length, info.LastWriteTimeUtc)
+            && await ScanRejectedFileIndex.StillStandsAsync(rejection, nativePath, ct))
         {
             return new HealthFinding(issue.EntityKind, 0, 0, issue.Code, issue.Path, issue.Detail, issue.DataJson, issue.ApplicableFixes, issue.SubjectKey);
         }
@@ -511,7 +519,7 @@ internal sealed class UnreadableMediaHealthCheck(IScanFileValidator validator) :
         var candidate = await LoadCandidateAsync(context.Db, issue.FileId, ct);
         if (candidate is null) return null;
         // The file cannot be probed while its library folder is unreachable, so the issue stays as recorded.
-        if (context.Roots.UnreachableRootFor(candidate.Path) is not null)
+        if (context.Roots.UnreachableFolderFor(candidate.Path) is not null)
             return Keep(issue);
         var outcome = await ProbeAsync(candidate, ct, issue);
         if (outcome.Probe is not null) await RememberAsync(context.Db, [outcome.Probe], ct);

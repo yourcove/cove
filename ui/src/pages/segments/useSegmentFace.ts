@@ -10,6 +10,7 @@ import {
   rawSegmentPlaceholderFaceId,
   segmentFaceName,
 } from "./segmentDisplayUtils";
+import { markPerformerListsStale } from "../../components/performerListInvalidation";
 
 type SuggestionDecision = "accept" | "reject";
 
@@ -61,6 +62,7 @@ export function useSegmentFace(segment: SegmentRecord | undefined, canReadFaces:
     onSuccess: (_face, { faceId: decidedFaceId, segmentId }) => {
       queryClient.invalidateQueries({ queryKey: ["face", decidedFaceId] });
       queryClient.invalidateQueries({ queryKey: ["faces"] });
+      markPerformerListsStale(queryClient);
       queryClient.invalidateQueries({ queryKey: ["segment", segmentId] });
     },
   });

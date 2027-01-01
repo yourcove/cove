@@ -1,7 +1,10 @@
-import type { ApiTokenRecord, Audio, GalleryRecord, GlobalSearchResponse, GroupItem, GroupRecord, ImageRecord, IssuedApiToken, MetadataServerSummary, Performer, PerformerSummary, RemoteId, SavedFilter, SegmentRecord, SimilarImageResult, SimilarVideoResult, StudioRecord, Tag, TagGroup, TagReference, TextRecord, Video } from "./types";
+import type { ApiTokenRecord, Audio, DuplicateGroup, DuplicateKeeperRule, DuplicateSearch, DuplicateSearchListItem, GalleryRecord, GlobalSearchResponse, GroupItem, GroupRecord, ImageRecord, IssuedApiToken, MetadataServerSummary, Performer, PerformerSummary, RemoteId, SavedFilter, SegmentRecord, SimilarImageResult, SimilarVideoResult, StudioRecord, Tag, TagGroup, TagReference, TextRecord, Video } from "./types";
 import { savedFilterDefaultSort } from "./saved-filters";
 import { cleanInline as clean, colorizeHex, stripTerminalSequences, terminalColorsEnabled, terminalHyperlinksEnabled, uiPalette } from "./ui";
 import type { UiColor, UiPalette } from "./ui";
+import { isPrimaryFile, KEEPER_RULES } from "./duplicates";
+import type { AutoSelectResult, KeepResult } from "./duplicates";
+import type { GroupOutcome, PlannedGroup, QueuedResolution, ResolvePlan } from "./duplicate-resolve";
 import type { InstalledExtension } from "./extensions";
 
 export interface RenderContext {
@@ -578,6 +581,289 @@ export function renderTagGroupAssignment(group: TagGroup | null, tags: TagRefere
   const noun = tags.length === 1 ? "tag" : "tags";
   if (!group) return renderStatusCard(`Removed ${formatCount(tags.length)} ${noun} from their tag group`, [["Tags", names]], "success", resolved);
   return renderStatusCard(`Moved ${formatCount(tags.length)} ${noun} to ${clean(group.name)}`, [["Tags", names]], "success", resolved);
+}
+
+/** The web UI's names for the match types. */
+const DUPLICATE_MATCH_LABELS: Record<string, string> = {
+  fingerprint: "Identical files", phash: "Looks the same", title: "Same title", remoteId: "Same scene ID", files: "Files on one video",
+};
+/** The web UI's names for the group states, where they differ from the API's. */
+const DUPLICATE_GROUP_STATUS_LABELS: Record<string, string> = {
+  unresolved: "To review", queued: "In progress", processing: "In progress", resolved: "Resolved", ignored: "Not duplicates", failed: "Failed", all: "All groups",
+};
+
+export function duplicateGroupStatusLabel(status: string): string {
+  return DUPLICATE_GROUP_STATUS_LABELS[status] ?? clean(status);
+}
+
+function duplicateMatchLabel(search: { matchType: string; distance: number }): string {
+  const label = DUPLICATE_MATCH_LABELS[search.matchType] ?? clean(search.matchType);
+  return search.matchType === "phash" ? `${label} · distance ${search.distance}` : label;
+}
+
+/** Sizes use the same 1,024-based units as the web UI. */
+function fileSize(bytes: unknown): string {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) return "—";
+  const units = ["B", "KB", "MB", "GB", "TB", "PB", "EB"];
+  const unit = bytes < 1 ? 0 : Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+  return `${Number.parseFloat((bytes / 1024 ** unit).toFixed(1))} ${units[unit]}`;
+}
+
+function bitrate(bitsPerSecond: unknown): string {
+  if (typeof bitsPerSecond !== "number" || !(bitsPerSecond > 0)) return "—";
+  return bitsPerSecond >= 1_000_000 ? `${(bitsPerSecond / 1_000_000).toFixed(1)} Mbps` : `${Math.round(bitsPerSecond / 1000)} kbps`;
+}
+
+const CODEC_LABELS: Record<string, string> = { h264: "H.264", avc1: "H.264", hevc: "HEVC", h265: "HEVC", av1: "AV1", vp9: "VP9", mpeg4: "MPEG-4", wmv3: "WMV", mpeg2video: "MPEG-2" };
+
+function codec(value: unknown): string {
+  if (typeof value !== "string" || !value) return "—";
+  return CODEC_LABELS[value.toLowerCase()] ?? clean(value).toUpperCase();
+}
+
+function keeperRuleSummary(rules: DuplicateKeeperRule[]): string {
+  if (!rules.length) return "None";
+  // Written as --keeper-rule takes them: codecs share one option, and each path text has its own.
+  return rules.flatMap(rule => {
+    if (!rule.values?.length) return [clean(rule.type)];
+    return rule.type === "path" ? rule.values.map(value => `path:${clean(value)}`) : [`${clean(rule.type)}:${rule.values.map(clean).join(",")}`];
+  }).join(" → ");
+}
+
+function duplicateDecision(group: DuplicateGroup): string {
+  if (group.decisionSource === "manual") return "Chosen by you";
+  if (group.decisionRule === "tiebreak") return "Auto: all rules tied";
+  const label = group.decisionRule && Object.hasOwn(KEEPER_RULES, group.decisionRule) ? KEEPER_RULES[group.decisionRule]!.label.toLowerCase() : group.decisionRule;
+  return label ? `Auto: ${clean(label)}` : "No keeper chosen";
+}
+
+export function renderDuplicateSearchStarted(started: { searchId: string; jobId: string }, context: RenderContext = {}): string {
+  return renderStatusCard("Duplicate search started", [["Search ID", clean(started.searchId)], ["Job ID", clean(started.jobId)]], "success", resolveRenderContext(context));
+}
+
+export function renderDuplicateSearches(items: DuplicateSearchListItem[], context: RenderContext = {}): string {
+  const columns: Column<DuplicateSearchListItem>[] = [
+    // The ID is the only way to name a search, so it is never shortened.
+    { label: "SEARCH ID", width: 36, value: item => item.id },
+    { label: "MATCH", width: 18, value: item => DUPLICATE_MATCH_LABELS[item.matchType] ?? item.matchType },
+    { label: "SCOPE", width: 7, value: item => item.scoped ? "Limited" : "All" },
+    { label: "STATUS", width: 11, value: item => item.status },
+    { label: "GROUPS", width: 6, value: item => formatCount(item.groupCount) },
+    { label: "TO REVIEW", width: 9, value: item => formatCount(item.unresolvedCount) },
+    { label: "CREATED", width: 10, value: item => calendarDay(item.createdAt) },
+  ];
+  const resolved = resolveRenderContext(context);
+  const width = columns.reduce((sum, column) => sum + column.width + 2, -2);
+  return renderCompactList("Duplicate searches", ["search", "searches"], items, items.length, columns, { ...resolved, terminalWidth: Math.max(width, resolved.terminalWidth) }, "Run `cove-cli duplicates search` to start one.");
+}
+
+export function renderDuplicateSearch(search: DuplicateSearch, context: RenderContext = {}): string {
+  const copies = search.matchType === "files" ? "files" : "videos";
+  const counts = search.counts;
+  const values: Array<[string, string]> = [
+    ["ID", clean(search.id)],
+    ["Status", clean(search.status)],
+    ...(search.error ? [["Error", clean(search.error)] as [string, string]] : []),
+    ...(search.jobId ? [["Job ID", clean(search.jobId)] as [string, string]] : []),
+    ["Match", duplicateMatchLabel(search)],
+    ...(search.matchType === "phash" ? [["Durations", `may differ by ${search.durationDiff} s`] as [string, string]] : []),
+    ...(search.includePaths.length ? [["Only in", search.includePaths.map(clean).join(", ")] as [string, string]] : []),
+    ...(search.excludePaths.length ? [["Except", search.excludePaths.map(clean).join(", ")] as [string, string]] : []),
+    ...(search.minimumDuration > 0 ? [["Minimum", `${search.minimumDuration} s`] as [string, string]] : []),
+    ["Keeper rules", keeperRuleSummary(search.keeperRules)],
+    ["Compared", `${countLabel(search.candidateCount, "video", "videos")}`],
+    ["Groups", `${formatCount(search.groupCount)} · ${formatCount(counts.unresolved)} to review · ${formatCount(counts.failed)} failed · ${formatCount(counts.queued)} in progress · ${formatCount(counts.resolved)} resolved · ${formatCount(counts.ignored)} not duplicates`],
+    ["Reclaimable", `${fileSize(search.reclaimableBytes)} in ${formatCount(search.removableVideoCount)} ${search.removableVideoCount === 1 ? copies.slice(0, -1) : copies}`],
+    ["Expires", calendarDay(search.expiresAt)],
+  ];
+  return renderStatusCard("Duplicate search", values, "neutral", resolveRenderContext(context));
+}
+
+interface DuplicateRow { id?: number; marker: "keep" | "elsewhere" | "none"; label: string; file?: Video["files"][number]; primary: boolean; note?: string }
+
+function duplicateRows(group: DuplicateGroup): DuplicateRow[] {
+  const video = group.videos[0];
+  if (group.fileIds.length && video) {
+    return group.fileIds.flatMap((id): DuplicateRow[] => {
+      const file = video.files.find(item => item.id === id);
+      return file ? [{ id, marker: group.keepFileIds.includes(id) ? "keep" : "none", label: `file ${id}`, file, primary: isPrimaryFile(video, file) }] : [];
+    });
+  }
+  return group.videos.flatMap((item): DuplicateRow[] => {
+    const marker = group.keepVideoIds.includes(item.id) ? "keep" : group.keptElsewhereVideoIds?.includes(item.id) ? "elsewhere" : "none";
+    const label = `video ${item.id}`;
+    if (!item.files.length) return [{ id: item.id, marker, label, primary: false, note: `${item.title ? `${clean(item.title)} · ` : ""}no files` }];
+    if (item.files.length === 1) return [{ id: item.id, marker, label, file: item.files[0], primary: false }];
+    const total = item.files.reduce((sum, file) => sum + (file.size ?? 0), 0);
+    return [
+      { id: item.id, marker, label, primary: false, note: `${item.files.length} files · ${fileSize(total)}` },
+      ...item.files.map((file): DuplicateRow => ({ marker: "none", label: `  file ${file.id ?? "—"}`, file, primary: isPrimaryFile(item, file) })),
+    ];
+  });
+}
+
+/** What a plan does with one copy, in the words of the resolve command. */
+function plannedRow(row: DuplicateRow, planned: PlannedGroup, plan: ResolvePlan): { marker: string; note: string } | undefined {
+  if (row.id === undefined) return undefined;
+  const { fileHandling, deleteFiles } = plan.choices;
+  const attach = fileHandling === "attach";
+  if (planned.lostClipIds.includes(row.id)) return { marker: "REMOVE", note: `clip of video ${planned.group.videos.find(video => video.id === row.id)?.parentVideoId}, removed with it` };
+  if (row.id === planned.mergeIntoVideoId) return { marker: "KEEP", note: attach ? "receives the metadata and the files" : "receives the metadata" };
+  if (!planned.goingIds.includes(row.id)) return undefined;
+  const count = plan.files ? 1 : planned.group.videos.find(video => video.id === row.id)?.files.length ?? 0;
+  if (attach) return { marker: "MERGE", note: count ? `${count === 1 ? "file moves" : "files move"} to video ${planned.mergeIntoVideoId}` : "" };
+  return { marker: "REMOVE", note: count ? deleteFiles ? `${count === 1 ? "file" : "files"} deleted from disk` : count === 1 ? "file stays on disk" : "files stay on disk" : "" };
+}
+
+function renderDuplicateGroup(group: DuplicateGroup, paint: UiPalette, planned?: PlannedGroup, plan?: ResolvePlan): string {
+  const subject = group.fileIds.length
+    ? `${countLabel(group.fileIds.length, "file", "files")} on video ${group.videos[0]?.id ?? "—"}`
+    : `${countLabel(group.videos.length, "video", "videos")}`;
+  const summary = [
+    `no. ${formatCount(group.position + 1)} in the web UI`,
+    subject,
+    ...(group.status === "unresolved" ? [] : [duplicateGroupStatusLabel(group.status)]),
+    duplicateDecision(group),
+    ...(plan ? [] : [`${fileSize(group.reclaimableBytes)} reclaimable`]),
+  ].join(" · ");
+  const lines = [`${paint.bold(`Group ${group.id}`)} ${paint.dim(`· ${summary}`)}`];
+  // Cove stores the warnings of a group that it resolved in the same field. It also lists a failed
+  // group as resolved when fewer than two copies are left, but then without a time.
+  if (group.error) lines.push(`  ${group.status === "resolved" && group.resolvedAt ? paint.warning("Warning:") : paint.error("Error:")} ${clean(group.error)}`);
+  if (planned?.tied) lines.push(`  ${paint.warning("Check:")} the last copies tied in every keeper rule, so Cove picked the lowest of their IDs.`);
+  if (planned?.primaryChanges) {
+    const next = planned.keepIds.length === 1 ? `file ${planned.keepIds[0]}` : "a kept file";
+    lines.push(`  ${paint.warning("Note:")} the video's primary file is not one that this group keeps, so ${next} becomes primary first. If its footage differs, the group fails and nothing is removed.`);
+  }
+  const rows = duplicateRows(group);
+  const markerWidth = plan ? 6 : 4;
+  const cells = rows.map(({ file }) => file ? [resolution(file), duration(file.duration), bitrate(file.bitRate), codec(file.videoCodec), fileSize(file.size)] : []);
+  const labelWidth = Math.max(0, ...rows.map(row => Bun.stringWidth(row.label)));
+  const widths = [0, 1, 2, 3, 4].map(index => Math.max(0, ...cells.map(row => Bun.stringWidth(row[index] ?? ""))));
+  rows.forEach((row, index) => {
+    const action = planned && plan ? plannedRow(row, planned, plan) : undefined;
+    const word = (action?.marker ?? (row.marker === "keep" ? "KEEP" : "")).padEnd(markerWidth);
+    const marker = action && action.marker !== "KEEP" ? action.marker === "MERGE" ? paint.accent(word) : paint.warning(word) : row.marker === "keep" ? paint.success(word) : word;
+    const details = row.file ? cells[index]!.map((cell, column) => fit(cell, widths[column]!)).join("  ") : row.note ?? "";
+    const suffix = [row.primary ? "primary" : "", row.marker === "elsewhere" ? "kept in another group" : "", action?.note ?? ""].filter(Boolean).join(" · ");
+    lines.push(`  ${marker}  ${paint.accent(row.label.padEnd(labelWidth))}  ${details}${suffix ? `  ${paint.dim(suffix)}` : ""}`.trimEnd());
+    // Paths stay whole, because the folder and the name are often what tells two copies apart.
+    if (row.file) lines.push(`${" ".repeat(markerWidth + (row.label.startsWith(" ") ? 6 : 4))}${paint.dim(clean(row.file.path || row.file.basename || "Path hidden"))}`);
+  });
+  return lines.join("\n");
+}
+
+export function renderDuplicateGroups(groups: DuplicateGroup[], context: RenderContext = {}): string {
+  const resolved = resolveRenderContext(context);
+  const paint = uiPalette(resolved.color);
+  const { title, footer } = listChrome("Duplicate groups", ["group", "groups"], groups.length, resolved.totalCount ?? groups.length, resolved);
+  if (!groups.length) return `${title}\n\nNo groups found.${footer}`;
+  return `${title}\n\n${groups.map(group => renderDuplicateGroup(group, paint)).join("\n\n")}${footer}`;
+}
+
+/** How many groups a plan lists before it refers to JSON; the totals always cover every group. */
+const PLAN_GROUPS_SHOWN = 25;
+
+function planValues(plan: ResolvePlan): Array<[string, string]> {
+  const { totals, choices, files } = plan;
+  const size = fileSize(totals.removedFileBytes);
+  const attach = choices.fileHandling === "attach";
+  return [
+    ["Groups", [
+      countLabel(totals.groupCount, "group", "groups"),
+      ...(totals.tiedGroupCount ? [`${formatCount(totals.tiedGroupCount)} where no keeper rule could decide`] : []),
+      ...(totals.skippedGroupCount ? [`${formatCount(totals.skippedGroupCount)} left out, with nothing to remove`] : []),
+      ...(totals.skippedWithoutKeeperCount ? [`${formatCount(totals.skippedWithoutKeeperCount)} left out, with no copy marked to keep`] : []),
+      ...(totals.skippedKeptClipCount ? [`${formatCount(totals.skippedKeptClipCount)} left out, because the kept video is a clip of a copy`] : []),
+    ].join(" · ")],
+    ...(files ? [] : [["Videos", attach
+      ? `${countLabel(totals.mergedVideoCount, "video", "videos")} merged into the kept videos`
+      : `${countLabel(totals.removedVideoCount, "video", "videos")} ${choices.action === "merge" ? "merged, then " : ""}removed from Cove`] as [string, string]]),
+    ["Files", attach
+      ? `${countLabel(totals.movedFileCount, "file", "files")} moved to the kept videos · frees no space`
+      : `${files ? `${countLabel(totals.removedFileCount, "file", "files")} removed from Cove · ` : ""}${choices.deleteFiles ? `${countLabel(totals.deletedFromDiskCount, "file", "files")} deleted from disk · ${size}` : `0 files deleted from disk · ${countLabel(totals.removedFileCount, "file stays", "files stay")} · ${size}`}`],
+    ...(files ? [] : [["Generated", attach ? "Generated files of the merged videos stay on disk" : choices.deleteGenerated ? "Generated files of the removed videos are deleted" : "Generated files of the removed videos stay on disk"] as [string, string]]),
+  ];
+}
+
+function renderPlan(title: string, plan: ResolvePlan, extra: Array<[string, string]>, tone: "success" | "neutral", context: RenderContext): string {
+  const resolved = resolveRenderContext(context);
+  const paint = uiPalette(resolved.color);
+  const shown = plan.groups.slice(0, PLAN_GROUPS_SHOWN);
+  const hidden = plan.groups.length - shown.length;
+  return [
+    ...shown.map(planned => renderDuplicateGroup(planned.group, paint, planned, plan)),
+    ...(hidden ? [paint.dim(`${formatCount(hidden)} more groups are not listed here. Use --json to list every group.`)] : []),
+    renderStatusCard(title, [...planValues(plan), ...extra], tone, resolved),
+    ...(plan.notes.length ? [plan.notes.map(note => `${paint.warning("!")} ${note}`).join("\n")] : []),
+  ].join("\n\n");
+}
+
+export function renderResolvePreview(plan: ResolvePlan, command: string, context: RenderContext = {}): string {
+  const resolved = resolveRenderContext(context);
+  if (!plan.groups.length) return renderNothingToResolve(plan, context);
+  // The command stays on one line of its own, so that it can be copied whole.
+  return `${renderPlan("Preview: nothing has changed", plan, [["Plan code", plan.code]], "neutral", context)}\n\nTo resolve ${plan.groups.length === 1 ? "this group" : "these groups"}, run:\n${uiPalette(resolved.color).bold(command)}`;
+}
+
+export function renderNothingToResolve(plan: ResolvePlan, context: RenderContext = {}): string {
+  return renderStatusCard("Nothing to resolve", [["Groups", [
+    ...(plan.totals.skippedGroupCount ? [`${countLabel(plan.totals.skippedGroupCount, "group", "groups")} with nothing to remove`] : []),
+    ...(plan.totals.skippedWithoutKeeperCount ? [`${countLabel(plan.totals.skippedWithoutKeeperCount, "group", "groups")} with no copy marked to keep`] : []),
+    ...(plan.totals.skippedKeptClipCount ? [`${countLabel(plan.totals.skippedKeptClipCount, "group", "groups")} whose kept video is a clip of a copy`] : []),
+  ].join(" · ") || "No groups to review"]], "neutral", resolveRenderContext(context));
+}
+
+export function renderResolveQueued(plan: ResolvePlan, queued: QueuedResolution, cancelCommand: string | undefined, context: RenderContext = {}): string {
+  const paint = uiPalette(resolveRenderContext(context).color);
+  // Cove does not say which groups it left out, so the list is what was asked for.
+  const partly = queued.queuedGroupCount < plan.groups.length;
+  const card = renderPlan(partly ? `Queued ${formatCount(queued.queuedGroupCount)} of ${countLabel(plan.groups.length, "group", "groups")}` : `Queued ${countLabel(queued.queuedGroupCount, "group", "groups")}`, plan, [
+    [partly ? "Requested" : "Group IDs", plan.groups.map(planned => planned.group.id).join(", ")],
+    ...(queued.jobId ? [["Job ID", clean(queued.jobId)] as [string, string]] : []),
+  ], "success", context);
+  if (!cancelCommand) return card;
+  return `${card}\n\nTo stop, run the command below. It also stops other groups queued for this search. Groups already resolved stay resolved.\n${paint.bold(cancelCommand)}`;
+}
+
+export function renderResolveOutcomes(plan: ResolvePlan, outcomes: GroupOutcome[], context: RenderContext = {}): string {
+  const resolved = resolveRenderContext(context);
+  const paint = uiPalette(resolved.color);
+  const done = outcomes.filter(outcome => outcome.status === "resolved");
+  const count = done.reduce((sum, outcome) => sum + outcome.removedCount, 0);
+  const attach = plan.choices.fileHandling === "attach";
+  const copies = plan.files ? countLabel(count, "file", "files") : countLabel(count, "video", "videos");
+  const card = renderStatusCard("Finished", [
+    ["Resolved", `${formatCount(done.length)} of ${countLabel(outcomes.length, "group", "groups")}`],
+    [attach ? "Merged" : "Removed", attach ? `${copies} into the kept videos` : `${copies} from Cove · ${fileSize(done.reduce((sum, outcome) => sum + outcome.removedBytes, 0))} of files`],
+  ], done.length === outcomes.length ? "success" : "neutral", resolved);
+  const messages = outcomes.flatMap(outcome => {
+    if (outcome.status !== "resolved") return [`${paint.error("Error:")} group ${outcome.id}: ${clean(outcome.error ?? (outcome.status === "ignored" ? "is marked as not duplicates, so Cove did not resolve it." : "is still to review. Cove did not finish it, or somebody changed it before it was queued."))}${outcome.removedCount ? ` Already gone: ${countLabel(outcome.removedCount, plan.files ? "file" : "video", plan.files ? "files" : "videos")}.` : ""}`];
+    return outcome.warning ? [`${paint.warning("Warning:")} group ${outcome.id}: ${clean(outcome.warning)}`] : [];
+  });
+  return [card, ...(messages.length ? [messages.join("\n")] : [])].join("\n\n");
+}
+
+export function renderDuplicateAutoSelect(result: AutoSelectResult, context: RenderContext = {}): string {
+  const requested = result.requestedGroupCount === undefined ? "" : ` of ${formatCount(result.requestedGroupCount)} named`;
+  return renderStatusCard("Keepers selected", [
+    ["Groups", `${formatCount(result.updatedGroupCount)}${requested} updated · ${formatCount(result.changedGroupCount)} with a different keeper`],
+    ["Manual", result.overwriteManual ? "Manual choices were overwritten" : "Groups with a manual choice were skipped"],
+    ["Keeper rules", keeperRuleSummary(result.keeperRules)],
+  ], "success", resolveRenderContext(context));
+}
+
+export function renderDuplicatesKept(result: KeepResult, context: RenderContext = {}): string {
+  const files = result.keepFileIds.length > 0;
+  return renderStatusCard("Keepers saved", [["Group", String(result.groupId)], [files ? "Keep files" : "Keep videos", (files ? result.keepFileIds : result.keepVideoIds).join(", ")]], "success", resolveRenderContext(context));
+}
+
+export function renderDuplicateGroupIgnored(groupId: number, ignored: boolean, context: RenderContext = {}): string {
+  return renderStatusCard(ignored ? "Marked as not duplicates" : "Returned to review", [["Group", String(groupId)]], "success", resolveRenderContext(context));
+}
+
+export function renderDuplicateSearchDeleted(id: string, context: RenderContext = {}): string {
+  return renderStatusCard("Duplicate search deleted", [["ID", clean(id)]], "success", resolveRenderContext(context));
 }
 
 export function renderAudios(audios: Audio[], context: RenderContext = {}): string {

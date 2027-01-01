@@ -4,7 +4,7 @@ import { authStore, hasPermission as hasPermImpl } from "./authStore";
 import type { AuthUser } from "./authStore";
 import { auth, nextAccessTokenRefreshAt, refreshAccessTokenIfDue } from "../api/client";
 import type { MeResponse } from "../api/types";
-import { serverAwareFetch } from "../state/serverAvailability";
+import { API_REQUEST_TIMEOUT_MS, serverAwareFetch } from "../state/serverAvailability";
 import { AuthContext } from "./optionalAuth";
 import { SharePasswordScreen } from "./SharePasswordScreen";
 
@@ -227,6 +227,7 @@ export function AuthProvider({ children, authEnabled }: { children: ReactNode; a
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username, password }),
+        timeoutMs: API_REQUEST_TIMEOUT_MS,
       });
       if (!res.ok) {
         let message = "Invalid credentials.";
@@ -261,6 +262,7 @@ export function AuthProvider({ children, authEnabled }: { children: ReactNode; a
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ code }),
+          timeoutMs: API_REQUEST_TIMEOUT_MS,
         });
       } catch {
         return { ok: false, error: "External sign-in could not be completed." };
@@ -307,6 +309,7 @@ export function AuthProvider({ children, authEnabled }: { children: ReactNode; a
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ refreshToken: refresh ?? "" }),
+        timeoutMs: API_REQUEST_TIMEOUT_MS,
       });
     } catch {
       /* ignore */

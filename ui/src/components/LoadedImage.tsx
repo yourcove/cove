@@ -46,7 +46,7 @@ export function LoadedImage({ fallback, src, style, onLoad, onError, ref, ...ima
     if (!pendingSrc) return;
     let current = true;
     const preload = new Image();
-    if (crossOrigin !== undefined) preload.crossOrigin = crossOrigin;
+    if (crossOrigin !== undefined) preload.crossOrigin = crossOrigin || "anonymous";
     if (referrerPolicy !== undefined) preload.referrerPolicy = referrerPolicy;
     preload.onload = () => current && setShown({ src: pendingSrc, status: "loaded" });
     // Hand a failed source to the hidden element so it reports the failure through onError and the fallback.

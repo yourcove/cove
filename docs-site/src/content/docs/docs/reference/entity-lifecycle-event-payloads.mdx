@@ -81,7 +81,7 @@ An updated payload identifies the current entity state. The notification does no
 }
 ```
 
-Updates include supported metadata application, file changes, gallery membership and chapters, and group queries, items, ordering, snapshots, and subgroups. A bulk mutation emits one payload per entity found and accepted for mutation.
+Updates include supported metadata application, file changes, gallery membership and chapters, and group queries, items, ordering, snapshots, and subgroups. A bulk mutation emits one payload per entity found and accepted for mutation. A bulk mutation that changes only the rating, favorite, or **Save for Later** of the current user emits no updated payload.
 
 ## Deleted payload
 

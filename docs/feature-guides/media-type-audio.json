@@ -24,6 +24,20 @@
       ]
     },
     {
+      "id": "play-a-queue",
+      "title": "Play several recordings in a row",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "To hear an interview series in order, sort Audios by Date in ascending order and open the first interview. Cove queues the list. To queue only some recordings, select them and choose Play. The audio page shows your position, such as 1/12. Select the position to open the queue, and turn on Auto to start the next recording when one ends."
+        },
+        {
+          "type": "paragraph",
+          "text": "Use the previous and next buttons in the player, or press [ and ]. If you delete the current recording, Cove opens the next one."
+        }
+      ]
+    },
+    {
       "id": "tracks-and-segments",
       "title": "Mark parts of the timeline",
       "blocks": [

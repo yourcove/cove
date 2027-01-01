@@ -680,7 +680,7 @@ public class MetadataController(
             var liveVideoIds = new HashSet<int>(await dbCtx.Videos.Select(v => v.Id).ToListAsync(ct));
             var liveImageIds = new HashSet<int>(await dbCtx.Images.Select(i => i.Id).ToListAsync(ct));
 
-            var dirs = new[] { "screenshots", "thumbnails", "previews", "sprites", "transcodes", "vtt", RetiredSegmentPreviewDir };
+            var dirs = new[] { "screenshots", "thumbnails", "previews", "sprites", "transcodes", "vtt", SubtitleTrackService.DirectoryName, RetiredSegmentPreviewDir };
             var totalCleared = 0L;
             var deleted = 0;
             var kept = 0;
@@ -872,7 +872,7 @@ public class MetadataController(
             }
             while (fetched < totalVideos);
 
-            logger.LogInformation("Fetched {Count} oshashâ†’phash mappings from source instance", oshashToPhash.Count);
+            logger.LogInformation("Fetched {Count} oshash→phash mappings from source instance", oshashToPhash.Count);
 
             // Step 2: Load all files with fingerprints from our DB
             progress.Report(0.5, "Loading local video fingerprints...");

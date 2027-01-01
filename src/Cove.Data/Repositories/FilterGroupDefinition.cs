@@ -41,6 +41,58 @@ public static class FilterGroupDefinition
             .ToList();
     }
 
+    // Criteria that read the current user's own activity, or that may do so indirectly: another group can be
+    // personal, and an extension decides itself what its criteria read.
+    private static readonly HashSet<string> UserDependentCriteria = new(StringComparer.OrdinalIgnoreCase)
+    {
+        nameof(VideoFilter.Rating),
+        nameof(VideoFilter.RatingCriterion),
+        nameof(PerformerFilter.Favorite),
+        nameof(VideoFilter.FavoriteCriterion),
+        nameof(VideoFilter.PerformerFavoriteCriterion),
+        nameof(VideoFilter.SaveForLaterCriterion),
+        nameof(VideoFilter.LikeCounterCriterion),
+        nameof(VideoFilter.LikedAtCriterion),
+        nameof(GalleryFilter.LastLikedAtCriterion),
+        nameof(VideoFilter.PlayCountCriterion),
+        nameof(VideoFilter.PlayDurationCriterion),
+        nameof(VideoFilter.LastPlayedAtCriterion),
+        nameof(VideoFilter.ResumeTimeCriterion),
+        nameof(TextDocumentFilter.LastReadAtCriterion),
+        nameof(VideoFilter.GroupId),
+        nameof(VideoFilter.GroupsCriterion),
+        nameof(VideoFilter.ExtensionCriteria),
+    };
+
+    /// <summary>
+    /// Whether the filter can match different items for different users, at any depth: in related filters and
+    /// filter expressions too. Read restrictions are separate; see <see cref="CoveContext.SharesGroupItemCounts"/>.
+    /// </summary>
+    public static bool DependsOnUser(string? queryJson)
+    {
+        if (string.IsNullOrWhiteSpace(queryJson))
+            return false;
+
+        try
+        {
+            using var document = JsonDocument.Parse(queryJson);
+            return UsesUserDependentCriterion(document.RootElement);
+        }
+        catch (JsonException)
+        {
+            return true;
+        }
+    }
+
+    private static bool UsesUserDependentCriterion(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.Object => element.EnumerateObject().Any(property =>
+            property.Value.ValueKind != JsonValueKind.Null
+            && (UserDependentCriteria.Contains(property.Name) || UsesUserDependentCriterion(property.Value))),
+        JsonValueKind.Array => element.EnumerateArray().Any(UsesUserDependentCriterion),
+        _ => false,
+    };
+
     public static string NormalizeEntityType(string? entityType)
     {
         var normalized = string.IsNullOrWhiteSpace(entityType) ? "video" : entityType.Trim().ToLowerInvariant();

@@ -143,6 +143,25 @@ public sealed partial class CoveClient
             payload: null,
             cancellationToken);
 
+    public Task<PaginatedResponse<FaceAppearanceGroupDto>> GetFaceAppearanceGroupsAsync(
+        int faceId,
+        CancellationToken cancellationToken = default)
+        => SendAsync<PaginatedResponse<FaceAppearanceGroupDto>>(
+            HttpMethod.Get,
+            WithCacheNonce($"/api/faces/{faceId}/appearance-groups"),
+            payload: null,
+            cancellationToken);
+
+    public Task<IReadOnlyList<FaceAppearanceGroupItemDto>> GetFaceAppearanceGroupImagesAsync(
+        int faceId,
+        int galleryId,
+        CancellationToken cancellationToken = default)
+        => SendAsync<IReadOnlyList<FaceAppearanceGroupItemDto>>(
+            HttpMethod.Get,
+            WithCacheNonce($"/api/faces/{faceId}/appearance-groups/gallery/{galleryId}"),
+            payload: null,
+            cancellationToken);
+
     public Task<IReadOnlyList<DetectionDto>> GetFaceDetectionsAsync(
         int faceId,
         CancellationToken cancellationToken = default)
@@ -349,6 +368,22 @@ public sealed partial class CoveClient
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
         throw new InvalidOperationException(
             $"POST {requestUri} returned {(int)response.StatusCode} ({response.StatusCode}). Response: {body}");
+    }
+
+    public async Task<FaceIdentificationDto> IdentifyFacesAsync(
+        byte[] jpeg,
+        bool includeAnnotatedImage,
+        CancellationToken cancellationToken = default)
+    {
+        const string requestUri = "/api/faces/identify";
+        using var content = new MultipartFormDataContent();
+        using var image = new ByteArrayContent(jpeg);
+        image.Headers.ContentType = new MediaTypeHeaderValue("image/jpeg");
+        content.Add(image, "image", "portrait.jpg");
+        content.Add(new StringContent(includeAnnotatedImage.ToString()), "includeAnnotatedImage");
+
+        using var response = await _client.PostAsync(requestUri, content, cancellationToken);
+        return await ApiResponse.ReadAsync<FaceIdentificationDto>(response, $"POST {requestUri}", cancellationToken);
     }
 
     public async Task UploadFaceImageAsync(

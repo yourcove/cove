@@ -269,7 +269,7 @@ describe("extension video queue", () => {
     );
     ids.push(30);
 
-    expect(result.current.host.queue!.videoIds).toEqual([10, 20]);
+    expect(result.current.host.queue!.itemIds).toEqual([10, 20]);
     expect(result.current.host.queueItems).toEqual([{ id: 10, subtitle: "Untriaged" }, { id: 20 }]);
     expect(result.current.extension.queue!.source).toBeUndefined();
     expect(result.current.host.autoplay).toBe(false);

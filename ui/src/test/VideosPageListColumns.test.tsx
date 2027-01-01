@@ -52,9 +52,6 @@ vi.mock("../state/AppConfigContext", () => ({
   useAppConfig: () => ({ config: undefined }),
   useOptionalAppConfig: () => undefined,
 }));
-vi.mock("../state/VideoQueueContext", () => ({
-  useVideoQueue: () => ({ setQueue: vi.fn() }),
-}));
 vi.mock("../hooks/useVisualSimilarityApi", () => ({ useVisualSimilarityApi: () => null }));
 vi.mock("../hooks/useEntityEngagementBatch", () => ({
   useEntityEngagementBatch: () => ({ engagementById: new Map() }),

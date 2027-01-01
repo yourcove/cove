@@ -50,6 +50,24 @@ function expectUnique(criteria: CriterionDefinition[], key: keyof CriterionDefin
 }
 
 describe("filter criteria definitions", () => {
+  it("preserves Liked at ranges in saved filters and expressions for direct and attributed likes", () => {
+    const filter = { likedAtCriterion: { modifier: "BETWEEN", value: "2026-03-01T00:00", value2: "2026-03-02T00:00" } };
+    for (const criteria of [
+      VIDEO_CRITERIA,
+      IMAGE_CRITERIA,
+      AUDIO_CRITERIA,
+      TEXT_CRITERIA,
+      PERFORMER_CRITERIA,
+      GALLERY_CRITERIA,
+    ]) {
+      expect(criteria).toContainEqual(
+        expect.objectContaining({ id: "likedAt", label: "Liked at", type: "timestamp", filterKey: "likedAtCriterion" }),
+      );
+      expect(sanitizeFilterCriteria(filter, criteria)).toEqual(filter);
+      expect(filterToExpression(filter, criteria)).toEqual({ operator: "AND", children: [{ filter }] });
+    }
+  });
+
   it("labels media performer tags as occurrence tags without changing their stable keys", () => {
     for (const criteria of [VIDEO_CRITERIA, GALLERY_CRITERIA, IMAGE_CRITERIA, AUDIO_CRITERIA, TEXT_CRITERIA]) {
       const criterion = criteria.find((item) => item.id === "performerTags");
@@ -182,6 +200,26 @@ describe("filter criteria definitions", () => {
     );
   });
 
+  it("lets images filter by the galleries that contain them", () => {
+    const relatedGalleries = IMAGE_CRITERIA.find((criterion) => criterion.id === "relatedGalleries")!;
+    expect(relatedGalleries).toMatchObject({
+      label: "Related Galleries",
+      type: "related",
+      entityType: "galleries",
+      filterKey: "galleryFilterCriterion",
+      category: "related",
+    });
+    expect(relatedGalleries.relatedCriteria!().map((criterion) => criterion.id)).toEqual(
+      GALLERY_CRITERIA.filter((criterion) => criterion.type !== "related").map((criterion) => criterion.id),
+    );
+
+    const filter = {
+      performerCountCriterion: { value: 0, modifier: "EQUALS" },
+      galleryFilterCriterion: { objectFilter: { performerCountCriterion: { value: 0, modifier: "GREATER_THAN" } } },
+    };
+    expect(sanitizeFilterCriteria(filter, IMAGE_CRITERIA)).toEqual(filter);
+  });
+
   it("lets performers filter related media by their own appearance in it", () => {
     const relatedVideos = PERFORMER_CRITERIA.find((criterion) => criterion.id === "relatedVideos")!;
     const relatedAudios = PERFORMER_CRITERIA.find((criterion) => criterion.id === "relatedAudios")!;
@@ -243,6 +281,24 @@ describe("filter criteria definitions", () => {
       expect(filterToExpression({ hasImageCriterion: { value } }, PERFORMER_CRITERIA)).toEqual({
         operator: "AND",
         children: [{ filter: { hasImageCriterion: { value } } }],
+      });
+    }
+  });
+
+  it.each([
+    ["studios", STUDIO_CRITERIA],
+    ["tags", TAG_CRITERIA],
+    ["groups", GROUP_CRITERIA],
+  ] as const)("offers a Has Image condition for %s", (_name, criteria: CriterionDefinition[]) => {
+    expect(criteria).toContainEqual({
+      id: "hasImage",
+      label: "Has Image",
+      type: "bool",
+      filterKey: "hasImageCriterion",
+    });
+    for (const value of [true, false]) {
+      expect(sanitizeFilterCriteria({ hasImageCriterion: { value } }, criteria)).toEqual({
+        hasImageCriterion: { value },
       });
     }
   });
@@ -351,6 +407,19 @@ describe("filter criteria definitions", () => {
     ]);
     expect(performerCriteriaById.get("remoteId")?.label).toBe("Remote ID");
     expect(performerCriteriaById.get("remoteId")?.type).toBe("remoteId");
+  });
+
+  it.each([
+    ["image", IMAGE_CRITERIA],
+    ["performer", PERFORMER_CRITERIA],
+  ])("offers the %s face count to users who can view faces", (_entity, criteria) => {
+    expect(criteria.find((criterion) => criterion.id === "faceCount")).toMatchObject({
+      label: "Face Count",
+      type: "number",
+      filterKey: "faceCountCriterion",
+      modifiers: ["EQUALS", "NOT_EQUALS", "GREATER_THAN", "LESS_THAN", "BETWEEN", "NOT_BETWEEN"],
+      requiredPermission: "faces.read",
+    });
   });
 
   it("keeps count-based tag, studio, gallery, image, and group criteria aligned with non-null backend semantics", () => {

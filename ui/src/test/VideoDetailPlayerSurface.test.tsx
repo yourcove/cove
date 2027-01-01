@@ -1,6 +1,7 @@
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ReactElement, ReactNode } from "react";
+import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { segmentDisplayProfiles } from "../api/client";
 import { VideoDetailPage } from "../pages/VideoDetailPage";
@@ -19,14 +20,14 @@ const { mockVideos, videoPlayerMock, videoQueueMock, visualAvailabilityMock, cov
     },
     videoPlayerMock: vi.fn(),
     videoQueueMock: {
-      queue: null as null | { videoIds: number[] },
+      queue: null as null | { itemIds: number[] },
       currentId: null as number | null,
       hasPrev: false,
       hasNext: false,
       nextId: null as number | null,
       goPrevious: vi.fn(),
       goNext: vi.fn(),
-      removeVideo: vi.fn(),
+      removeItem: vi.fn(),
     },
     visualAvailabilityMock: { available: false, loading: false },
     coverDialogMock: vi.fn(),
@@ -40,7 +41,7 @@ const { authMock, segmentsPanelMock, layoutShortcutsMock, goToOriginMock } = vi.
 }));
 
 const { extensionTabsMock } = vi.hoisted(() => ({
-  extensionTabsMock: { tabs: [] as Record<string, unknown>[] },
+  extensionTabsMock: { loaded: true, tabs: [] as Record<string, unknown>[] },
 }));
 
 const { videoSpritesMock, layoutMock } = vi.hoisted(() => ({
@@ -176,6 +177,7 @@ vi.mock("../extensions/ExtensionLoader", () => ({
     getExtensionRevision: () => 0,
     resolveComponent: () => undefined,
     getFeature: () => undefined,
+    loaded: extensionTabsMock.loaded,
   }),
   ExtensionComponentOverrideRenderer: ({ renderDefault }: { renderDefault: () => ReactNode }) => <>{renderDefault()}</>,
 }));
@@ -213,7 +215,11 @@ vi.mock("../hooks/useDocumentTitle", () => ({
   useDocumentTitle: () => undefined,
 }));
 
-function renderVideoDetail(id = 14, initialSeekTo?: number) {
+function renderVideoDetail(
+  id = 14,
+  initialSeekTo?: number,
+  initialTab?: ComponentProps<typeof VideoDetailPage>["initialTab"],
+) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -224,7 +230,7 @@ function renderVideoDetail(id = 14, initialSeekTo?: number) {
   const onNavigate = vi.fn();
   const renderPage = (videoId: number) => (
     <QueryClientProvider client={queryClient}>
-      <VideoDetailPage id={videoId} initialSeekTo={initialSeekTo} onNavigate={onNavigate} />
+      <VideoDetailPage id={videoId} initialSeekTo={initialSeekTo} initialTab={initialTab} onNavigate={onNavigate} />
     </QueryClientProvider>
   );
   const result = render(renderPage(id));
@@ -255,6 +261,7 @@ describe("VideoDetailPage media-player extension surface", () => {
   });
   afterEach(() => {
     vi.clearAllMocks();
+    extensionTabsMock.loaded = true;
     extensionTabsMock.tabs = [];
     mockVideos.get.mockReset();
     videoQueueMock.queue = null;
@@ -645,6 +652,66 @@ describe("VideoDetailPage media-player extension surface", () => {
     expect(screen.getByRole("tab", { name: "Edit" })).toHaveAttribute("aria-selected", "true");
   });
 
+  it.each([{ ctrlKey: true }, { metaKey: true }])(
+    "blurs on Escape and saves from an edit field with %o",
+    async (modifier) => {
+      const video = {
+        id: 14,
+        title: "Before",
+        organized: false,
+        files: [],
+        performers: [],
+        tags: [],
+        galleries: [],
+        groups: [],
+        urls: [],
+        remoteIds: [],
+        contextTagApplications: [],
+      };
+      mockVideos.get.mockResolvedValue(video);
+      mockVideos.update.mockResolvedValue(video);
+      renderVideoDetail();
+      const edit = await screen.findByRole("tab", { name: "Edit" });
+      expect(fireEvent.keyDown(edit, { key: "s", ...modifier })).toBe(true);
+      fireEvent.click(edit);
+      const input = screen.getByRole("textbox", { name: "Title" });
+      input.focus();
+      fireEvent.change(input, { target: { value: "After" } });
+      fireEvent.keyDown(input, { key: "Escape" });
+      expect(input).not.toHaveFocus();
+      expect(input).toHaveValue("After");
+      expect(edit).toHaveAttribute("aria-selected", "true");
+      input.focus();
+      expect(fireEvent.keyDown(input, { key: "s", ...modifier })).toBe(false);
+      await waitFor(() => expect(mockVideos.update).toHaveBeenCalledWith(14, { title: "After" }));
+    },
+  );
+  it("tabs straight to sourced edit fields and still shows the source on focus", async () => {
+    const user = userEvent.setup();
+    mockVideos.get.mockResolvedValue({
+      id: 14,
+      title: "Before",
+      organized: false,
+      files: [],
+      performers: [],
+      tags: [],
+      galleries: [],
+      groups: [],
+      urls: [],
+      remoteIds: [],
+      contextTagApplications: [],
+      fieldProvenance: [{ fieldKey: "director", sourceKey: "user", createdAt: "2026-01-01T00:00:00Z" }],
+    });
+    renderVideoDetail();
+    fireEvent.click(await screen.findByRole("tab", { name: "Edit" }));
+    const code = screen.getByRole("textbox", { name: "Studio Code" });
+    code.focus();
+    await user.tab();
+    expect(screen.getByRole("textbox", { name: "Director" })).toHaveFocus();
+    expect(screen.getAllByText("Director Sources").some((el) => !el.closest(".sr-only"))).toBe(true);
+    await user.tab({ shift: true });
+    expect(code).toHaveFocus();
+  });
   it("saves only the fields the user changed", async () => {
     const video = {
       id: 14,
@@ -824,7 +891,7 @@ describe("VideoDetailPage media-player extension surface", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Renamed video" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(mockVideos.update).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(mockVideos.get).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mockVideos.get).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
     await waitFor(() =>
       expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue("Renamed video (normalized)"),
@@ -878,7 +945,7 @@ describe("VideoDetailPage media-player extension surface", () => {
       tags: [],
       contextTagApplications: [],
     });
-    videoQueueMock.queue = { videoIds: [14, 15] };
+    videoQueueMock.queue = { itemIds: [14, 15] };
     videoQueueMock.currentId = 14;
     videoQueueMock.hasNext = true;
     videoQueueMock.goNext.mockResolvedValue(15);
@@ -917,6 +984,32 @@ describe("VideoDetailPage media-player extension surface", () => {
     rerenderVideoDetail(15);
 
     expect(await screen.findByRole("tab", { name: "Similar" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("keeps an extension tab carried by the route while extensions load, and falls back when none offers it", async () => {
+    mockVideos.get.mockResolvedValue({
+      id: 14,
+      title: "Reloaded video",
+      files: [],
+      performers: [],
+      tags: [],
+      contextTagApplications: [],
+    });
+    const cuts = { key: "cuts", label: "Cuts", pageType: "video", extensionId: "ext.tabs", componentName: "Panel" };
+    extensionTabsMock.loaded = false;
+    extensionTabsMock.tabs = [];
+
+    const { rerenderVideoDetail } = renderVideoDetail(14, undefined, "ext:cuts");
+    expect(await screen.findByRole("tab", { name: "Details" })).toHaveAttribute("aria-selected", "false");
+
+    extensionTabsMock.loaded = true;
+    extensionTabsMock.tabs = [cuts];
+    rerenderVideoDetail(14);
+    expect(await screen.findByRole("tab", { name: "Cuts" })).toHaveAttribute("aria-selected", "true");
+
+    extensionTabsMock.tabs = [];
+    rerenderVideoDetail(14);
+    expect(await screen.findByRole("tab", { name: "Details" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("shows a retryable load error when the video request fails", async () => {
@@ -1123,7 +1216,7 @@ describe("VideoDetailPage media-player extension surface", () => {
     });
 
     it("opens the next queued video in place of the deleted one", async () => {
-      videoQueueMock.queue = { videoIds: [14, 15] };
+      videoQueueMock.queue = { itemIds: [14, 15] };
       videoQueueMock.currentId = 14;
       videoQueueMock.hasNext = true;
       videoQueueMock.nextId = 15;
@@ -1136,7 +1229,7 @@ describe("VideoDetailPage media-player extension surface", () => {
 
       await waitFor(() => expect(window.location.pathname).toBe("/video/15"));
       expect(mockVideos.delete).toHaveBeenCalledWith(14, undefined);
-      expect(videoQueueMock.removeVideo).toHaveBeenCalledWith(14);
+      expect(videoQueueMock.removeItem).toHaveBeenCalledWith(14);
       // Taking the deleted video out already moved the queue onto the loaded next one.
       expect(videoQueueMock.goNext).not.toHaveBeenCalled();
       // The next video replaces the deleted one's entry rather than adding one Back would return through.
@@ -1152,7 +1245,7 @@ describe("VideoDetailPage media-player extension surface", () => {
     });
 
     it("loads the next page after taking the deleted video out when it ended the loaded videos", async () => {
-      videoQueueMock.queue = { videoIds: [13, 14] };
+      videoQueueMock.queue = { itemIds: [13, 14] };
       videoQueueMock.currentId = 14;
       videoQueueMock.hasNext = true;
       videoQueueMock.goNext.mockResolvedValue(15);
@@ -1162,14 +1255,14 @@ describe("VideoDetailPage media-player extension surface", () => {
 
       await waitFor(() => expect(window.location.pathname).toBe("/video/15"));
       // Removed first, so the total the new page reports, which already leaves it out, is not reduced again.
-      expect(videoQueueMock.removeVideo.mock.invocationCallOrder[0]).toBeLessThan(
+      expect(videoQueueMock.removeItem.mock.invocationCallOrder[0]).toBeLessThan(
         videoQueueMock.goNext.mock.invocationCallOrder[0],
       );
       expect(goToOriginMock).not.toHaveBeenCalled();
     });
 
     it("returns to where the queue started after deleting its last video", async () => {
-      videoQueueMock.queue = { videoIds: [13, 14] };
+      videoQueueMock.queue = { itemIds: [13, 14] };
       videoQueueMock.currentId = 14;
       videoQueueMock.hasNext = false;
 
@@ -1178,11 +1271,11 @@ describe("VideoDetailPage media-player extension surface", () => {
 
       await waitFor(() => expect(goToOriginMock).toHaveBeenCalledOnce());
       expect(videoQueueMock.goNext).not.toHaveBeenCalled();
-      expect(videoQueueMock.removeVideo).toHaveBeenCalledWith(14);
+      expect(videoQueueMock.removeItem).toHaveBeenCalledWith(14);
     });
 
     it("returns to where it was opened from when the video is not playing in a queue", async () => {
-      videoQueueMock.queue = { videoIds: [20, 21] };
+      videoQueueMock.queue = { itemIds: [20, 21] };
       videoQueueMock.currentId = 20;
       videoQueueMock.hasNext = true;
       videoQueueMock.nextId = 21;
@@ -1195,7 +1288,7 @@ describe("VideoDetailPage media-player extension surface", () => {
     });
 
     it("returns to where the queue started when the next video cannot be loaded", async () => {
-      videoQueueMock.queue = { videoIds: [13, 14] };
+      videoQueueMock.queue = { itemIds: [13, 14] };
       videoQueueMock.currentId = 14;
       videoQueueMock.hasNext = true;
       videoQueueMock.goNext.mockResolvedValue(null);
@@ -1204,7 +1297,7 @@ describe("VideoDetailPage media-player extension surface", () => {
       await deleteFromOperationsMenu();
 
       await waitFor(() => expect(goToOriginMock).toHaveBeenCalledOnce());
-      expect(videoQueueMock.removeVideo).toHaveBeenCalledWith(14);
+      expect(videoQueueMock.removeItem).toHaveBeenCalledWith(14);
     });
 
     it("stays on the video the page moved to while the delete was finishing", async () => {
@@ -1214,7 +1307,7 @@ describe("VideoDetailPage media-player extension surface", () => {
           finishDelete = resolve;
         }),
       );
-      videoQueueMock.queue = { videoIds: [14, 15, 16] };
+      videoQueueMock.queue = { itemIds: [14, 15, 16] };
       videoQueueMock.currentId = 14;
       videoQueueMock.hasNext = true;
       videoQueueMock.nextId = 15;
@@ -1229,8 +1322,8 @@ describe("VideoDetailPage media-player extension surface", () => {
       rerenderVideoDetail(15);
       await act(async () => finishDelete());
 
-      await waitFor(() => expect(videoQueueMock.removeVideo).toHaveBeenCalledWith(14));
-      expect(videoQueueMock.removeVideo).toHaveBeenCalledOnce();
+      await waitFor(() => expect(videoQueueMock.removeItem).toHaveBeenCalledWith(14));
+      expect(videoQueueMock.removeItem).toHaveBeenCalledOnce();
       expect(videoQueueMock.goNext).not.toHaveBeenCalled();
       expect(goToOriginMock).not.toHaveBeenCalled();
       expect(window.location.pathname).toBe("/video/15");
@@ -1250,7 +1343,7 @@ describe("VideoDetailPage media-player extension surface", () => {
     });
 
     it("leaves for where the queue started when the deleted video was the only one loaded", async () => {
-      videoQueueMock.queue = { videoIds: [14] };
+      videoQueueMock.queue = { itemIds: [14] };
       videoQueueMock.currentId = 14;
       videoQueueMock.hasNext = true;
       videoQueueMock.goNext.mockResolvedValue(15);
@@ -1261,7 +1354,7 @@ describe("VideoDetailPage media-player extension surface", () => {
       // Taking the only loaded video out ends the queue, so there is nothing to move on in.
       await waitFor(() => expect(goToOriginMock).toHaveBeenCalledOnce());
       expect(videoQueueMock.goNext).not.toHaveBeenCalled();
-      expect(videoQueueMock.removeVideo).toHaveBeenCalledWith(14);
+      expect(videoQueueMock.removeItem).toHaveBeenCalledWith(14);
     });
 
     it("does not navigate when the page was left while the delete was finishing", async () => {
@@ -1271,7 +1364,7 @@ describe("VideoDetailPage media-player extension surface", () => {
           finishDelete = resolve;
         }),
       );
-      videoQueueMock.queue = { videoIds: [14, 15] };
+      videoQueueMock.queue = { itemIds: [14, 15] };
       videoQueueMock.currentId = 14;
       videoQueueMock.hasNext = true;
       videoQueueMock.nextId = 15;
@@ -1283,7 +1376,7 @@ describe("VideoDetailPage media-player extension surface", () => {
       unmount();
       await act(async () => finishDelete());
 
-      await waitFor(() => expect(videoQueueMock.removeVideo).toHaveBeenCalledWith(14));
+      await waitFor(() => expect(videoQueueMock.removeItem).toHaveBeenCalledWith(14));
       expect(goToOriginMock).not.toHaveBeenCalled();
       expect(window.location.pathname).toBe("/videos");
     });
@@ -1295,7 +1388,7 @@ describe("VideoDetailPage media-player extension surface", () => {
           finishLoad = resolve;
         }),
       );
-      videoQueueMock.queue = { videoIds: [13, 14] };
+      videoQueueMock.queue = { itemIds: [13, 14] };
       videoQueueMock.currentId = 14;
       videoQueueMock.hasNext = true;
       window.history.pushState(null, "", "/video/13");

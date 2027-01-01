@@ -24,6 +24,20 @@
       ]
     },
     {
+      "id": "read-a-queue",
+      "title": "Read several documents in a row",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "To read a set of interview transcripts in order, sort Texts by Date in ascending order and open the first transcript. Cove queues the list. To queue only some documents, select them and choose Read. The text page shows your position, such as 1/12. Select the position to open the queue."
+        },
+        {
+          "type": "paragraph",
+          "text": "Use the previous and next buttons beside the position, or press [ and ]. If you delete the current document, Cove opens the next one."
+        }
+      ]
+    },
+    {
       "id": "record-and-document-body",
       "title": "Text records and their files",
       "blocks": [

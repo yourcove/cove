@@ -38,11 +38,9 @@ public static class AudioFilterQuery
         }
 
         var audioBase = db.Audios.AsNoTracking().AsQueryable();
-        var audioText = FullTextSearchHelpers.Apply(db, audioBase, findFilter?.Q);
-        var query = FullTextSearchHelpers.ApplyRelationalMatches(audioText, audioBase, findFilter?.Q,
-            tagSelectors: [audio => audio.AudioTags.Where(link => link.Tag != null).Select(link => link.Tag!)],
-            performerSelectors: [audio => audio.AudioPerformers.Where(link => link.Performer != null).Select(link => link.Performer!)]);
-        query = FullTextSearchHelpers.ApplyFilePathMatch(query, audioBase, findFilter?.Q, audio => audio.Files);
+        var query = ApplySearch(db, audioBase, findFilter?.Q);
+        if (!string.IsNullOrWhiteSpace(filter?.SearchText))
+            query = ApplySearch(db, query, filter.SearchText);
         query = ApplyFilter(db, query, filter, expandedTags?.ValueGroups, expandedTags?.RequiredIdGroups, expandedStudios?.ValueGroups, expandedStudios?.RequiredIdGroups, expandedPerformerTags?.ValueGroups);
         query = await GroupMembershipQuery.ApplyAsync(db, query, filter?.GroupsCriterion, GroupMembershipQuery.Audios, ct);
         query = includeRelatedFilters
@@ -53,6 +51,15 @@ public static class AudioFilterQuery
         return expression is { Children.Count: > 0 }
             ? await ApplyExpressionAsync(db, audioBase, query, expression, includeRelatedFilters, ct)
             : query;
+    }
+
+    private static IQueryable<Audio> ApplySearch(CoveContext db, IQueryable<Audio> audioBase, string? search)
+    {
+        var audioText = FullTextSearchHelpers.Apply(db, audioBase, search);
+        var query = FullTextSearchHelpers.ApplyRelationalMatches(audioText, audioBase, search,
+            tagSelectors: [audio => audio.AudioTags.Where(link => link.Tag != null).Select(link => link.Tag!)],
+            performerSelectors: [audio => audio.AudioPerformers.Where(link => link.Performer != null).Select(link => link.Performer!)]);
+        return FullTextSearchHelpers.ApplyFilePathMatch(query, audioBase, search, audio => audio.Files);
     }
 
     // OR, NOT and just-one branches start from root rather than from their group's input, so each one
@@ -97,7 +104,7 @@ public static class AudioFilterQuery
             branches.Add(await ApplyNodeAsync(root, child));
         return group.Operator == FilterExpressionOperator.JustOne
             ? FilterExpressionQuery.MatchingExactlyOne(input, branches)
-            : FilterExpressionQuery.MatchingAny(input, branches);
+            : FilterExpressionQuery.MatchingAny(root, input, branches);
     }
 
     private static IQueryable<Audio> ApplyFilter(CoveContext db, IQueryable<Audio> query, AudioFilter? filter, IReadOnlyList<int[]>? tagGroups, IReadOnlyList<int[]>? requiredTagGroups, IReadOnlyList<int[]>? studioGroups, IReadOnlyList<int[]>? requiredStudioGroups, IReadOnlyList<int[]>? performerTagGroups)
@@ -106,8 +113,10 @@ public static class AudioFilterQuery
         var userId = EngagementQueryHelpers.CurrentUserId(db);
         query = EngagementQueryHelpers.ApplyRatingCriterion(db, query, userId, RatingHostType.Audio, filter.RatingCriterion);
         query = EngagementQueryHelpers.ApplyFavoriteCriterion(db, query, userId, AffinityHostType.Audio, filter.FavoriteCriterion);
+        query = EngagementQueryHelpers.ApplySaveForLaterCriterion(db, query, userId, AffinityHostType.Audio, filter.SaveForLaterCriterion);
         query = EngagementQueryHelpers.ApplyAffinityIntCriterion(db, query, userId, AffinityHostType.Audio, nameof(UserEntityAffinity.ViewCount), filter.PlayCountCriterion);
         query = EngagementQueryHelpers.ApplyAffinityIntCriterion(db, query, userId, AffinityHostType.Audio, nameof(UserEntityAffinity.LikeCount), filter.LikeCounterCriterion);
+        query = EngagementQueryHelpers.ApplyLikedAtCriterion(db, query, InteractionHostType.Audio, filter.LikedAtCriterion);
         query = EngagementQueryHelpers.ApplyAffinityDoubleAsIntCriterion(db, query, userId, AffinityHostType.Audio, nameof(UserEntityAffinity.TotalConsumedSec), filter.PlayDurationCriterion);
         query = EngagementQueryHelpers.ApplyAffinityTimestampCriterion(db, query, userId, AffinityHostType.Audio, nameof(UserEntityAffinity.LastConsumedAt), filter.LastPlayedAtCriterion);
         query = FilterHelpers.ApplyString(query, filter.TitleCriterion, audio => audio.Title);

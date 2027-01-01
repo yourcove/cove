@@ -22,12 +22,14 @@ vi.mock("../components/Rating", () => ({
       onChange,
       readOnly,
       disabled,
+      pending,
     }: {
       onChange: (value: number) => void;
       readOnly?: boolean;
       disabled?: boolean;
+      pending?: boolean;
     }) => (
-      <button type="button" disabled={readOnly || disabled} onClick={() => onChange(60)}>
+      <button type="button" disabled={readOnly || disabled || pending} onClick={() => onChange(60)}>
         Rate image 60
       </button>
     ),
@@ -121,7 +123,7 @@ describe("Lightbox image engagement", () => {
     expect(vi.mocked(InteractiveRating).mock.lastCall?.[0]).toMatchObject({
       value: 60,
       readOnly: false,
-      disabled: true,
+      pending: true,
     });
   });
 

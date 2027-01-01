@@ -54,6 +54,7 @@ export async function createFromUrlWithOptionalDownload<
   const created = await create({
     ...data,
     title: data.title || match.label || undefined,
+    ...(entity === "Video" && !data.title ? { generatedFields: ["title"] } : {}),
     urls: mergeUrlLists(data.urls, [trimmedUrl, normalizedUrl, match.sourceUrl]),
   } as TCreate);
 

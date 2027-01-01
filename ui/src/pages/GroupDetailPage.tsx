@@ -1,3 +1,4 @@
+import { splitComposition } from "../utils/savedFilterComposition";
 import { createRouteLinkProps } from "../components/cardNavigation";
 import type { Route } from "../router/location";
 import { useConfirmation } from "../components/useConfirmation";
@@ -70,6 +71,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { GroupEditModal } from "./GroupEditModal";
+import { CARD_CONTROL_VISIBILITY } from "../components/cardControls";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { NarrativeText } from "../components/NarrativeText";
 import { ExtensionSlot } from "../router/RouteRegistry";
@@ -122,7 +124,7 @@ import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { getLoadError, isApiNotFoundError } from "../utils/queryLoadState";
 import { sortSeededRandom } from "../utils/seededRandomSort";
 import { getSortClauses } from "../utils/sortClauses";
-import { parseDateFilterValue } from "../utils/relativeDate";
+import { parseDateFilterPeriod, parseDateFilterValue } from "../utils/relativeDate";
 import { useDetailListUrlState } from "../hooks/useDetailListUrlState";
 import { compareNatural } from "../utils/naturalCompare";
 import { normalizeFolderPath } from "../utils/folderPaths";
@@ -489,9 +491,10 @@ export function GroupDetailPage({ id, onNavigate }: Props) {
         entityId={group.id}
         title={
           <FieldProvenanceHover fieldProvenance={group.fieldProvenance} fieldKey="name">
-            {group.name}
+            <span className="min-w-0 truncate">{group.name}</span>
           </FieldProvenanceHover>
         }
+        titleText={group.name}
         description={
           group.description ? (
             <FieldProvenanceHover
@@ -1368,7 +1371,7 @@ function GroupItemsPanel({
             <div
               className={`relative h-full rounded-lg ${isDragging ? "opacity-50" : ""} ${isOver ? "outline outline-2 outline-accent" : ""}`}
             >
-              {/* The handle is handed to the card, which shows it in its own row of hover buttons. */}
+              {/* The handle is handed to the card, which shows it in its own row of controls. */}
               <CardCornerActionContext.Provider
                 value={
                   <button
@@ -1381,7 +1384,7 @@ function GroupItemsPanel({
                       event.preventDefault();
                       event.stopPropagation();
                     }}
-                    className="absolute left-[4.25rem] top-1 z-10 inline-flex h-7 w-7 cursor-grab items-center justify-center rounded border border-border border-white/20 bg-black/60 bg-card/80 text-white opacity-0 shadow transition-opacity before:absolute before:-inset-2 before:content-[''] hover:bg-black/80 focus:opacity-100 active:cursor-grabbing group-hover:opacity-100 [@media(hover:none)]:opacity-100"
+                    className={`absolute left-[4.25rem] top-1 z-10 inline-flex h-7 w-7 cursor-grab items-center justify-center rounded border border-border border-white/20 bg-black/60 bg-card/80 text-white shadow before:absolute before:-inset-2 before:content-[''] hover:bg-black/80 active:cursor-grabbing ${CARD_CONTROL_VISIBILITY}`}
                     title="Drag to reorder"
                   >
                     <GripVertical className="h-3.5 w-3.5" />
@@ -1444,27 +1447,42 @@ function pageMixedGroupItems(
   pathCaseSensitive = true,
 ) {
   const dateReference = new Date();
-  const query = filter.q?.trim().toLowerCase();
-  const searchedItems = query
-    ? items.filter((item) => {
-        const metadata = getMixedItemMetadata(item, hostData, engagementData);
-        const hostId = metadata.hostId;
-        return (
-          metadata.title.toLowerCase().includes(query) ||
-          (metadata.code?.toLowerCase().includes(query) ?? false) ||
-          (metadata.details?.toLowerCase().includes(query) ?? false) ||
-          metadata.paths.some((path) => path.toLowerCase().includes(query)) ||
-          metadata.urls.some((url) => url.toLowerCase().includes(query)) ||
-          labelForGroupItemKind(metadata.kind as GroupItemKind)
-            .toLowerCase()
-            .includes(query) ||
-          (hostId != null && String(hostId).includes(query))
-        );
-      })
-    : items;
-  const filteredItems = searchedItems.filter((item) =>
-    matchesGroupItemObjectFilter(item, objectFilter, hostData, engagementData, pathCaseSensitive, dateReference),
-  );
+  const { base, groups } = splitComposition(objectFilter);
+  const included = groups.filter((group) => !group._savedFilter.excluded);
+  const excluded = groups.filter((group) => group._savedFilter.excluded);
+  function searchMatches(item: MixedGroupItem, text?: string) {
+    const query = text?.trim().toLowerCase();
+    if (!query) return true;
+    const metadata = getMixedItemMetadata(item, hostData, engagementData);
+    const hostId = metadata.hostId;
+    return (
+      metadata.title.toLowerCase().includes(query) ||
+      (metadata.code?.toLowerCase().includes(query) ?? false) ||
+      (metadata.details?.toLowerCase().includes(query) ?? false) ||
+      metadata.paths.some((path) => path.toLowerCase().includes(query)) ||
+      metadata.urls.some((url) => url.toLowerCase().includes(query)) ||
+      labelForGroupItemKind(metadata.kind as GroupItemKind)
+        .toLowerCase()
+        .includes(query) ||
+      (hostId != null && String(hostId).includes(query))
+    );
+  }
+  const filteredItems = items.filter((item) => {
+    function matches(group: (typeof groups)[number]) {
+      return group.children.every(
+        (child) =>
+          child.filter &&
+          searchMatches(item, child.filter.searchText as string | undefined) &&
+          matchesGroupItemObjectFilter(item, child.filter, hostData, engagementData, pathCaseSensitive, dateReference),
+      );
+    }
+    return (
+      searchMatches(item, filter.q) &&
+      matchesGroupItemObjectFilter(item, base, hostData, engagementData, pathCaseSensitive, dateReference) &&
+      (included[0]?._savedFilter.any ? included.some(matches) : included.every(matches)) &&
+      !excluded.some(matches)
+    );
+  });
   const sortedItems = sortMixedGroupItems(filteredItems, getSortClauses(filter), filter.seed, hostData, engagementData);
   const page = Math.max(1, filter.page ?? 1);
   const infinitePageSize = (filter.perPage ?? 40) <= 0;
@@ -1533,14 +1551,26 @@ const HOST_METADATA_FILTER_KEYS = new Set([
 ]);
 
 function requiresHostMetadata(filter: FindFilter, objectFilter: Record<string, unknown>) {
+  if (
+    splitComposition(objectFilter).groups.some((group) =>
+      group.children.some((child) => child.filter && requiresHostMetadata({}, child.filter)),
+    )
+  )
+    return true;
   return (
-    Boolean(filter.q?.trim()) ||
+    Boolean(filter.q?.trim() || objectFilter.searchText) ||
     getSortClauses(filter).some((clause) => HOST_METADATA_SORTS.has(clause.key)) ||
     Object.keys(objectFilter).some((key) => HOST_METADATA_FILTER_KEYS.has(key))
   );
 }
 
 function requiresEngagementMetadata(filter: FindFilter, objectFilter: Record<string, unknown>) {
+  if (
+    splitComposition(objectFilter).groups.some((group) =>
+      group.children.some((child) => child.filter && requiresEngagementMetadata({}, child.filter)),
+    )
+  )
+    return true;
   return getSortClauses(filter).some((clause) => clause.key === "rating") || objectFilter.ratingCriterion != null;
 }
 
@@ -2130,6 +2160,12 @@ function matchesStringCollectionCriterion(values: string[], criterion?: StringCr
 }
 
 function hasPathContainmentCriterion(objectFilter: Record<string, unknown>) {
+  if (
+    splitComposition(objectFilter).groups.some((group) =>
+      group.children.some((child) => child.filter && hasPathContainmentCriterion(child.filter)),
+    )
+  )
+    return true;
   const modifier = (objectFilter.pathCriterion as StringCriterion | undefined)?.modifier;
   return modifier === "UNDER_PATH" || modifier === "NOT_UNDER_PATH";
 }
@@ -2177,9 +2213,37 @@ function matchesNumberCriterion(value: number | undefined, criterion?: IntCriter
   }
 }
 
-function matchesDateCriterion(value: string | undefined, criterion: DateCriterion | undefined, dateReference: Date) {
+export function matchesDateCriterion(
+  value: string | undefined,
+  criterion: DateCriterion | undefined,
+  dateReference: Date,
+) {
   if (!criterion) return true;
-  return matchesTimestampCriterion(value, criterion, dateReference, true);
+  const date = value ? Date.parse(value) : Number.NaN;
+  const { start, end } = parseDateFilterPeriod(criterion.value, dateReference);
+  const second = parseDateFilterPeriod(criterion.value2, dateReference);
+  const hasRange = Number.isFinite(date) && Number.isFinite(start) && Number.isFinite(second.end);
+  // Bounds given latest first are swapped, as on the server.
+  const [lower, upper] = start <= second.end ? [start, second.end] : [second.start, end];
+
+  switch (criterion.modifier ?? "EQUALS") {
+    case "IS_NULL":
+      return !Number.isFinite(date);
+    case "NOT_NULL":
+      return Number.isFinite(date);
+    case "NOT_EQUALS":
+      return !(date >= start && date <= end);
+    case "GREATER_THAN":
+      return date > end;
+    case "LESS_THAN":
+      return date < start;
+    case "BETWEEN":
+      return hasRange && date >= lower && date <= upper;
+    case "NOT_BETWEEN":
+      return hasRange && (date < lower || date > upper);
+    default:
+      return date >= start && date <= end;
+  }
 }
 
 function matchesMultiIdCriterion(values: number[], criterion?: MultiIdCriterion) {
@@ -2729,7 +2793,9 @@ function GroupItemRow({
         <GroupItemKindIcon kind={host.kind} />
       </div>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-medium text-foreground">{host.title}</div>
+        <div className="truncate text-sm font-medium text-foreground" title={host.title}>
+          {host.title}
+        </div>
         <div className="mt-1 flex flex-wrap gap-2 text-xs text-secondary">
           <span>#{item.orderIndex + 1}</span>
           <span>{host.subtitle}</span>
@@ -2915,7 +2981,12 @@ function GroupItemGridCard({
       media={<GroupItemKindIcon kind={host.kind} className="h-10 w-10 text-muted" />}
       body={
         <>
-          <p className="card-title line-clamp-2 font-semibold text-foreground group-hover:text-accent">{host.title}</p>
+          <p
+            className="card-title line-clamp-2 font-semibold text-foreground group-hover:text-accent"
+            title={host.title}
+          >
+            {host.title}
+          </p>
           <p className="truncate text-xs text-secondary">{host.subtitle}</p>
         </>
       }
@@ -3554,12 +3625,11 @@ export function matchesTimestampCriterion(
   value: string | undefined,
   criterion: TimestampCriterion | undefined,
   dateReference: Date,
-  dateOnly = false,
 ) {
   if (!criterion) return true;
   const timestamp = value ? Date.parse(value) : Number.NaN;
-  const expected = parseDateFilterValue(criterion.value, dateReference, dateOnly);
-  const expected2 = parseDateFilterValue(criterion.value2, dateReference, dateOnly);
+  const expected = parseDateFilterValue(criterion.value, dateReference);
+  const expected2 = parseDateFilterValue(criterion.value2, dateReference);
   const modifier = criterion.modifier ?? "EQUALS";
 
   switch (modifier) {

@@ -1,3 +1,56 @@
+import { ownsResultKey } from "./resultNavigation";
+
+export function isPlainEscape(event: KeyboardEvent) {
+  return (
+    event.key === "Escape" &&
+    !event.defaultPrevented &&
+    !event.isComposing &&
+    !event.repeat &&
+    !event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey
+  );
+}
+
+// Give native activation and local navigation precedence over global capture handlers.
+export function focusedControlOwnsKey(event: KeyboardEvent) {
+  const target = event.target;
+  if (!(target instanceof Element)) return false;
+  if (ownsResultKey(event)) return true;
+  if (
+    target.closest("[data-reference-chip]") &&
+    !event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    [
+      "ArrowLeft",
+      "ArrowRight",
+      "ArrowUp",
+      "ArrowDown",
+      "Home",
+      "End",
+      "Backspace",
+      "Delete",
+      "Escape",
+      "Enter",
+      " ",
+      "ContextMenu",
+      "F10",
+    ].includes(event.key)
+  )
+    return true;
+  if (
+    (event.key === " " || event.key === "Enter") &&
+    target.matches("button,a[href],[role=button],[role=menuitem],[role=separator]")
+  )
+    return true;
+  return (
+    ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) &&
+    target.matches("[role=tab],[role=separator],[data-reordering=true],[data-dashboard-nav]")
+  );
+}
+
 export type KeybindingDefinition = {
   id: string;
   group: string;
@@ -30,6 +83,7 @@ export const KEYBINDING_DEFAULTS: KeybindingDefinition[] = [
   { id: "list.view.grid", group: "List Pages", label: "Grid view", keys: "v g" },
   { id: "list.view.list", group: "List Pages", label: "List view", keys: "v l" },
   { id: "list.view.wall", group: "List Pages", label: "Wall view", keys: "v w" },
+  { id: "list.view.research", group: "List Pages", label: "Research view", keys: "v r" },
   { id: "list.view.tagger", group: "List Pages", label: "Tagger view", keys: "v t" },
   { id: "list.view.graph", group: "List Pages", label: "Graph view", keys: "v h" },
   { id: "list.view.group", group: "List Pages", label: "Group view", keys: "v b" },

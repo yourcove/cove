@@ -80,7 +80,7 @@ public partial class VideosController
                 search.CompletedAt,
                 Unresolved = search.Groups.Count(group =>
                     (group.Status == DuplicateGroupStatus.Unresolved || group.Status == DuplicateGroupStatus.Failed)
-                    && group.Items.Count() >= 2),
+                    && group.Items.Count() + group.FileItems.Count() >= 2),
             })
             .ToListAsync(ct);
         return Ok(searches.Select(search => new DuplicateSearchListItem(
@@ -634,7 +634,7 @@ public partial class VideosController
         if (request.Metadata is not null)
         {
             try { DuplicateResolutionService.SerializeMergeMetadata(request.Metadata); }
-            catch (ArgumentException ex) { return BadRequest(ex.Message); }
+            catch (ArgumentException ex) { return BadRequest(new { message = ex.Message }); }
         }
 
         var search = await GetMutableDuplicateSearchAsync(searchId, ct);

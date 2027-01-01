@@ -45,7 +45,6 @@ import {
   Link as LinkIcon,
   Loader2,
   MoreVertical,
-  Music,
   Pencil,
   Search,
   Trash2,
@@ -74,7 +73,12 @@ import { CoverImageDialog } from "../components/CoverImageDialog";
 import { FloatingActionMenu } from "../components/FloatingActionMenu";
 import { StudioMetadataTaggerDialog } from "../components/MetadataTaggerDialog";
 import { RelatedEntityListView } from "../components/RelatedEntityListView";
-import { ContextualImageListView, ContextualVideoListView } from "../components/ContextualMediaListViews";
+import {
+  ContextualAudioListView,
+  ContextualImageListView,
+  ContextualTextListView,
+  ContextualVideoListView,
+} from "../components/ContextualMediaListViews";
 import { VIDEO_SORT_OPTIONS } from "../components/videoSortOptions";
 import {
   AUDIO_CRITERIA,
@@ -183,6 +187,7 @@ export function StudioDetailPage({ id, onNavigate }: Props) {
     allTabs: studioTabs,
     renderExtensionTab,
     extensionCounts,
+    isAwaitingExtensionTab,
   } = useExtensionTabs(
     "studio",
     orderDetailTabsByMenuItems(
@@ -278,10 +283,11 @@ export function StudioDetailPage({ id, onNavigate }: Props) {
   );
 
   useEffect(() => {
+    if (isAwaitingExtensionTab(activeTab)) return;
     if (visibleStudioTabs.length > 0 && !visibleStudioTabs.some((tab) => tab.key === activeTab)) {
       setActiveTab(visibleStudioTabs[0].key as TabKey);
     }
-  }, [activeTab, setActiveTab, visibleStudioTabs]);
+  }, [activeTab, isAwaitingExtensionTab, setActiveTab, visibleStudioTabs]);
 
   const deleteMut = useMutation({
     mutationFn: () => studios.delete(id),
@@ -363,9 +369,10 @@ export function StudioDetailPage({ id, onNavigate }: Props) {
         imageFallback={<Building2 className="h-14 w-14 text-accent" />}
         title={
           <FieldProvenanceHover fieldProvenance={studio.fieldProvenance} fieldKey="name">
-            {studio.name}
+            <span className="min-w-0 truncate">{studio.name}</span>
           </FieldProvenanceHover>
         }
+        titleText={studio.name}
         subtitle={
           studio.parentName && studio.parentId ? (
             canReadEntity("studio", hasPermission) ? (
@@ -426,7 +433,7 @@ export function StudioDetailPage({ id, onNavigate }: Props) {
             key: ec.key,
             label: ec.label,
             value: ec.count,
-            icon: ec.icon === "music" ? <Music className="h-4 w-4" /> : undefined,
+            icon: ec.icon,
           })),
         ]}
         metaRow={
@@ -481,7 +488,9 @@ export function StudioDetailPage({ id, onNavigate }: Props) {
                       className="inline-flex max-w-xs items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-xs text-accent hover:border-accent/60 hover:text-accent-hover"
                     >
                       <LinkIcon className="h-3 w-3 flex-shrink-0" />
-                      <span className="truncate">{formatUrlHost(url)}</span>
+                      <span className="truncate" title={url}>
+                        {formatUrlHost(url)}
+                      </span>
                     </a>
                   ))}
                 </div>
@@ -569,7 +578,7 @@ export function StudioDetailPage({ id, onNavigate }: Props) {
           className="mt-6"
         />
         {activeTab !== "studios" && (
-          <div className="mx-auto mt-4 max-w-7xl px-4">
+          <div className="mt-4 px-4">
             <HierarchyContentToggle
               checked={includeSubStudios}
               label="Include sub-studio content"
@@ -836,7 +845,11 @@ function StudioMetadataServerPanel({
                           )}
                           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
                             <span>ID {match.id}</span>
-                            {match.urls[0] && <span className="truncate">{match.urls[0]}</span>}
+                            {match.urls[0] && (
+                              <span className="truncate" title={match.urls[0]}>
+                                {match.urls[0]}
+                              </span>
+                            )}
                           </div>
                           {match.aliases.length > 0 && (
                             <p className="mt-2 text-xs text-secondary">Aliases: {match.aliases.join(", ")}</p>
@@ -1085,11 +1098,13 @@ function StudioGalleriesPanel({
       hasObjectFilter || includeSubStudios
         ? galleries.findFiltered({
             findFilter: nextFilter,
-            objectFilter: withRequiredSingleId(
-              objectFilter as GalleryFilterCriteria,
-              "studiosCriterion",
-              studioId,
-              includeSubStudios ? -1 : undefined,
+            ...splitFilterExpression(
+              withRequiredSingleId(
+                objectFilter as GalleryFilterCriteria,
+                "studiosCriterion",
+                studioId,
+                includeSubStudios ? -1 : undefined,
+              ),
             ),
           })
         : galleries.find(nextFilter, { studioId: String(studioId) }),
@@ -1136,6 +1151,7 @@ function StudioGalleriesPanel({
         />
       }
       criteriaDefinitions={GALLERY_CRITERIA}
+      supportsFilterExpressions
       objectFilter={objectFilter}
       onObjectFilterChange={setObjectFilter}
       filterMode="galleries"
@@ -1218,11 +1234,13 @@ function StudioImagesPanel({
       hasObjectFilter || includeSubStudios
         ? images.findFiltered({
             findFilter: nextFilter,
-            objectFilter: withRequiredSingleId(
-              objectFilter as ImageFilterCriteria,
-              "studiosCriterion",
-              studioId,
-              includeSubStudios ? -1 : undefined,
+            ...splitFilterExpression(
+              withRequiredSingleId(
+                objectFilter as ImageFilterCriteria,
+                "studiosCriterion",
+                studioId,
+                includeSubStudios ? -1 : undefined,
+              ),
             ),
           })
         : images.find(nextFilter, { studioId: String(studioId) }),
@@ -1285,6 +1303,7 @@ function StudioImagesPanel({
         />
       }
       criteriaDefinitions={IMAGE_CRITERIA}
+      supportsFilterExpressions
       objectFilter={objectFilter}
       onObjectFilterChange={setObjectFilter}
       filterMode="images"
@@ -1369,6 +1388,21 @@ function StudioAudiosPanel({
       builtInFilter: { page: 1, perPage: 18, direction: "desc" },
       defaultFilterKey: "audios",
     });
+  const queryPage = useCallback(
+    (nextFilter: FindFilter) =>
+      audios.findFiltered({
+        findFilter: nextFilter,
+        ...splitFilterExpression(
+          withRequiredMultiId(
+            objectFilter as AudioFilterCriteria,
+            "studiosCriterion",
+            studioId,
+            includeSubStudios ? -1 : undefined,
+          ),
+        ),
+      }),
+    [includeSubStudios, objectFilter, studioId],
+  );
   const {
     data,
     isLoading,
@@ -1382,18 +1416,7 @@ function StudioAudiosPanel({
   } = useDetailListQuery<Audio>({
     queryKey: ["studio-audios", studioId, includeSubStudios, objectFilter],
     filter,
-    queryFn: (nextFilter) =>
-      audios.findFiltered({
-        findFilter: nextFilter,
-        ...splitFilterExpression(
-          withRequiredMultiId(
-            objectFilter as AudioFilterCriteria,
-            "studiosCriterion",
-            studioId,
-            includeSubStudios ? -1 : undefined,
-          ),
-        ),
-      }),
+    queryFn: queryPage,
   });
   const items = data?.items ?? [];
   const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
@@ -1473,9 +1496,11 @@ function StudioAudiosPanel({
   return (
     <>
       {toolbar}
-      <RelatedEntityListView
-        entityType="audios"
+      <ContextualAudioListView
         items={items}
+        filter={filter}
+        totalCount={data.totalCount}
+        queryPage={queryPage}
         displayMode={displayMode}
         zoomLevel={zoomLevel}
         selectedIds={selectedIds}
@@ -1515,6 +1540,19 @@ function StudioTextsPanel({
       builtInFilter: { page: 1, perPage: 18, direction: "desc" },
       defaultFilterKey: "texts",
     });
+  const queryPage = useCallback(
+    (nextFilter: FindFilter) =>
+      texts.findFiltered({
+        findFilter: nextFilter,
+        objectFilter: withRequiredMultiId(
+          objectFilter as TextFilterCriteria,
+          "studiosCriterion",
+          studioId,
+          includeSubStudios ? -1 : undefined,
+        ),
+      }),
+    [includeSubStudios, objectFilter, studioId],
+  );
   const {
     data,
     isLoading,
@@ -1528,16 +1566,7 @@ function StudioTextsPanel({
   } = useDetailListQuery<TextDocument>({
     queryKey: ["studio-texts", studioId, includeSubStudios, objectFilter],
     filter,
-    queryFn: (nextFilter) =>
-      texts.findFiltered({
-        findFilter: nextFilter,
-        objectFilter: withRequiredMultiId(
-          objectFilter as TextFilterCriteria,
-          "studiosCriterion",
-          studioId,
-          includeSubStudios ? -1 : undefined,
-        ),
-      }),
+    queryFn: queryPage,
   });
   const items = data?.items ?? [];
   const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
@@ -1578,6 +1607,7 @@ function StudioTextsPanel({
           onDone={selectNone}
           textItems={items}
           downloadItems={items}
+          onNavigate={onNavigate}
           removeFromParent={{ type: "studio", id: studioId }}
         />
       }
@@ -1615,9 +1645,11 @@ function StudioTextsPanel({
   return (
     <>
       {toolbar}
-      <RelatedEntityListView
-        entityType="texts"
+      <ContextualTextListView
         items={items}
+        filter={filter}
+        totalCount={data.totalCount}
+        queryPage={queryPage}
         displayMode={displayMode}
         zoomLevel={zoomLevel}
         selectedIds={selectedIds}

@@ -1,3 +1,5 @@
+import { timestampChip } from "./timestampFilter";
+import type { TimestampCriterion } from "../api/types";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { relatedEntityIcon, relatedEntityNoun } from "./relatedEntityDisplay";
@@ -6,7 +8,7 @@ import { groups, performers, studios, tagGroups, tags } from "../api/client";
 import { formatHumanDuration } from "../utils/durationFormat";
 import type { CriterionDefinition, EntityType, FilterDialogCustomSection } from "./filterCriteriaTypes";
 import { multiIdEntityLabelQuery } from "./MultiIdFilterEditor";
-import { supportsRelativeDateInput } from "./filterCriterionState";
+import { hasExclusionOnlySegmentTags, supportsRelativeDateInput } from "./filterCriterionState";
 import { formatAiAnalysisSummary } from "./aiAnalysisFilter";
 import { getMultiIdModifierLabel } from "../utils/filterModifierLabels";
 import type { MetadataServer, RatingSystemOptions } from "../api/types";
@@ -259,7 +261,9 @@ export function formatFilterChipValue(
   if (Array.isArray(value)) return value.map((item) => formatChipScalar(item)).join(", ");
   if (!value || typeof value !== "object") return String(value ?? "");
 
-  const criterion = value as {
+  const criterion = (
+    def?.type === "timestamp" && supportsRelativeDateInput(def) ? timestampChip(value as TimestampCriterion) : value
+  ) as {
     value?: unknown;
     values?: string[];
     value2?: unknown;
@@ -574,6 +578,7 @@ export interface ExtraFilterChip {
   key: string;
   label: string;
   value: string;
+  removeLabel?: string;
   onRemove: () => void;
 }
 
@@ -1487,11 +1492,13 @@ function RelatedFilterChipGroup({
   const relationshipMode = related.mode ?? (related.exclude ? "none" : "atLeastOne");
   const conditionWord = related.conditionOperator === "or" ? "any" : "all";
   const modeLabel =
-    relationshipMode === "every"
-      ? `Every ${singular} matches ${conditionWord}`
-      : relationshipMode === "none"
-        ? `No ${singular} matches ${conditionWord}`
-        : `At least one ${singular} matching ${conditionWord}`;
+    nestedEntries.length === 1 && hasExclusionOnlySegmentTags(def.entityType, related)
+      ? "Related Segments"
+      : relationshipMode === "every"
+        ? `Every ${singular} matches ${conditionWord}`
+        : relationshipMode === "none"
+          ? `No ${singular} matches ${conditionWord}`
+          : `At least one ${singular} matching ${conditionWord}`;
   const q = related.findFilter?.q?.trim();
   const groupRef = useRef<HTMLDivElement>(null);
 
@@ -2255,8 +2262,8 @@ function ActiveObjectFilterChipsContent({
               tabIndex={managesRovingKeyboard ? -1 : undefined}
               onClick={chip.onRemove}
               className="flex w-7 items-center justify-center border-l border-border text-muted hover:bg-red-500/10 hover:text-red-300"
-              title={`Remove filter: ${chip.label}`}
-              aria-label={`Remove filter: ${chip.label}`}
+              title={`Remove filter: ${chip.removeLabel ?? chip.label}`}
+              aria-label={`Remove filter: ${chip.removeLabel ?? chip.label}`}
             >
               <X className="h-3 w-3" />
             </button>

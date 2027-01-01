@@ -70,6 +70,9 @@ public sealed class TagApplicationService(CoveContext db)
         if (dto.TotalDurationSec.HasValue) application.TotalDurationSec = dto.TotalDurationSec.Value;
         if (dto.HostDurationSec.HasValue) application.HostDurationSec = dto.HostDurationSec.Value;
 
+        if (contextType == PerformerOccurrenceTags.ContextType)
+            await LinkOccurrenceTagToHostAsync(hostType, dto.HostId, dto.TagId, ct);
+
         await db.SaveChangesAsync(ct);
 
         return await db.TagApplications
@@ -77,6 +80,32 @@ public sealed class TagApplicationService(CoveContext db)
             .Include(item => item.Tag).ThenInclude(tag => tag!.TagGroup)
             .AsSplitQuery()
             .FirstAsync(item => item.Id == application.Id, ct);
+    }
+
+    private async Task LinkOccurrenceTagToHostAsync(AffinityHostType hostType, int hostId, int tagId, CancellationToken ct)
+    {
+        if (!await PerformerOccurrenceTags.LinkToHostAsync(db, hostType, hostId, tagId, ct))
+            return;
+
+        // Records why the item has the tag. An earlier record can outlive its link, so look before adding.
+        var recorded = await db.TagApplications.AnyAsync(candidate =>
+            candidate.HostType == hostType
+            && candidate.HostId == hostId
+            && candidate.ContextType == null
+            && candidate.ContextId == null
+            && candidate.TagId == tagId
+            && candidate.SourceKey == PerformerOccurrenceTags.SourceKey,
+            ct);
+        if (!recorded)
+        {
+            db.TagApplications.Add(new TagApplication
+            {
+                HostType = hostType,
+                HostId = hostId,
+                TagId = tagId,
+                SourceKey = PerformerOccurrenceTags.SourceKey,
+            });
+        }
     }
 
     public async Task<TagApplication?> DeleteAsync(int id, CancellationToken ct)
@@ -201,7 +230,7 @@ public sealed class TagApplicationService(CoveContext db)
             _ => Task.FromResult(false),
         };
 
-    private static bool TryParseHostType(string? value, out AffinityHostType hostType)
+    internal static bool TryParseHostType(string? value, out AffinityHostType hostType)
     {
         if (Enum.TryParse(value, ignoreCase: true, out hostType))
             return true;
@@ -210,7 +239,7 @@ public sealed class TagApplicationService(CoveContext db)
         return false;
     }
 
-    private static string? NormalizeContextType(string? value)
+    internal static string? NormalizeContextType(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim().ToLowerInvariant();
 
     private static string NormalizeSourceKey(string? value)

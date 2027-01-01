@@ -671,9 +671,20 @@ export function UsersTab() {
       </Section>
 
       {creating ? (
-        <CreateUserDialog roles={rolesQ.data ?? []} canInvite={canInviteUsers} onClose={() => setCreating(false)} />
+        <CreateUserDialog
+          roles={auth.hasPermission("roles.write") ? (rolesQ.data ?? []) : []}
+          canInvite={canInviteUsers}
+          onClose={() => setCreating(false)}
+        />
       ) : null}
-      {editing ? <EditUserDialog user={editing} roles={rolesQ.data ?? []} onClose={() => setEditing(null)} /> : null}
+      {editing ? (
+        <EditUserDialog
+          user={editing}
+          roles={rolesQ.data ?? []}
+          canAssignRoles={auth.hasPermission("roles.write")}
+          onClose={() => setEditing(null)}
+        />
+      ) : null}
       {inviteUser ? <InviteDialog user={inviteUser} onClose={() => setInviteUser(null)} /> : null}
     </div>
   );
@@ -694,6 +705,7 @@ function CreateUserDialog({
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
+  const { hasPermission } = useAuth();
   const [credentialMode, setCredentialMode] = useState<"invite" | "password">(canInvite ? "invite" : "password");
   const [mustChange, setMustChange] = useState(true);
   const [inviteToken, setInviteToken] = useState<InviteTokenRow | null>(null);
@@ -729,7 +741,7 @@ function CreateUserDialog({
         onClose();
       }
     },
-    onError: (e: any) => setErr(e?.message ?? "Failed"),
+    onError: (e) => setErr(requestErrorMessage(e)),
   });
 
   if (inviteToken) {
@@ -752,23 +764,26 @@ function CreateUserDialog({
         <Field label="Email">
           <input className={inputClassName} value={email} onChange={(e) => setEmail(e.target.value)} />
         </Field>
-        <Field label="Roles">
-          <div className="flex flex-wrap gap-2">
-            {roles.map((r) => (
-              <label key={r.name} className={checkboxCardClassName}>
-                <input
-                  className={checkboxClassName}
-                  type="checkbox"
-                  checked={selectedRoles.includes(r.name)}
-                  onChange={(e) =>
-                    setSelectedRoles((s) => (e.target.checked ? [...s, r.name] : s.filter((x) => x !== r.name)))
-                  }
-                />
-                {r.name}
-              </label>
-            ))}
-          </div>
-        </Field>
+        {roles.length > 0 ? (
+          <Field label="Roles">
+            <div className="flex flex-wrap gap-2">
+              {roles.map((r) => (
+                <label key={r.name} className={checkboxCardClassName}>
+                  <input
+                    className={checkboxClassName}
+                    type="checkbox"
+                    checked={selectedRoles.includes(r.name)}
+                    disabled={!canAssignRole(r, hasPermission)}
+                    onChange={(e) =>
+                      setSelectedRoles((s) => (e.target.checked ? [...s, r.name] : s.filter((x) => x !== r.name)))
+                    }
+                  />
+                  {r.name}
+                </label>
+              ))}
+            </div>
+          </Field>
+        ) : null}
         <Field label="Password setup">
           <div className="grid grid-cols-2 gap-2 rounded-xl border border-border bg-card p-1">
             <button
@@ -825,25 +840,40 @@ function CreateUserDialog({
   );
 }
 
-function EditUserDialog({ user, roles, onClose }: { user: UserRow; roles: RoleRow[]; onClose: () => void }) {
+function EditUserDialog({
+  user,
+  roles,
+  canAssignRoles,
+  onClose,
+}: {
+  user: UserRow;
+  roles: RoleRow[];
+  canAssignRoles: boolean;
+  onClose: () => void;
+}) {
   const qc = useQueryClient();
   const [displayName, setDisplayName] = useState(user.displayName ?? "");
   const [email, setEmail] = useState(user.email ?? "");
   const [isActive, setIsActive] = useState(user.isActive);
   const [selectedRoles, setSelectedRoles] = useState<string[]>(user.roles);
+  const rolesChanged =
+    selectedRoles.length !== user.roles.length || selectedRoles.some((name) => !user.roles.includes(name));
+  // The roles of someone with more permissions stay as they are.
+  const { hasPermission } = useAuth();
+  const isStronger = roles.some((role) => user.roles.includes(role.name) && !canAssignRole(role, hasPermission));
   const [err, setErr] = useState<string | null>(null);
 
   const updateM = useMutation({
     meta: { suppressGlobalError: true },
     mutationFn: async () => {
       await usersApi.update(user.id, { displayName: displayName || undefined, email: email || undefined, isActive });
-      await usersApi.setRoles(user.id, selectedRoles);
+      if (rolesChanged) await usersApi.setRoles(user.id, selectedRoles);
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["admin", "users"] });
       onClose();
     },
-    onError: (e: any) => setErr(e?.message ?? "Failed"),
+    onError: (e) => setErr(requestErrorMessage(e)),
   });
 
   return (
@@ -864,24 +894,26 @@ function EditUserDialog({ user, roles, onClose }: { user: UserRow; roles: RoleRo
           />
           Active
         </label>
-        <Field label="Roles">
-          <div className="flex flex-wrap gap-2">
-            {roles.map((r) => (
-              <label key={r.name} className={checkboxCardClassName}>
-                <input
-                  className={checkboxClassName}
-                  type="checkbox"
-                  checked={selectedRoles.includes(r.name)}
-                  disabled={user.isSystem && r.name === "Owner"}
-                  onChange={(e) =>
-                    setSelectedRoles((s) => (e.target.checked ? [...s, r.name] : s.filter((x) => x !== r.name)))
-                  }
-                />
-                {r.name}
-              </label>
-            ))}
-          </div>
-        </Field>
+        {canAssignRoles ? (
+          <Field label="Roles">
+            <div className="flex flex-wrap gap-2">
+              {roles.map((r) => (
+                <label key={r.name} className={checkboxCardClassName}>
+                  <input
+                    className={checkboxClassName}
+                    type="checkbox"
+                    checked={selectedRoles.includes(r.name)}
+                    disabled={(user.isSystem && r.name === "Owner") || isStronger || !canAssignRole(r, hasPermission)}
+                    onChange={(e) =>
+                      setSelectedRoles((s) => (e.target.checked ? [...s, r.name] : s.filter((x) => x !== r.name)))
+                    }
+                  />
+                  {r.name}
+                </label>
+              ))}
+            </div>
+          </Field>
+        ) : null}
         {err ? <p className="text-sm text-red-400">{err}</p> : null}
         <div className="flex justify-end gap-2 pt-2">
           <Btn onClick={onClose}>Cancel</Btn>
@@ -892,6 +924,21 @@ function EditUserDialog({ user, roles, onClose }: { user: UserRow; roles: RoleRo
       </div>
     </Modal>
   );
+}
+
+/** Whether the signed-in user may assign the role: the server refuses roles with permissions they lack. */
+function canAssignRole(role: RoleRow, hasPermission: (key: string) => boolean): boolean {
+  return role.permissions.every(hasPermission);
+}
+
+/** The reason the server gave for a refused request, instead of the whole response body. */
+function requestErrorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : "Failed";
+  try {
+    return JSON.parse(message.replace(/^API Error \d+: /, "")).message ?? message;
+  } catch {
+    return message;
+  }
 }
 
 function InviteDialog({ user, onClose }: { user: UserRow; onClose: () => void }) {
@@ -905,7 +952,7 @@ function InviteDialog({ user, onClose }: { user: UserRow; onClose: () => void })
       setInvite(nextInvite);
       qc.invalidateQueries({ queryKey: ["admin", "users"] });
     },
-    onError: (e: any) => setErr(e?.message ?? "Failed"),
+    onError: (e) => setErr(requestErrorMessage(e)),
   });
 
   // Run once per opened dialog: TanStack Query keeps `mutate` stable for the mutation's lifetime.
@@ -1062,12 +1109,14 @@ function RoleEditor({
   const grouped = useMemo(() => {
     const m = new Map<string, PermissionInfo[]>();
     for (const p of permissions) {
+      // Only the Owner role can bypass every check.
+      if (p.key === "*" && !role?.permissions.includes("*")) continue;
       const arr = m.get(p.category) ?? [];
       arr.push(p);
       m.set(p.category, arr);
     }
     return Array.from(m.entries()).sort(([a], [b]) => a.localeCompare(b));
-  }, [permissions]);
+  }, [permissions, role]);
 
   const m = useMutation({
     meta: { suppressGlobalError: true },
@@ -1079,7 +1128,7 @@ function RoleEditor({
       qc.invalidateQueries({ queryKey: ["admin", "roles"] });
       onClose();
     },
-    onError: (e: any) => setErr(e?.message ?? "Failed"),
+    onError: (e) => setErr(requestErrorMessage(e)),
   });
 
   return (

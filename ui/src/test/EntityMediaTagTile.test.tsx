@@ -30,7 +30,13 @@ vi.mock("../components/Rating", () => ({
   RatingBadge: () => null,
 }));
 
+import { bookmarks } from "../api/client";
 import { TagTile } from "../components/EntityCards";
+
+function renderTile(ui: ReactNode) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
 
 const baseTag = {
   id: 17,
@@ -46,12 +52,13 @@ describe("TagTile entity media integration", () => {
   beforeEach(() => {
     overrideRendererCalls.length = 0;
     overrideRenderState.replace = false;
+    vi.spyOn(bookmarks, "batch").mockResolvedValue([]);
   });
 
   it("passes card context to entity.media while preserving host navigation and selection", () => {
     overrideRenderState.replace = true;
     const onSelect = vi.fn();
-    const { container } = render(<TagTile tag={baseTag as any} onClick={vi.fn()} selected onSelect={onSelect} />);
+    const { container } = renderTile(<TagTile tag={baseTag as any} onClick={vi.fn()} selected onSelect={onSelect} />);
 
     expect(overrideRendererCalls).toHaveLength(1);
     expect(overrideRendererCalls[0]?.targetComponent).toBe("entity.media");
@@ -74,7 +81,7 @@ describe("TagTile entity media integration", () => {
   });
 
   it("keeps the native tag fallback available when an override delegates", () => {
-    const { container } = render(<TagTile tag={{ ...baseTag, imagePath: undefined } as any} onClick={vi.fn()} />);
+    const { container } = renderTile(<TagTile tag={{ ...baseTag, imagePath: undefined } as any} onClick={vi.fn()} />);
 
     expect(overrideRendererCalls).toHaveLength(1);
     expect(overrideRendererCalls[0]?.componentProps).toMatchObject({
@@ -93,12 +100,7 @@ describe("TagTile entity media integration", () => {
         new Response(JSON.stringify({ items: [], totalCount: 0, page: 1, perPage: 10 }), { status: 200 }),
       );
     vi.stubGlobal("fetch", fetchMock);
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={queryClient}>
-        <TagTile tag={{ ...baseTag, audioCount: 3, textCount: 2 } as any} onClick={vi.fn()} />
-      </QueryClientProvider>,
-    );
+    renderTile(<TagTile tag={{ ...baseTag, audioCount: 3, textCount: 2 } as any} onClick={vi.fn()} />);
 
     expect(screen.getByTitle("Audios")).toHaveTextContent("3");
     expect(screen.getByTitle("Texts")).toHaveTextContent("2");

@@ -400,6 +400,11 @@ public class TextsController(CoveContext db, CustomFieldService customFields, Te
     [RequiresEntityAccess(EntityKinds.Text, Permissions.TextsWrite, ActionArgumentName = "dto", PropertyName = "Ids")]
     public async Task<IActionResult> BulkUpdate([FromBody] BulkTextDocumentUpdateDto dto, CancellationToken ct)
     {
+        // Save for Later belongs to the current user. Refuse it before anything else in the request is written.
+        var bookmarkUserId = 0;
+        if (dto.SaveForLater.HasValue && !BulkBookmarks.TryGetUserId(principalAccessor?.Current, AffinityHostType.Text, out bookmarkUserId))
+            return Forbid();
+
         var items = await db.TextDocuments
             .Include(item => item.TextTags)
             .Include(item => item.TextPerformers)
@@ -459,6 +464,8 @@ public class TextsController(CoveContext db, CustomFieldService customFields, Te
         }
 
         await db.SaveChangesAsync(ct);
+        if (dto.SaveForLater is bool saveForLater)
+            await BulkBookmarks.SetAsync(db, bookmarkUserId, AffinityHostType.Text, items.Select(item => item.Id), saveForLater, ct);
         return Ok(new BulkUpdateResult(items.Select(text => text.Id).ToList()));
     }
 

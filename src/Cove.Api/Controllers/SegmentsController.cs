@@ -149,17 +149,16 @@ public class SegmentsController(CoveContext db, ISegmentRepository segments, Seg
 
     /// <summary>
     /// The list as a body: the filter dialog's criteria as a <see cref="SegmentFilter"/> plus search, sort
-    /// and paging in a <see cref="FindFilter"/>, the way <c>POST /api/videos/find</c> takes them. Filter
-    /// expressions are not supported for segments.
+    /// and paging in a <see cref="FindFilter"/>, the way <c>POST /api/videos/find</c> takes them.
     /// </summary>
     [HttpPost("find")]
     public async Task<ActionResult<PaginatedResponse<SegmentRecordDto>>> FindPost([FromBody] FilteredQueryRequest<SegmentFilter> req, CancellationToken cancellationToken)
     {
-        if (req.FilterExpression is { Children.Count: > 0 })
-            return BadRequest(new { message = "Filter expressions are not supported for segments." });
-
         var findFilter = req.FindFilter ?? new FindFilter();
         var filter = req.ObjectFilter ?? new SegmentFilter();
+        if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
+            return BadRequest(new { message = expressionError });
+        filter.Expression = req.FilterExpression;
         if (req.Ids is { Count: > 0 })
             filter.Ids = req.Ids;
 
@@ -170,10 +169,10 @@ public class SegmentsController(CoveContext db, ISegmentRepository segments, Seg
     [HttpPost("aggregate")]
     public async Task<ActionResult<SegmentAggregate>> Aggregate([FromBody] FilteredQueryRequest<SegmentFilter> req, CancellationToken cancellationToken)
     {
-        if (req.FilterExpression is { Children.Count: > 0 })
-            return BadRequest(new { message = "Filter expressions are not supported for segments." });
-
         var filter = req.ObjectFilter ?? new SegmentFilter();
+        if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
+            return BadRequest(new { message = expressionError });
+        filter.Expression = req.FilterExpression;
         if (req.Ids is { Count: > 0 })
             filter.Ids = req.Ids;
 
@@ -477,12 +476,29 @@ public class SegmentsController(CoveContext db, ISegmentRepository segments, Seg
 
     // ===== Span Search =====
 
+    private async Task<bool> PrepareSpanCombinationAsync(SegmentSpanSearchRequestDto request, CancellationToken ct)
+    {
+        if (request.Combination is { } combination)
+        {
+            if (request.DerivedQuery != null || combination.Included == null || combination.Excluded == null
+                || combination.Included.Count + combination.Excluded.Count > FilterExpressionQuery.MaxLeaves
+                || combination.Included.Concat(combination.Excluded).Any(part => part == null || part.DerivedQuery != null || part.Combination != null))
+                return false;
+            foreach (var parts in new[] { combination.Included, combination.Excluded })
+                for (var i = 0; i < parts.Count; i++)
+                    parts[i] = await ExpandSpanTagFiltersAsync(ResolveRelativeTimestamps(parts[i]), ct);
+        }
+        return true;
+    }
+
     [HttpPost("spans/search")]
     public async Task<ActionResult<SegmentSpanSearchResponseDto>> SearchSpans(
         [FromBody] SegmentSpanSearchRequestDto request,
         CancellationToken ct)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
+        if (!await PrepareSpanCombinationAsync(request, ct))
+            return BadRequest(new { message = "Only filters on existing spans can be combined." });
         request = ResolveRelativeTimestamps(request);
         request = await ExpandSpanTagFiltersAsync(request, ct);
         var page = Math.Max(1, request.Page ?? 1);
@@ -734,6 +750,8 @@ public class SegmentsController(CoveContext db, ISegmentRepository segments, Seg
             || RelativeDateEvaluation.IsRelativeExpression(request.CreatedAt2)
             || RelativeDateEvaluation.IsRelativeExpression(request.UpdatedAt)
             || RelativeDateEvaluation.IsRelativeExpression(request.UpdatedAt2);
+        if (!await PrepareSpanCombinationAsync(request, ct))
+            return BadRequest(new { message = "Only filters on existing spans can be combined." });
         request = ResolveRelativeTimestamps(request);
         request = await ExpandSpanTagFiltersAsync(request, ct);
         var sort = (request.Sort ?? "updated_at").Trim().ToLowerInvariant();

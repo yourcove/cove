@@ -24,6 +24,7 @@ public sealed class SystemConfigRedactionTests
 
         var redactedMetadataServer = Assert.Single(redacted.Scraping.MetadataServers);
         Assert.True(string.IsNullOrEmpty(redactedMetadataServer.ApiKey));
+        Assert.True(string.IsNullOrEmpty(redactedMetadataServer.UserAgent));
         Assert.Equal("https://metadata.invalid", redactedMetadataServer.Endpoint);
         Assert.Equal("Safe metadata name", redactedMetadataServer.Name);
         Assert.Equal(123, redactedMetadataServer.MaxRequestsPerMinute);
@@ -151,6 +152,7 @@ public sealed class SystemConfigRedactionTests
                         ApiKey = "private-metadata-key",
                         Name = "Safe metadata name",
                         MaxRequestsPerMinute = 123,
+                        UserAgent = "private-user-agent",
                     },
                 ],
             },

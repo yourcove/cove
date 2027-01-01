@@ -2,37 +2,10 @@ import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import path from "path";
-import fs from "fs";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import { extensionRuntimeModules, extensionRuntimeVersion } from "./scripts/extension-runtime-contract.ts";
 import { compileThemeBootScript, invalidateThemeBootScript } from "./scripts/theme-boot.ts";
-
-// Exposes the repo-root CHANGELOG.md to the app as `virtual:changelog-raw`.
-// Reading it via fs (instead of a cross-package import) keeps CHANGELOG.md as the
-// single source of truth while staying robust to where the UI is built from
-// (local, CI, or the Docker frontend stage). Falls back to an empty string if absent.
-function changelogPlugin() {
-  const virtualId = "virtual:changelog-raw";
-  const resolvedId = "\0" + virtualId;
-  const changelogPath = path.resolve(import.meta.dirname, "..", "CHANGELOG.md");
-  return {
-    name: "cove-changelog",
-    resolveId(id: string) {
-      return id === virtualId ? resolvedId : null;
-    },
-    load(id: string) {
-      if (id !== resolvedId) return null;
-      let raw = "";
-      try {
-        raw = fs.readFileSync(changelogPath, "utf-8");
-      } catch {
-        raw = "";
-      }
-      return `export default ${JSON.stringify(raw)};`;
-    },
-  };
-}
 
 const extensionRuntimeEntries = Object.fromEntries(
   extensionRuntimeModules.map((definition) => [
@@ -150,7 +123,6 @@ export default defineConfig(({ command }) => {
       },
       react(),
       tailwindcss(),
-      changelogPlugin(),
       extensionRuntimeImportMapPlugin(useDevRuntimeModules),
       themeBootInlinePlugin(),
       extensionLucideBundlePlugin(),
@@ -164,7 +136,11 @@ export default defineConfig(({ command }) => {
       host: "127.0.0.1",
       port: 5173,
       fs: {
-        allow: [import.meta.dirname, path.resolve(import.meta.dirname, "../docs/feature-guides")],
+        allow: [
+          import.meta.dirname,
+          path.resolve(import.meta.dirname, "../docs/feature-guides"),
+          path.resolve(import.meta.dirname, "../docs/releases"),
+        ],
       },
       proxy: {
         "/opensearch.xml": { target: "http://localhost:5073", changeOrigin: false },

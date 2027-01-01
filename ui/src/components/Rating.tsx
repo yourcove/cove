@@ -1,5 +1,5 @@
 import { Star } from "lucide-react";
-import { useEffect, useMemo, useState, type MouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Field } from "./EditModal";
 import type { FieldProvenance, RatingStarPrecision, RatingSystemOptions } from "../api/types";
 import { useOptionalAppConfig } from "../state/AppConfigContext";
@@ -282,7 +282,8 @@ export function RatingBanner({ rating }: { rating?: number }) {
   const bannerColor = getRatingBannerColor(rating, options);
 
   return (
-    <div className="rating-banner-container absolute top-1.5 left-1.5 z-[4] pointer-events-none">
+    // Below the card's corner buttons wherever cardControls keeps those visible, so they never cover it.
+    <div className="rating-banner-container absolute top-1.5 left-1.5 z-[4] pointer-events-none max-md:top-10 pointer-coarse:top-10 [@media(hover:none)]:top-10">
       <div
         className="flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-white font-bold shadow-md backdrop-blur-sm"
         style={{ background: bannerColor, fontSize: "0.7rem", lineHeight: 1.2 }}
@@ -382,8 +383,97 @@ export function InteractiveRatingField({
 
   return (
     <Field label={label ?? getRatingInputLabel(options)} fieldProvenance={fieldProvenance} fieldKey={fieldKey}>
-      <InteractiveRating value={value} onChange={onChange} />
+      <InteractiveRating value={value} onChange={onChange} ariaLabel={label} />
     </Field>
+  );
+}
+
+// The range provides one keyboard stop and exposes the configured precision to
+// assistive technology. The five pointer targets retain their own hit testing.
+export function StarRatingControl({
+  value,
+  step,
+  label = "Rating",
+  disabled = false,
+  onChange,
+  clearPreview,
+  children,
+}: {
+  value: number;
+  step: number;
+  label?: string;
+  disabled?: boolean;
+  onChange: (value: number) => void;
+  clearPreview: () => void;
+  children: ReactNode;
+}) {
+  const slider = useRef<HTMLInputElement>(null);
+  function setValue(next: number) {
+    const clamped = roundToStep(Math.min(5, Math.max(0, next)), step);
+    if (!disabled && clamped !== value) onChange(clamped);
+  }
+  return (
+    <div
+      className="flex items-center gap-0.5 rounded has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent"
+      onMouseLeave={clearPreview}
+      onClickCapture={() => {
+        if (!disabled) slider.current?.focus({ preventScroll: true });
+      }}
+    >
+      <input
+        ref={slider}
+        type="range"
+        min={0}
+        max={5}
+        step={step}
+        value={value}
+        aria-label={label}
+        aria-valuetext={value ? trimTrailingZeros(value) + " of 5 stars" : "Unrated"}
+        aria-disabled={disabled || undefined}
+        tabIndex={disabled ? -1 : 0}
+        className="sr-only"
+        onFocus={clearPreview}
+        onChange={(event) => setValue(event.currentTarget.valueAsNumber)}
+        onKeyDown={(event) => {
+          if (
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.altKey ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey
+          )
+            return;
+          let next: number;
+          switch (event.key) {
+            case "ArrowUp":
+            case "ArrowRight":
+              next = value + step;
+              break;
+            case "ArrowDown":
+            case "ArrowLeft":
+              next = value - step;
+              break;
+            case "Home":
+            case "Delete":
+            case "Backspace":
+              next = 0;
+              break;
+            case "End":
+              next = 5;
+              break;
+            default:
+              if (!/^[0-5]$/.test(event.key)) return;
+              next = Number(event.key);
+          }
+          event.preventDefault();
+          event.stopPropagation();
+          clearPreview();
+          setValue(next);
+        }}
+      />
+      {children}
+    </div>
   );
 }
 
@@ -393,7 +483,12 @@ export function InteractiveRating({
   readOnly = false,
   disabled = false,
   compact = false,
+  pending = false,
+  ariaLabel,
 }: {
+  ariaLabel?: string;
+  /** Keep keyboard adjustments available while pointer saves are in flight. */
+  pending?: boolean;
   value?: number;
   onChange?: (value: number | undefined) => void;
   readOnly?: boolean;
@@ -441,17 +536,24 @@ export function InteractiveRating({
 
     return (
       <div className="flex items-center gap-2">
-        <div className="flex items-center gap-0.5" onMouseLeave={() => setHoverValue(null)}>
+        <StarRatingControl
+          label={ariaLabel}
+          disabled={disabled}
+          step={step}
+          value={displayValue}
+          clearPreview={() => setHoverValue(null)}
+          onChange={(next) => onChange?.(next === 0 ? undefined : convertFromRatingFormat(next, options))}
+        >
           {[1, 2, 3, 4, 5].map((star) => (
             <button
               key={star}
               type="button"
-              disabled={disabled}
+              disabled={disabled || pending}
+              tabIndex={-1}
+              aria-label={"Set rating to " + star}
               onMouseMove={(event) => setHoverValue(getValueFromPointer(event, star))}
-              onFocus={() => setHoverValue(star)}
-              onBlur={() => setHoverValue(null)}
               onClick={(event) => {
-                const nextDisplayValue = getValueFromPointer(event, star);
+                const nextDisplayValue = event.detail === 0 ? star : getValueFromPointer(event, star);
                 onChange?.(
                   nextDisplayValue === displayValue ? undefined : convertFromRatingFormat(nextDisplayValue, options),
                 );
@@ -477,7 +579,7 @@ export function InteractiveRating({
               </span>
             </button>
           ))}
-        </div>
+        </StarRatingControl>
       </div>
     );
   }
@@ -493,7 +595,7 @@ export function InteractiveRating({
         onChange={onChange ?? (() => {})}
         options={options}
         // Read-only rather than disabled, so a field being typed in keeps its focus.
-        readOnly={disabled}
+        readOnly={disabled || pending}
         inputClassName="themed-number-input min-h-10 w-full rounded border border-border bg-card px-3 py-2 text-sm text-foreground focus:border-accent focus:outline-none sm:min-h-0"
       />
     </div>

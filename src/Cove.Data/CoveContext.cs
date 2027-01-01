@@ -26,10 +26,13 @@ public partial class CoveContext : DbContext
     private static readonly SemaphoreSlim[] DerivedArrayWriteStripes =
         Enumerable.Range(0, 257).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
     private static readonly SemaphoreSlim TagNamespaceWriteLock = new(1, 1);
+    private const int MaxDerivedCountAttempts = 3;
     private bool _persistingDerivedCounts;
     private int _tagNameValidationSuppressionDepth;
     private int _authorizationFilterSuppressionDepth;
     private int _embeddingReadAuthorizationFilterSuppressionDepth;
+    private EntityEntry<Video>[] _videosAwaitingPrimaryFile = [];
+    private Dictionary<int, int?> _storedPrimaryFiles = [];
 
     /// <summary>
     /// Monotonic token that changes whenever the set of loaded data extensions changes. Consumed by
@@ -163,6 +166,9 @@ public partial class CoveContext : DbContext
     public DbSet<FileFingerprint> FileFingerprints => Set<FileFingerprint>();
     public DbSet<VideoCaption> VideoCaptions => Set<VideoCaption>();
     public DbSet<GroupItem> GroupItems => Set<GroupItem>();
+
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+        => optionsBuilder.AddInterceptors(InitialPrimaryFileInterceptor.Instance);
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -305,6 +311,7 @@ public partial class CoveContext : DbContext
         var isNpgsql = Database.ProviderName?.Contains("Npgsql", StringComparison.Ordinal) == true;
         ConfigureVectorStorage(modelBuilder, isNpgsql);
         NaturalSort.Configure(modelBuilder, isNpgsql);
+        ImageDisplayTitle.Configure(modelBuilder);
         WindowCount.Configure(modelBuilder);
 
         if (isNpgsql)
@@ -641,6 +648,7 @@ public partial class CoveContext : DbContext
                 ClearReplacedFaceCoverSources();
                 UpdateTimestamps();
                 ComputeFilePaths();
+                InitializeAddedVideoMetrics();
                 MaintainDenormalizedIdArrays(arrayTargets);
                 CleanupEngagementRowsForDeletedEntities();
                 var derivedCountTargets = CollectDerivedCountTargets();
@@ -659,13 +667,7 @@ public partial class CoveContext : DbContext
                 }
                 var tagApplicationHosts = CollectTagApplicationHosts();
                 var facesNeedSuggestions = FacesNeedSuggestions();
-                var result = SaveChangesWithNameConstraintTranslation();
-                AddPostSaveDerivedCountTargets(derivedCountTargets, postSaveDerivedCountTargets);
-                MaintainPostSaveDenormalizedIdArrays(derivedCountTargets, postSaveDerivedCountTargets);
-                AssignInitialPrimaryFiles(newVideosWithoutPrimary);
-                PersistDerivedCounts(derivedCountTargets);
-                if (ChangeTracker.HasChanges())
-                    base.SaveChanges();
+                var result = SaveChangesWithDerivedCounts(derivedCountTargets, postSaveDerivedCountTargets, newVideosWithoutPrimary);
                 StampTagApplicationHosts(tagApplicationHosts);
                 if (facesNeedSuggestions)
                     FaceTopSuggestionBacklog.Signal();
@@ -711,6 +713,7 @@ public partial class CoveContext : DbContext
                 ClearReplacedFaceCoverSources();
                 UpdateTimestamps();
                 ComputeFilePaths();
+                InitializeAddedVideoMetrics();
                 MaintainDenormalizedIdArrays(arrayTargets);
                 await CleanupEngagementRowsForDeletedEntitiesAsync(cancellationToken);
                 var derivedCountTargets = CollectDerivedCountTargets();
@@ -730,7 +733,7 @@ public partial class CoveContext : DbContext
                 var tagApplicationHosts = CollectTagApplicationHosts();
                 var facesNeedSuggestions = FacesNeedSuggestions();
                 var result = await SaveChangesWithDerivedCountsAsync(derivedCountTargets, postSaveDerivedCountTargets, newVideosWithoutPrimary, cancellationToken);
-                await StampTagApplicationHostsAsync(tagApplicationHosts, cancellationToken);
+                await StampTagApplicationHostsAsync(tagApplicationHosts, Database.CurrentTransaction == null ? CancellationToken.None : cancellationToken);
                 if (facesNeedSuggestions)
                     FaceTopSuggestionBacklog.Signal();
                 return result;
@@ -1473,37 +1476,197 @@ public partial class CoveContext : DbContext
         RatingHostType RatingHostType,
         int HostId);
 
+    private int SaveChangesWithDerivedCounts(DerivedCountTargets derivedCountTargets, PostSaveDerivedCountTargets postSaveDerivedCountTargets, IReadOnlyCollection<Video> newVideosWithoutPrimary)
+    {
+        int result;
+        try
+        {
+            _videosAwaitingPrimaryFile = AddedEntries(newVideosWithoutPrimary);
+            result = SaveChangesWithNameConstraintTranslation();
+            AcceptStoredPrimaryFiles();
+        }
+        finally
+        {
+            _videosAwaitingPrimaryFile = [];
+            _storedPrimaryFiles = [];
+        }
+
+        AddPostSaveDerivedCountTargets(derivedCountTargets, postSaveDerivedCountTargets);
+        var committed = Database.CurrentTransaction == null;
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                MaintainPostSaveDenormalizedIdArrays(derivedCountTargets, postSaveDerivedCountTargets);
+                AssignInitialPrimaryFiles(newVideosWithoutPrimary);
+                PersistDerivedCounts(derivedCountTargets);
+                if (ChangeTracker.HasChanges())
+                    base.SaveChanges();
+                return result;
+            }
+            catch (DbUpdateConcurrencyException) when (committed && attempt < MaxDerivedCountAttempts)
+            {
+                foreach (var (entries, query) in DerivedCountReloadBatches())
+                {
+                    var stored = query.ToDictionary(row => row.Id);
+                    foreach (var entry in entries)
+                        AcceptDatabaseValues(entry, stored.GetValueOrDefault(((BaseEntity)entry.Entity).Id));
+                }
+            }
+        }
+    }
+
     private async Task<int> SaveChangesWithDerivedCountsAsync(DerivedCountTargets derivedCountTargets, PostSaveDerivedCountTargets postSaveDerivedCountTargets, IReadOnlyCollection<Video> newVideosWithoutPrimary, CancellationToken cancellationToken)
     {
-        var result = await SaveChangesWithNameConstraintTranslationAsync(cancellationToken);
+        int result;
+        try
+        {
+            _videosAwaitingPrimaryFile = AddedEntries(newVideosWithoutPrimary);
+            result = await SaveChangesWithNameConstraintTranslationAsync(cancellationToken);
+            AcceptStoredPrimaryFiles();
+        }
+        finally
+        {
+            _videosAwaitingPrimaryFile = [];
+            _storedPrimaryFiles = [];
+        }
+
         AddPostSaveDerivedCountTargets(derivedCountTargets, postSaveDerivedCountTargets);
-        MaintainPostSaveDenormalizedIdArrays(derivedCountTargets, postSaveDerivedCountTargets);
-        await AssignInitialPrimaryFilesAsync(newVideosWithoutPrimary, cancellationToken);
-        await PersistDerivedCountsAsync(derivedCountTargets, cancellationToken);
-        if (ChangeTracker.HasChanges())
-            await base.SaveChangesAsync(cancellationToken);
-        return result;
+        // The caller's changes are committed here, unless the caller holds the transaction. A cancelled or
+        // failed count would report them as not stored and leave the counts wrong.
+        var committed = Database.CurrentTransaction == null;
+        if (committed)
+            cancellationToken = CancellationToken.None;
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                MaintainPostSaveDenormalizedIdArrays(derivedCountTargets, postSaveDerivedCountTargets);
+                await AssignInitialPrimaryFilesAsync(newVideosWithoutPrimary, cancellationToken);
+                await PersistDerivedCountsAsync(derivedCountTargets, cancellationToken);
+                if (ChangeTracker.HasChanges())
+                    await base.SaveChangesAsync(cancellationToken);
+                return result;
+            }
+            catch (DbUpdateConcurrencyException) when (committed && attempt < MaxDerivedCountAttempts)
+            {
+                foreach (var (entries, query) in DerivedCountReloadBatches())
+                {
+                    var stored = await query.ToDictionaryAsync(row => row.Id, cancellationToken);
+                    foreach (var entry in entries)
+                        AcceptDatabaseValues(entry, stored.GetValueOrDefault(((BaseEntity)entry.Entity).Id));
+                }
+            }
+        }
+    }
+
+    private EntityEntry<Video>[] AddedEntries(IReadOnlyCollection<Video> videos)
+        => [.. videos.Select(video => Entry(video)).Where(entry => entry.State == EntityState.Added)];
+
+    // The entire derived save rolled back. Refresh all its rows, including conflicts EF hasn't
+    // encountered yet, in one query per type. As with GetDatabaseValues, bypass query filters.
+    private IEnumerable<(IGrouping<Type, EntityEntry> Entries, IQueryable<BaseEntity> Query)> DerivedCountReloadBatches()
+    {
+        var modified = ChangeTracker.Entries().Where(entry => entry.State == EntityState.Modified);
+        foreach (var group in modified.GroupBy(entry => entry.Metadata.ClrType))
+        {
+            var ids = group.Select(entry => ((BaseEntity)entry.Entity).Id).ToArray();
+            IQueryable<T> Reload<T>() where T : BaseEntity
+                => Set<T>().IgnoreQueryFilters().AsNoTracking().Where(row => ids.Contains(row.Id));
+
+            IQueryable<BaseEntity> query = group.First().Entity switch
+            {
+                Video => Reload<Video>(),
+                Image => Reload<Image>(),
+                Gallery => Reload<Gallery>(),
+                Tag => Reload<Tag>(),
+                Performer => Reload<Performer>(),
+                Studio => Reload<Studio>(),
+                _ => throw new InvalidOperationException($"Unexpected derived count target {group.Key.Name}."),
+            };
+            yield return (group, query);
+        }
+    }
+
+    // Detached and not reloaded: a reload marks a row that is gone as deleted, and that cascades.
+    private static void AcceptDatabaseValues(EntityEntry entry, BaseEntity? stored)
+    {
+        if (stored == null)
+        {
+            entry.State = EntityState.Detached;
+            return;
+        }
+
+        entry.CurrentValues.SetValues(stored);
+        entry.OriginalValues.SetValues(stored);
+        entry.State = EntityState.Unchanged;
+    }
+
+    /// <summary>
+    /// Called just before the commit of the save. The tracked videos stay as they are until the commit
+    /// succeeded, because EF sends the same changes again when it retries the save.
+    /// </summary>
+    internal void StoreInitialPrimaryFiles()
+    {
+        if (_videosAwaitingPrimaryFile.Length == 0) return;
+        var videos = VideosAwaitingPrimaryFile();
+        videos.ExecuteUpdate(set => set.SetProperty(video => video.PrimaryFileId,
+            video => VideoFiles.Where(file => file.VideoId == video.Id).Min(file => (int?)file.Id)));
+        _storedPrimaryFiles = videos.Where(video => video.PrimaryFileId != null).Select(video => new { video.Id, video.PrimaryFileId })
+            .ToDictionary(video => video.Id, video => video.PrimaryFileId);
+    }
+
+    /// <inheritdoc cref="StoreInitialPrimaryFiles"/>
+    internal async Task StoreInitialPrimaryFilesAsync(CancellationToken cancellationToken)
+    {
+        if (_videosAwaitingPrimaryFile.Length == 0) return;
+        var videos = VideosAwaitingPrimaryFile();
+        await videos.ExecuteUpdateAsync(set => set.SetProperty(video => video.PrimaryFileId,
+            video => VideoFiles.Where(file => file.VideoId == video.Id).Min(file => (int?)file.Id)), cancellationToken);
+        _storedPrimaryFiles = await videos.Where(video => video.PrimaryFileId != null).Select(video => new { video.Id, video.PrimaryFileId })
+            .ToDictionaryAsync(video => video.Id, video => video.PrimaryFileId, cancellationToken);
+    }
+
+    // The entry holds the new id at this point; the entity gets it when the save is done.
+    private IQueryable<Video> VideosAwaitingPrimaryFile()
+    {
+        var ids = _videosAwaitingPrimaryFile.Select(entry => entry.Property(video => video.Id).CurrentValue).ToArray();
+        return Videos.IgnoreQueryFilters().Where(video => ids.Contains(video.Id));
+    }
+
+    private void AcceptStoredPrimaryFiles()
+    {
+        foreach (var entry in _videosAwaitingPrimaryFile)
+        {
+            if (!_storedPrimaryFiles.TryGetValue(entry.Entity.Id, out var fileId)) continue;
+            var primaryFile = entry.Property(video => video.PrimaryFileId);
+            primaryFile.OriginalValue = fileId;
+            primaryFile.CurrentValue = fileId;
+            primaryFile.IsModified = false;
+        }
     }
 
     // Set through the entry so the follow-up save sees the change even when the caller has turned
     // automatic change detection off, as the Stash import does for its bulk phases.
     private void AssignInitialPrimaryFiles(IReadOnlyCollection<Video> videos)
     {
+        videos = [.. videos.Where(video => video.PrimaryFileId == null)];
         if (videos.Count == 0) return;
         var ids = videos.Select(video => video.Id).Where(id => id > 0).ToArray();
         var firstFiles = VideoFiles.Where(file => file.VideoId.HasValue && ids.Contains(file.VideoId.Value))
             .GroupBy(file => file.VideoId!.Value).Select(group => new { VideoId = group.Key, FileId = group.Min(file => file.Id) }).ToDictionary(item => item.VideoId, item => item.FileId);
-        foreach (var video in videos.Where(video => video.PrimaryFileId == null))
+        foreach (var video in videos)
             if (firstFiles.TryGetValue(video.Id, out var fileId)) Entry(video).Property(item => item.PrimaryFileId).CurrentValue = fileId;
     }
 
     private async Task AssignInitialPrimaryFilesAsync(IReadOnlyCollection<Video> videos, CancellationToken cancellationToken)
     {
+        videos = [.. videos.Where(video => video.PrimaryFileId == null)];
         if (videos.Count == 0) return;
         var ids = videos.Select(video => video.Id).Where(id => id > 0).ToArray();
         var firstFiles = await VideoFiles.Where(file => file.VideoId.HasValue && ids.Contains(file.VideoId.Value))
             .GroupBy(file => file.VideoId!.Value).Select(group => new { VideoId = group.Key, FileId = group.Min(file => file.Id) }).ToDictionaryAsync(item => item.VideoId, item => item.FileId, cancellationToken);
-        foreach (var video in videos.Where(video => video.PrimaryFileId == null))
+        foreach (var video in videos)
             if (firstFiles.TryGetValue(video.Id, out var fileId)) Entry(video).Property(item => item.PrimaryFileId).CurrentValue = fileId;
     }
 
@@ -2280,6 +2443,59 @@ public partial class CoveContext : DbContext
         }
     }
 
+    // A clip has no files of its own; it gets its metrics from its parent after the save.
+    private void InitializeAddedVideoMetrics()
+    {
+        foreach (var entry in ChangeTracker.Entries<Video>())
+        {
+            var video = entry.Entity;
+            if (entry.State == EntityState.Added && video.ParentVideoId == null && video.ParentVideo == null && video.Files.Count > 0)
+                ApplyVideoMetrics(video, [.. video.Files]);
+        }
+    }
+
+    private static void ApplyVideoMetrics(Video video, IReadOnlyCollection<VideoFile> files)
+    {
+        if (files.Count == 0)
+        {
+            video.FileCount = 0;
+            video.MaxDuration = 0;
+            video.MaxResolution = 0;
+            video.MaxHeight = 0;
+            video.MaxFrameRate = 0;
+            video.MaxBitRate = 0;
+            video.MaxFileSize = 0;
+            video.MaxFileModTime = null;
+            video.MinPath = null;
+            video.MaxPath = null;
+            video.FileSearchText = null;
+            video.HasDimensionData = false;
+            video.HasLandscapeFiles = false;
+            video.HasPortraitFiles = false;
+            video.HasSquareFiles = false;
+            return;
+        }
+
+        var maxDuration = files.Max(file => file.Duration);
+        video.FileCount = files.Count;
+        video.MaxDuration = video.ParentVideoId.HasValue
+            ? Math.Max(0, Math.Min(video.ClipEndSec ?? maxDuration, maxDuration) - Math.Max(0, video.ClipStartSec ?? 0))
+            : maxDuration;
+        video.MaxResolution = files.Max(file => Math.Max(file.Width, file.Height));
+        video.MaxHeight = files.Max(file => file.Height);
+        video.MaxFrameRate = files.Max(file => file.FrameRate);
+        video.MaxBitRate = files.Max(file => file.BitRate);
+        video.MaxFileSize = files.Max(file => file.Size);
+        video.MaxFileModTime = files.Max(file => file.ModTime);
+        video.MinPath = files.Min(file => file.Path);
+        video.MaxPath = files.Max(file => file.Path);
+        video.FileSearchText = BuildFileSearchText(files.Select(file => file.Path));
+        video.HasDimensionData = files.Any(file => file.Width > 0 && file.Height > 0);
+        video.HasLandscapeFiles = files.Any(file => file.Width > file.Height);
+        video.HasPortraitFiles = files.Any(file => file.Height > file.Width);
+        video.HasSquareFiles = files.Any(file => file.Width > 0 && file.Width == file.Height);
+    }
+
     private void RefreshVideoMetrics(HashSet<int> affectedVideoIds)
     {
         var videos = Videos.Where(BuildIdContainsPredicate<Video>(affectedVideoIds.ToArray())).ToDictionary(video => video.Id);
@@ -2290,83 +2506,22 @@ public partial class CoveContext : DbContext
         var sourceIds = ids.Concat(videos.Values.Select(video => video.ParentVideoId).Where(parentId => parentId.HasValue).Select(parentId => parentId!.Value)).Distinct().ToArray();
         var fileRows = VideoFiles.AsNoTracking()
             .Where(file => file.VideoId.HasValue && sourceIds.Contains(file.VideoId.Value))
-            .Select(file => new
+            .Select(file => new VideoFile
             {
-                VideoId = file.VideoId!.Value,
-                file.Path,
-                file.Duration,
-                file.Width,
-                file.Height,
-                file.FrameRate,
-                file.BitRate,
-                file.Size,
-                file.ModTime,
+                VideoId = file.VideoId,
+                Path = file.Path,
+                Duration = file.Duration,
+                Width = file.Width,
+                Height = file.Height,
+                FrameRate = file.FrameRate,
+                BitRate = file.BitRate,
+                Size = file.Size,
+                ModTime = file.ModTime,
             })
             .ToList();
-        var summaries = fileRows
-            .GroupBy(file => file.VideoId)
-            .ToDictionary(
-                group => group.Key,
-                group => new
-                {
-                    FileCount = group.Count(),
-                    MaxDuration = group.Max(file => file.Duration),
-                    MaxResolution = group.Max(file => Math.Max(file.Width, file.Height)),
-                    MaxHeight = group.Max(file => file.Height),
-                    MaxFrameRate = group.Max(file => file.FrameRate),
-                    MaxBitRate = group.Max(file => file.BitRate),
-                    MaxFileSize = group.Max(file => file.Size),
-                    MaxFileModTime = group.Max(file => (DateTime?)file.ModTime),
-                    MinPath = group.Min(file => file.Path),
-                    MaxPath = group.Max(file => file.Path),
-                    FileSearchText = BuildFileSearchText(group.Select(file => file.Path)),
-                    HasDimensionData = group.Any(file => file.Width > 0 && file.Height > 0),
-                    HasLandscapeFiles = group.Any(file => file.Width > file.Height),
-                    HasPortraitFiles = group.Any(file => file.Height > file.Width),
-                    HasSquareFiles = group.Any(file => file.Width > 0 && file.Width == file.Height),
-                });
-
+        var filesByVideo = fileRows.ToLookup(file => file.VideoId!.Value);
         foreach (var video in videos.Values)
-        {
-            var sourceVideoId = video.ParentVideoId ?? video.Id;
-            if (!summaries.TryGetValue(sourceVideoId, out var summary))
-            {
-                video.FileCount = 0;
-                video.MaxDuration = 0;
-                video.MaxResolution = 0;
-                video.MaxHeight = 0;
-                video.MaxFrameRate = 0;
-                video.MaxBitRate = 0;
-                video.MaxFileSize = 0;
-                video.MaxFileModTime = null;
-                video.MinPath = null;
-                video.MaxPath = null;
-                video.FileSearchText = null;
-                video.HasDimensionData = false;
-                video.HasLandscapeFiles = false;
-                video.HasPortraitFiles = false;
-                video.HasSquareFiles = false;
-                continue;
-            }
-
-            video.FileCount = summary.FileCount;
-            video.MaxDuration = video.ParentVideoId.HasValue
-                ? Math.Max(0, Math.Min(video.ClipEndSec ?? summary.MaxDuration, summary.MaxDuration) - Math.Max(0, video.ClipStartSec ?? 0))
-                : summary.MaxDuration;
-            video.MaxResolution = summary.MaxResolution;
-            video.MaxHeight = summary.MaxHeight;
-            video.MaxFrameRate = summary.MaxFrameRate;
-            video.MaxBitRate = summary.MaxBitRate;
-            video.MaxFileSize = summary.MaxFileSize;
-            video.MaxFileModTime = summary.MaxFileModTime;
-            video.MinPath = summary.MinPath;
-            video.MaxPath = summary.MaxPath;
-            video.FileSearchText = summary.FileSearchText;
-            video.HasDimensionData = summary.HasDimensionData;
-            video.HasLandscapeFiles = summary.HasLandscapeFiles;
-            video.HasPortraitFiles = summary.HasPortraitFiles;
-            video.HasSquareFiles = summary.HasSquareFiles;
-        }
+            ApplyVideoMetrics(video, [.. filesByVideo[video.ParentVideoId ?? video.Id]]);
     }
 
     private async Task RefreshVideoMetricsAsync(HashSet<int> affectedVideoIds, CancellationToken cancellationToken)
@@ -2379,83 +2534,22 @@ public partial class CoveContext : DbContext
         var sourceIds = ids.Concat(videos.Values.Select(video => video.ParentVideoId).Where(parentId => parentId.HasValue).Select(parentId => parentId!.Value)).Distinct().ToArray();
         var fileRows = await VideoFiles.AsNoTracking()
             .Where(file => file.VideoId.HasValue && sourceIds.Contains(file.VideoId.Value))
-            .Select(file => new
+            .Select(file => new VideoFile
             {
-                VideoId = file.VideoId!.Value,
-                file.Path,
-                file.Duration,
-                file.Width,
-                file.Height,
-                file.FrameRate,
-                file.BitRate,
-                file.Size,
-                file.ModTime,
+                VideoId = file.VideoId,
+                Path = file.Path,
+                Duration = file.Duration,
+                Width = file.Width,
+                Height = file.Height,
+                FrameRate = file.FrameRate,
+                BitRate = file.BitRate,
+                Size = file.Size,
+                ModTime = file.ModTime,
             })
             .ToListAsync(cancellationToken);
-        var summaries = fileRows
-            .GroupBy(file => file.VideoId)
-            .ToDictionary(
-                group => group.Key,
-                group => new
-                {
-                    FileCount = group.Count(),
-                    MaxDuration = group.Max(file => file.Duration),
-                    MaxResolution = group.Max(file => Math.Max(file.Width, file.Height)),
-                    MaxHeight = group.Max(file => file.Height),
-                    MaxFrameRate = group.Max(file => file.FrameRate),
-                    MaxBitRate = group.Max(file => file.BitRate),
-                    MaxFileSize = group.Max(file => file.Size),
-                    MaxFileModTime = group.Max(file => (DateTime?)file.ModTime),
-                    MinPath = group.Min(file => file.Path),
-                    MaxPath = group.Max(file => file.Path),
-                    FileSearchText = BuildFileSearchText(group.Select(file => file.Path)),
-                    HasDimensionData = group.Any(file => file.Width > 0 && file.Height > 0),
-                    HasLandscapeFiles = group.Any(file => file.Width > file.Height),
-                    HasPortraitFiles = group.Any(file => file.Height > file.Width),
-                    HasSquareFiles = group.Any(file => file.Width > 0 && file.Width == file.Height),
-                });
-
+        var filesByVideo = fileRows.ToLookup(file => file.VideoId!.Value);
         foreach (var video in videos.Values)
-        {
-            var sourceVideoId = video.ParentVideoId ?? video.Id;
-            if (!summaries.TryGetValue(sourceVideoId, out var summary))
-            {
-                video.FileCount = 0;
-                video.MaxDuration = 0;
-                video.MaxResolution = 0;
-                video.MaxHeight = 0;
-                video.MaxFrameRate = 0;
-                video.MaxBitRate = 0;
-                video.MaxFileSize = 0;
-                video.MaxFileModTime = null;
-                video.MinPath = null;
-                video.MaxPath = null;
-                video.FileSearchText = null;
-                video.HasDimensionData = false;
-                video.HasLandscapeFiles = false;
-                video.HasPortraitFiles = false;
-                video.HasSquareFiles = false;
-                continue;
-            }
-
-            video.FileCount = summary.FileCount;
-            video.MaxDuration = video.ParentVideoId.HasValue
-                ? Math.Max(0, Math.Min(video.ClipEndSec ?? summary.MaxDuration, summary.MaxDuration) - Math.Max(0, video.ClipStartSec ?? 0))
-                : summary.MaxDuration;
-            video.MaxResolution = summary.MaxResolution;
-            video.MaxHeight = summary.MaxHeight;
-            video.MaxFrameRate = summary.MaxFrameRate;
-            video.MaxBitRate = summary.MaxBitRate;
-            video.MaxFileSize = summary.MaxFileSize;
-            video.MaxFileModTime = summary.MaxFileModTime;
-            video.MinPath = summary.MinPath;
-            video.MaxPath = summary.MaxPath;
-            video.FileSearchText = summary.FileSearchText;
-            video.HasDimensionData = summary.HasDimensionData;
-            video.HasLandscapeFiles = summary.HasLandscapeFiles;
-            video.HasPortraitFiles = summary.HasPortraitFiles;
-            video.HasSquareFiles = summary.HasSquareFiles;
-        }
+            ApplyVideoMetrics(video, [.. filesByVideo[video.ParentVideoId ?? video.Id]]);
     }
 
     private void RefreshImageMetrics(HashSet<int> affectedImageIds)

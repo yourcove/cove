@@ -133,6 +133,11 @@ public class TagsController(
     {
         var findFilter = req.FindFilter ?? new FindFilter();
         var filter = req.ObjectFilter ?? new TagFilter();
+        if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
+            return BadRequest(new { message = expressionError });
+        filter.Expression = req.FilterExpression;
+        if (await ResolveExtensionLeavesAsync(filter, req.FindFilter ?? new FindFilter(), ct) is { } failure)
+            return failure;
         var extensionCriteria = filter.ExtensionCriteria ?? [];
         IReadOnlyList<Tag> items;
         int totalCount;
@@ -147,26 +152,7 @@ public class TagsController(
 
             try
             {
-                var candidateFindFilter = CopyFindFilter(findFilter, page: 1, perPage: ExtensionFilterCandidateLimit + 1);
-                var (candidateItems, coreCount) = await tagRepo.FindAsync(filter, candidateFindFilter, ct);
-                if (coreCount > ExtensionFilterCandidateLimit)
-                    throw new ExtensionEntityFilterLimitException($"Extension filtering supports at most {ExtensionFilterCandidateLimit} core candidates per query.");
-
-                var candidateIds = candidateItems.Select(tag => tag.Id).ToArray();
-                var authorizedQuery = await ReadScopeListOptimization.ApplyAsync<Tag>(db, EntityKinds.Tag, Permissions.TagsRead, ct);
-                var authorizedIds = await authorizedQuery
-                    .AsNoTracking()
-                    .Where(tag => candidateIds.Contains(tag.Id))
-                    .Select(tag => tag.Id)
-                    .ToHashSetAsync(ct);
-                candidateItems = candidateItems.Where(tag => authorizedIds.Contains(tag.Id)).ToArray();
-
-                var matchingIds = await extensionFilters.ApplyAsync(
-                    "tags",
-                    extensionCriteria,
-                    candidateItems.Select(tag => tag.Id).ToArray(),
-                    principalAccessor.Current,
-                    ct);
+                var (candidateItems, matchingIds) = await FilterTagsAsync(filter, findFilter, ct);
                 totalCount = matchingIds.Count;
                 var page = Math.Max(1, findFilter.Page);
                 var perPage = Math.Max(0, findFilter.PerPage);
@@ -205,6 +191,58 @@ public class TagsController(
         Seed = source.Seed,
     };
 
+    private async Task<(IReadOnlyList<Tag> Items, IReadOnlyList<int> Ids)> FilterTagsAsync(
+        TagFilter filter, FindFilter findFilter, CancellationToken ct, IReadOnlyList<ExtensionFilterCriterion>? criteria = null)
+    {
+        var candidateFindFilter = CopyFindFilter(findFilter, page: 1, perPage: ExtensionFilterCandidateLimit + 1);
+        var (candidateItems, coreCount) = await tagRepo.FindAsync(filter, candidateFindFilter, ct);
+        if (coreCount > ExtensionFilterCandidateLimit)
+            throw new ExtensionEntityFilterLimitException($"Extension filtering supports at most {ExtensionFilterCandidateLimit} core candidates per query.");
+
+        var candidateIds = candidateItems.Select(tag => tag.Id).ToArray();
+        var authorizedQuery = await ReadScopeListOptimization.ApplyAsync<Tag>(db, EntityKinds.Tag, Permissions.TagsRead, ct);
+        var authorizedIds = await authorizedQuery
+            .AsNoTracking()
+            .Where(tag => candidateIds.Contains(tag.Id))
+            .Select(tag => tag.Id)
+            .ToHashSetAsync(ct);
+        candidateItems = candidateItems.Where(tag => authorizedIds.Contains(tag.Id)).ToArray();
+
+        var matchingIds = await extensionFilters!.ApplyAsync(
+            "tags",
+            criteria ?? filter.ExtensionCriteria,
+            candidateItems.Select(tag => tag.Id).ToArray(),
+            principalAccessor!.Current!,
+            ct);
+        return (candidateItems, matchingIds);
+    }
+
+    private async Task<ObjectResult?> ResolveExtensionLeavesAsync(TagFilter filter, FindFilter findFilter, CancellationToken ct)
+    {
+        var expression = filter.Expression;
+        try
+        {
+            foreach (var (leaf, candidates) in FilterExpressionQuery.ExtensionBranches(expression, f => f.ExtensionCriteria is { Count: > 0 }))
+            {
+                if (extensionFilters is null || principalAccessor?.Current is null)
+                    return StatusCode(503, new ProblemDetails { Title = "Extension filtering is unavailable." });
+                leaf.ExtensionMatchIds = null;
+                filter.Expression = candidates;
+                var (_, ids) = await FilterTagsAsync(filter, findFilter, ct, leaf.ExtensionCriteria);
+                leaf.ExtensionMatchIds = [.. ids];
+            }
+            return null;
+        }
+        catch (Exception ex) when (ex is ExtensionEntityFilterValidationException or ExtensionEntityFilterLimitException or ExtensionEntityFilterProviderException)
+        {
+            return StatusCode(ex is ExtensionEntityFilterProviderException ? 503 : 422, new ProblemDetails { Title = "Extension filtering failed.", Detail = ex.Message });
+        }
+        finally
+        {
+            filter.Expression = expression;
+        }
+    }
+
     [HttpPost("graph")]
     public async Task<ActionResult<TagGraphResponseDto>> Graph([FromBody] FilteredQueryRequest<TagFilter> req, CancellationToken ct)
     {
@@ -223,6 +261,11 @@ public class TagsController(
         };
 
         var filter = req.ObjectFilter ?? new TagFilter();
+        if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
+            return BadRequest(new { message = expressionError });
+        filter.Expression = req.FilterExpression;
+        if (await ResolveExtensionLeavesAsync(filter, req.FindFilter ?? new FindFilter(), ct) is { } failure)
+            return failure;
         var extensionCriteria = filter.ExtensionCriteria ?? [];
         IReadOnlyList<Tag> items;
         int totalCount;
@@ -232,31 +275,13 @@ public class TagsController(
         }
         else
         {
-            var candidateFindFilter = CopyFindFilter(
-                graphFindFilter,
-                page: 1,
-                perPage: ExtensionFilterCandidateLimit + 1);
-            (items, totalCount) = await tagRepo.FindAsync(filter, candidateFindFilter, ct);
-        }
-
-        if (extensionCriteria.Count > 0)
-        {
             if (extensionFilters is null || principalAccessor?.Current is null)
                 return StatusCode(StatusCodes.Status503ServiceUnavailable, new ProblemDetails { Title = "Extension filtering is unavailable." });
             try
             {
-                if (totalCount > ExtensionFilterCandidateLimit)
-                    throw new ExtensionEntityFilterLimitException($"Extension filtering supports at most {ExtensionFilterCandidateLimit} core candidates per query.");
-                var candidateIds = items.Select(tag => tag.Id).ToArray();
-                var authorizedQuery = await ReadScopeListOptimization.ApplyAsync<Tag>(db, EntityKinds.Tag, Permissions.TagsRead, ct);
-                var authorizedIds = await authorizedQuery
-                    .AsNoTracking()
-                    .Where(tag => candidateIds.Contains(tag.Id))
-                    .Select(tag => tag.Id)
-                    .ToHashSetAsync(ct);
-                items = items.Where(tag => authorizedIds.Contains(tag.Id)).ToArray();
-                var matchingIds = (await extensionFilters.ApplyAsync(
-                    "tags", extensionCriteria, items.Select(tag => tag.Id).ToArray(), principalAccessor.Current, ct)).ToHashSet();
+                var (candidates, idsForGraph) = await FilterTagsAsync(filter, graphFindFilter, ct);
+                var matchingIds = idsForGraph.ToHashSet();
+                items = candidates;
                 items = items.Where(tag => matchingIds.Contains(tag.Id)).ToArray();
                 totalCount = items.Count;
                 items = items.Take(graphResultLimit).ToArray();
@@ -1091,6 +1116,11 @@ public class TagsController(
     [RequiresPermission(Permissions.TagsWrite)]
     public async Task<IActionResult> BulkUpdate([FromBody] BulkTagUpdateDto dto, CancellationToken ct)
     {
+        // Save for Later belongs to the current user. Refuse it before anything else in the request is written.
+        var bookmarkUserId = 0;
+        if (dto.SaveForLater.HasValue && !BulkBookmarks.TryGetUserId(principalAccessor?.Current, AffinityHostType.Tag, out bookmarkUserId))
+            return Forbid();
+
         var tags = await db.Tags
             .Include(t => t.ParentRelations)
             .Include(t => t.ChildRelations)
@@ -1140,6 +1170,8 @@ public class TagsController(
                 await engagementService.SetFavoriteAsync(AffinityHostType.Tag, tag.Id, dto.Favorite.Value, ct);
 
         await EvictSegmentSpanCachesForTagsAsync(tags.Select(tag => tag.Id), ct);
+        if (dto.SaveForLater is bool saveForLater)
+            await BulkBookmarks.SetAsync(db, bookmarkUserId, AffinityHostType.Tag, tags.Select(item => item.Id), saveForLater, ct);
         return Ok(new BulkUpdateResult(tags.Select(tag => tag.Id).ToList()));
     }
 

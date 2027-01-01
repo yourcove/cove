@@ -4,6 +4,8 @@ using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using Cove.Core.Entities;
+using Cove.Core.Enums;
+using Cove.Core.Helpers;
 using Cove.Core.Interfaces;
 using Cove.Core.Common;
 using Cove.Data;
@@ -653,16 +655,14 @@ public static class FilterHelpers
         where T : BaseEntity
     {
         var resolved = RelativeDateEvaluation.Resolve(new DateCriterion { Value = criterion.Value, Value2 = criterion.Value2 });
-        if (!DateOnly.TryParse(resolved.Value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)) return query;
-        var date2 = DateOnly.TryParse(resolved.Value2, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedDate2) ? parsedDate2 : date;
-        var lower = date <= date2 ? date : date2;
-        var upper = date <= date2 ? date2 : date;
+        if (!TryParseDatePeriod(resolved.Value, out var start, out var end)) return query;
+        var (lower, upper) = SpanDatePeriods(start, end, resolved.Value2);
         return criterion.Modifier switch
         {
-            CriterionModifier.Equals => query.Where(entity => values.Any(value => value.EntityId == entity.Id && value.DateValue == date)),
-            CriterionModifier.NotEquals => query.Where(entity => !values.Any(value => value.EntityId == entity.Id && value.DateValue == date)),
-            CriterionModifier.GreaterThan => query.Where(entity => values.Any(value => value.EntityId == entity.Id && value.DateValue > date)),
-            CriterionModifier.LessThan => query.Where(entity => values.Any(value => value.EntityId == entity.Id && value.DateValue < date)),
+            CriterionModifier.Equals => query.Where(entity => values.Any(value => value.EntityId == entity.Id && value.DateValue >= start && value.DateValue <= end)),
+            CriterionModifier.NotEquals => query.Where(entity => !values.Any(value => value.EntityId == entity.Id && value.DateValue >= start && value.DateValue <= end)),
+            CriterionModifier.GreaterThan => query.Where(entity => values.Any(value => value.EntityId == entity.Id && value.DateValue > end)),
+            CriterionModifier.LessThan => query.Where(entity => values.Any(value => value.EntityId == entity.Id && value.DateValue < start)),
             CriterionModifier.Between => query.Where(entity => values.Any(value => value.EntityId == entity.Id && value.DateValue >= lower && value.DateValue <= upper)),
             CriterionModifier.NotBetween => query.Where(entity => !values.Any(value => value.EntityId == entity.Id && value.DateValue >= lower && value.DateValue <= upper)),
             _ => query,
@@ -1215,6 +1215,34 @@ public static class FilterHelpers
         };
     }
 
+    /// <summary>
+    /// Reads a date filter value as the days it covers: a year or a year and month covers its whole period,
+    /// and a full date covers one day.
+    /// </summary>
+    private static bool TryParseDatePeriod(string? value, out DateOnly start, out DateOnly end)
+    {
+        start = end = default;
+        if (!PartialDate.TryParseAnySpelling(value, out var partial) || partial.Value is not { } first) return false;
+        start = first;
+        end = partial.Precision switch
+        {
+            DatePrecision.Year => new DateOnly(first.Year, 12, 31),
+            DatePrecision.Month => new DateOnly(first.Year, first.Month, DateTime.DaysInMonth(first.Year, first.Month)),
+            _ => first,
+        };
+        return true;
+    }
+
+    /// <summary>
+    /// The range from the start of the first value to the end of the second, so 2015 to 2015-03 is January to
+    /// March. Bounds given latest first are swapped.
+    /// </summary>
+    private static (DateOnly Lower, DateOnly Upper) SpanDatePeriods(DateOnly start, DateOnly end, string? value2)
+    {
+        if (!TryParseDatePeriod(value2, out var start2, out var end2)) return (start, end);
+        return start <= end2 ? (start, end2) : (start2, end);
+    }
+
     /// <summary>Apply a DateCriterion to a DateOnly? property.</summary>
     public static IQueryable<T> ApplyDate<T>(IQueryable<T> query, DateCriterion? criterion, Expression<Func<T, DateOnly?>> selector)
     {
@@ -1233,21 +1261,25 @@ public static class FilterHelpers
         if (criterion.Modifier == CriterionModifier.NotNull)
             return query.Where(Expression.Lambda<Func<T, bool>>(hasValue, param));
 
-        if (!DateOnly.TryParse(criterion.Value, out var d1)) return query;
-        var d2 = DateOnly.TryParse(criterion.Value2, out var parsedD2) ? parsedD2 : d1;
-        var lower = d1 <= d2 ? d1 : d2;
-        var upper = d1 <= d2 ? d2 : d1;
+        if (!TryParseDatePeriod(criterion.Value, out var start, out var end)) return query;
+        var (lower, upper) = SpanDatePeriods(start, end, criterion.Value2);
 
         return criterion.Modifier switch
         {
             CriterionModifier.Equals => query.Where(Expression.Lambda<Func<T, bool>>(
-                Expression.AndAlso(hasValue, Expression.Equal(value, Expression.Constant(d1))), param)),
+                Expression.AndAlso(hasValue,
+                    Expression.AndAlso(
+                        Expression.GreaterThanOrEqual(value, Expression.Constant(start)),
+                        Expression.LessThanOrEqual(value, Expression.Constant(end)))), param)),
             CriterionModifier.NotEquals => query.Where(Expression.Lambda<Func<T, bool>>(
-                Expression.OrElse(Expression.Not(hasValue), Expression.NotEqual(value, Expression.Constant(d1))), param)),
+                Expression.OrElse(Expression.Not(hasValue),
+                    Expression.OrElse(
+                        Expression.LessThan(value, Expression.Constant(start)),
+                        Expression.GreaterThan(value, Expression.Constant(end)))), param)),
             CriterionModifier.GreaterThan => query.Where(Expression.Lambda<Func<T, bool>>(
-                Expression.AndAlso(hasValue, Expression.GreaterThan(value, Expression.Constant(d1))), param)),
+                Expression.AndAlso(hasValue, Expression.GreaterThan(value, Expression.Constant(end))), param)),
             CriterionModifier.LessThan => query.Where(Expression.Lambda<Func<T, bool>>(
-                Expression.AndAlso(hasValue, Expression.LessThan(value, Expression.Constant(d1))), param)),
+                Expression.AndAlso(hasValue, Expression.LessThan(value, Expression.Constant(start))), param)),
             CriterionModifier.Between => query.Where(Expression.Lambda<Func<T, bool>>(
                 Expression.AndAlso(hasValue,
                     Expression.AndAlso(
@@ -1494,7 +1526,7 @@ public static class FilterHelpers
 
     private static string NormalizePathValue(string value) => value.Replace("\\", "/");
 
-    private static string NormalizeFolderPathValue(string value)
+    internal static string NormalizeFolderPathValue(string value)
     {
         var normalized = NormalizePathValue(value).Trim();
         while (normalized.Length > 1 && normalized.EndsWith('/') && !(normalized.Length == 3 && normalized[1] == ':'))
@@ -1533,6 +1565,37 @@ public static class FilterHelpers
                     Expression.GreaterThan(body, Expression.Constant(upper))), param)),
             _ => query,
         };
+    }
+
+    /// <summary>
+    /// Filters a confidence stored as 0 to 1 by the whole percent it is shown as, rounded down, so that
+    /// neighbouring ranges neither overlap nor leave a gap. A row without a confidence satisfies only the
+    /// negative modifiers and IsNull.
+    /// </summary>
+    public static IQueryable<T> ApplyShownPercent<T>(IQueryable<T> query, IntCriterion? criterion, Expression<Func<T, double?>> selector)
+    {
+        if (criterion == null) return query;
+        var lower = Math.Min(criterion.Value, criterion.Value2 ?? criterion.Value);
+        var upper = Math.Max(criterion.Value, criterion.Value2 ?? criterion.Value);
+        var body = selector.Body;
+        static ConstantExpression Bound(int percent) => Expression.Constant(percent / 100d, typeof(double?));
+        Expression AtLeast(int percent) => Expression.GreaterThanOrEqual(body, Bound(percent));
+        Expression Below(int percent) => Expression.LessThan(body, Bound(percent));
+        var isNull = Expression.Equal(body, Expression.Constant(null, typeof(double?)));
+
+        var predicate = criterion.Modifier switch
+        {
+            CriterionModifier.Equals => Expression.AndAlso(AtLeast(criterion.Value), Below(criterion.Value + 1)),
+            CriterionModifier.NotEquals => Expression.OrElse(isNull, Expression.OrElse(Below(criterion.Value), AtLeast(criterion.Value + 1))),
+            CriterionModifier.GreaterThan => AtLeast(criterion.Value + 1),
+            CriterionModifier.LessThan => Below(criterion.Value),
+            CriterionModifier.Between => Expression.AndAlso(AtLeast(lower), Below(upper + 1)),
+            CriterionModifier.NotBetween => Expression.OrElse(isNull, Expression.OrElse(Below(lower), AtLeast(upper + 1))),
+            CriterionModifier.IsNull => isNull,
+            CriterionModifier.NotNull => Expression.Not(isNull),
+            _ => null,
+        };
+        return predicate == null ? query : query.Where(Expression.Lambda<Func<T, bool>>(predicate, selector.Parameters));
     }
 
     /// <summary>

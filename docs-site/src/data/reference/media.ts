@@ -94,6 +94,7 @@ export const videoReference = defineMediaReference({
   capabilities: [
     { name: 'Playback', support: 'Built in', behavior: 'Uses an attached file or resolves the root parent file for a sub-video.' },
     { name: 'Sidecar captions', support: 'Built in', behavior: 'Discovered VTT and SRT tracks are associated with individual files and used by the player.' },
+    { name: 'Embedded subtitles', support: 'Built in', behavior: 'Text subtitle tracks inside a video file, such as mov_text, SubRip and ASS, are converted to WebVTT when a viewer chooses one. Picture formats such as PGS and VobSub are listed in File Info but cannot be shown.' },
     { name: 'Raw segments and segments', support: 'Supported', behavior: 'Timeline points and ranges can be stored and resolved through display profiles.' },
     { name: 'Sub-videos', support: 'Supported', behavior: 'A child video can present a bounded range of a parent source.' },
     { name: 'Similarity', support: 'Optional', behavior: 'Visual and audio similarity surfaces require corresponding configured services.' },
@@ -319,7 +320,7 @@ export const textReference = defineMediaReference({
     { name: 'Document reading', support: 'Built in', behavior: 'Extracts and presents supported plain-text, Markdown, HTML, PDF, and EPUB content.' },
     { name: 'Multiple attached files', support: 'Supported', behavior: 'One text record can retain more than one file while the reading surface selects one file for display.' },
     { name: 'Source PDF display', support: 'Conditional', behavior: 'Can embed the selected source PDF when streaming access is available; otherwise Cove can present extracted text.' },
-    { name: 'Engagement', support: 'Supported', behavior: 'Ratings, bookmarks, page visits, and time open are user-specific rather than shared descriptive fields.' },
+    { name: 'Engagement', support: 'Supported', behavior: 'Ratings, Save for Later items, page visits, and time open are user-specific rather than shared descriptive fields.' },
     { name: 'Scraping and downloading', support: 'Conditional', behavior: 'Configured scrapers and downloaders can supply metadata or a source file from a URL.' },
     { name: 'Generated media', support: 'Conditional', behavior: 'Generation jobs can produce text perceptual hashes for attached files.' },
     { name: 'Timeline playback', support: 'Not applicable', behavior: 'Reading activity has no audiovisual playback timeline, resume position, or time-range segments.' },

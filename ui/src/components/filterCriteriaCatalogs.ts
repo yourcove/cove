@@ -1,4 +1,5 @@
 import type {
+  AffinityHostType,
   CriterionModifier,
   VideoFilterCriteria,
   PerformerFilterCriteria,
@@ -44,6 +45,18 @@ const VISUAL_HASH_OPTIONS = [
   { value: "phash", label: "pHash" },
 ] as const;
 
+// Saved items are the current user's own, so the choice is offered only to users who can save that type.
+function saveForLaterCriterion(hostType: AffinityHostType) {
+  return {
+    id: "saveForLater",
+    label: "Save for Later",
+    type: "bool",
+    filterKey: "saveForLaterCriterion",
+    bookmarkHostType: hostType,
+    searchTerms: ["saved", "bookmark", "bookmarked"],
+  } as const satisfies CriterionDefinition;
+}
+
 export const VIDEO_CRITERIA: CriteriaDefinitionList<VideoFilterCriteria> = [
   { id: "title", label: "Title", type: "string", filterKey: "titleCriterion" },
   { id: "code", label: "Studio Code", type: "string", filterKey: "codeCriterion" },
@@ -63,16 +76,34 @@ export const VIDEO_CRITERIA: CriteriaDefinitionList<VideoFilterCriteria> = [
     searchTerms: ["research", "identify", "match", "link", "review", "confidence"],
     options: [
       { value: "LinkQuestioned", label: "Link in question" },
-      { value: "BelowThreshold", label: "Below confidence" },
+      { value: "BelowThreshold", label: "Not sure enough" },
       { value: "Applied", label: "Applied" },
       { value: "WouldApply", label: "Would apply (dry run)" },
       { value: "NoCandidates", label: "No candidates" },
       { value: "Failed", label: "Failed" },
+      { value: "NoStoredResult", label: "No stored result" },
     ],
+  },
+  {
+    id: "researchConfidence",
+    label: "Research Confidence (%)",
+    type: "number",
+    filterKey: "researchConfidenceCriterion",
+    modifiers: NON_NULL_NUMBER_MODIFIERS,
+    searchTerms: ["research", "identify", "match", "confidence", "sure"],
+  },
+  {
+    id: "researchWaiting",
+    label: "Waiting for Research Review",
+    type: "bool",
+    filterKey: "researchWaitingCriterion",
+    searchTerms: ["research", "identify", "match", "review", "waiting", "confidence"],
   },
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "likeCounter", label: "Likes", type: "number", filterKey: "likeCounterCriterion" },
+  { id: "likedAt", label: "Liked at", type: "timestamp", filterKey: "likedAtCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
+  saveForLaterCriterion("video"),
   { id: "organized", label: "Organized", type: "bool", filterKey: "organizedCriterion" },
   { id: "isVr", label: "VR", type: "bool", filterKey: "isVrCriterion" },
   {
@@ -291,7 +322,7 @@ const entityResearchOutcomeCriterion = () => ({
   modifiers: VALUE_ONLY_ENUM_MODIFIERS,
   searchTerms: ["research", "identify", "match", "link", "review", "confidence"],
   options: [
-    { value: "BelowThreshold", label: "Below confidence" },
+    { value: "BelowThreshold", label: "Not sure enough" },
     { value: "Applied", label: "Applied" },
     { value: "NoCandidates", label: "No candidates" },
     { value: "Failed", label: "Failed" },
@@ -303,6 +334,7 @@ export const PERFORMER_CRITERIA: CriteriaDefinitionList<PerformerFilterCriteria>
   entityResearchOutcomeCriterion(),
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
+  saveForLaterCriterion("performer"),
   { id: "hasImage", label: "Has Image", type: "bool", filterKey: "hasImageCriterion" },
   {
     id: "relatedVideos",
@@ -419,6 +451,14 @@ export const PERFORMER_CRITERIA: CriteriaDefinitionList<PerformerFilterCriteria>
     filterKey: "galleryCountCriterion",
     modifiers: NON_NULL_NUMBER_MODIFIERS,
   },
+  {
+    id: "faceCount",
+    label: "Face Count",
+    type: "number",
+    filterKey: "faceCountCriterion",
+    modifiers: NON_NULL_NUMBER_MODIFIERS,
+    requiredPermission: "faces.read",
+  },
   { id: "birthdate", label: "Birthdate", type: "date", filterKey: "birthdateCriterion" },
   { id: "height", label: "Height (cm)", type: "number", filterKey: "heightCriterion" },
   { id: "weight", label: "Weight", type: "number", filterKey: "weightCriterion" },
@@ -502,6 +542,7 @@ export const PERFORMER_CRITERIA: CriteriaDefinitionList<PerformerFilterCriteria>
     filterKey: "likeCounterCriterion",
     modifiers: NON_NULL_NUMBER_MODIFIERS,
   },
+  { id: "likedAt", label: "Liked at", type: "timestamp", filterKey: "likedAtCriterion" },
   {
     id: "groups",
     label: "Groups",
@@ -523,6 +564,8 @@ export const TAG_CRITERIA: CriteriaDefinitionList<TagFilterCriteria> = [
   entityResearchOutcomeCriterion(),
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
+  saveForLaterCriterion("tag"),
+  { id: "hasImage", label: "Has Image", type: "bool", filterKey: "hasImageCriterion" },
   {
     id: "videoCount",
     label: "Video Count",
@@ -628,6 +671,8 @@ export const STUDIO_CRITERIA: CriteriaDefinitionList<StudioFilterCriteria> = [
   entityResearchOutcomeCriterion(),
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
+  saveForLaterCriterion("studio"),
+  { id: "hasImage", label: "Has Image", type: "bool", filterKey: "hasImageCriterion" },
   { id: "tags", label: "Tags", type: "multiId", entityType: "tags", filterKey: "tagsCriterion" },
   {
     id: "videoCount",
@@ -711,6 +756,7 @@ export const GALLERY_CRITERIA: CriteriaDefinitionList<GalleryFilterCriteria> = [
   { id: "url", label: "URL", type: "string", filterKey: "urlCriterion" },
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
+  saveForLaterCriterion("gallery"),
   { id: "organized", label: "Organized", type: "bool", filterKey: "organizedCriterion" },
   { id: "tags", label: "Tags", type: "multiId", entityType: "tags", filterKey: "tagsCriterion" },
   {
@@ -743,6 +789,7 @@ export const GALLERY_CRITERIA: CriteriaDefinitionList<GalleryFilterCriteria> = [
     entityType: "performers",
     filterKey: "performerFilterCriterion",
     category: "related",
+    supportsDistinctSiblingMatches: true,
     relatedCriteria: () => getRelatedCriteria("performers"),
     relatedResultLabel: "galleries",
   },
@@ -760,6 +807,7 @@ export const GALLERY_CRITERIA: CriteriaDefinitionList<GalleryFilterCriteria> = [
     filterKey: "likeCounterCriterion",
     modifiers: NON_NULL_NUMBER_MODIFIERS,
   },
+  { id: "likedAt", label: "Liked at", type: "timestamp", filterKey: "likedAtCriterion" },
   { id: "lastLikedAt", label: "Last Liked Date", type: "timestamp", filterKey: "lastLikedAtCriterion" },
   {
     id: "fileCount",
@@ -805,6 +853,7 @@ export const IMAGE_CRITERIA: CriteriaDefinitionList<ImageFilterCriteria> = [
   { id: "url", label: "URL", type: "string", filterKey: "urlCriterion" },
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
+  saveForLaterCriterion("image"),
   { id: "organized", label: "Organized", type: "bool", filterKey: "organizedCriterion" },
   {
     id: "likeCounter",
@@ -813,6 +862,7 @@ export const IMAGE_CRITERIA: CriteriaDefinitionList<ImageFilterCriteria> = [
     filterKey: "likeCounterCriterion",
     modifiers: NON_NULL_NUMBER_MODIFIERS,
   },
+  { id: "likedAt", label: "Liked at", type: "timestamp", filterKey: "likedAtCriterion" },
   { id: "resolution", label: "Resolution", type: "resolution", filterKey: "resolutionCriterion" },
   { id: "tags", label: "Tags", type: "multiId", entityType: "tags", filterKey: "tagsCriterion" },
   {
@@ -845,7 +895,18 @@ export const IMAGE_CRITERIA: CriteriaDefinitionList<ImageFilterCriteria> = [
     entityType: "performers",
     filterKey: "performerFilterCriterion",
     category: "related",
+    supportsDistinctSiblingMatches: true,
     relatedCriteria: () => getRelatedCriteria("performers"),
+    relatedResultLabel: "images",
+  },
+  {
+    id: "relatedGalleries",
+    label: "Related Galleries",
+    type: "related",
+    entityType: "galleries",
+    filterKey: "galleryFilterCriterion",
+    category: "related",
+    relatedCriteria: () => getRelatedCriteria("galleries"),
     relatedResultLabel: "images",
   },
   {
@@ -886,6 +947,14 @@ export const IMAGE_CRITERIA: CriteriaDefinitionList<ImageFilterCriteria> = [
     modifiers: NON_NULL_NUMBER_MODIFIERS,
   },
   {
+    id: "faceCount",
+    label: "Face Count",
+    type: "number",
+    filterKey: "faceCountCriterion",
+    modifiers: NON_NULL_NUMBER_MODIFIERS,
+    requiredPermission: "faces.read",
+  },
+  {
     id: "performerAge",
     label: "Performer Age",
     type: "number",
@@ -911,6 +980,7 @@ export const IMAGE_CRITERIA: CriteriaDefinitionList<ImageFilterCriteria> = [
 export const AUDIO_CRITERIA: CriteriaDefinitionList<AudioFilterCriteria> = [
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
+  saveForLaterCriterion("audio"),
   { id: "title", label: "Title", type: "string", filterKey: "titleCriterion" },
   { id: "code", label: "Code", type: "string", filterKey: "codeCriterion" },
   { id: "details", label: "Details", type: "string", filterKey: "detailsCriterion" },
@@ -987,6 +1057,7 @@ export const AUDIO_CRITERIA: CriteriaDefinitionList<AudioFilterCriteria> = [
     filterKey: "likeCounterCriterion",
     modifiers: NON_NULL_NUMBER_MODIFIERS,
   },
+  { id: "likedAt", label: "Liked at", type: "timestamp", filterKey: "likedAtCriterion" },
   {
     id: "playDuration",
     label: "Play Duration",
@@ -1058,6 +1129,7 @@ export const AUDIO_CRITERIA: CriteriaDefinitionList<AudioFilterCriteria> = [
 export const TEXT_CRITERIA: CriteriaDefinitionList<TextFilterCriteria> = [
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
+  saveForLaterCriterion("text"),
   { id: "title", label: "Title", type: "string", filterKey: "titleCriterion" },
   { id: "code", label: "Code", type: "string", filterKey: "codeCriterion" },
   { id: "details", label: "Details", type: "string", filterKey: "detailsCriterion" },
@@ -1111,6 +1183,7 @@ export const TEXT_CRITERIA: CriteriaDefinitionList<TextFilterCriteria> = [
     filterKey: "likeCounterCriterion",
     modifiers: NON_NULL_NUMBER_MODIFIERS,
   },
+  { id: "likedAt", label: "Liked at", type: "timestamp", filterKey: "likedAtCriterion" },
   {
     id: "readDuration",
     label: "Read Duration",
@@ -1214,6 +1287,8 @@ export const GROUP_CRITERIA: CriteriaDefinitionList<GroupFilterCriteria> = [
   },
   { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "favorite", label: "Favorite", type: "bool", filterKey: "favoriteCriterion" },
+  saveForLaterCriterion("group"),
+  { id: "hasImage", label: "Has Image", type: "bool", filterKey: "hasImageCriterion" },
   { id: "director", label: "Director", type: "string", filterKey: "directorCriterion" },
   { id: "description", label: "Description", type: "string", filterKey: "synopsisCriterion" },
   { id: "duration", label: "Duration", type: "duration", filterKey: "durationCriterion" },
@@ -1382,8 +1457,8 @@ export const SEGMENT_RELATED_CRITERIA: CriterionDefinition[] = [
     type: "multiId",
     entityType: "tags",
     filterKey: "tagsCriterion",
-    // A segment carries at most one tag, so "all of" and "none of" have no use here.
-    modifiers: ["INCLUDES", "NOT_NULL", "IS_NULL"],
+    // Exclusions apply across all segments of the video.
+    modifiers: ["INCLUDES", "EXCLUDES", "NOT_NULL", "IS_NULL"],
   },
   {
     id: "performers",
@@ -1426,6 +1501,8 @@ export function getRelatedCriteria(entityType: RelatedEntityType | undefined): C
           ? AUDIO_CRITERIA
           : entityType === "segments"
             ? SEGMENT_RELATED_CRITERIA
-            : [];
+            : entityType === "galleries"
+              ? GALLERY_CRITERIA
+              : [];
   return criteria.filter((criterion) => criterion.type !== "related");
 }

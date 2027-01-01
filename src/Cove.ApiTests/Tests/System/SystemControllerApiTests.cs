@@ -60,6 +60,7 @@ public sealed class SystemControllerApiTests(ITestOutputHelper output, CoveApiTe
     [Fact]
     [CoversEndpoint("GET", "/api/system/config")]
     [CoversEndpoint("GET", "/api/system/stats")]
+    [CoversEndpoint("GET", "/api/system/stats/files")]
     public async Task GivenPublicLibraryMetadata_WhenSystemReadsConfigurationAndStats_ThenNonsecretConfigurationAndEntityDeltasAreReturned()
     {
         var owner = AsUser();
@@ -120,6 +121,9 @@ public sealed class SystemControllerApiTests(ITestOutputHelper output, CoveApiTe
         after.TotalFileSize.Should().Be(0);
         after.VideoDuration.Should().Be(0);
         after.AudioDuration.Should().Be(0);
+
+        var fileTotals = await eva.GetSystemStatsFileTotalsAsync(TestContext.Current.CancellationToken);
+        fileTotals.Should().Be(new StatsFileTotalsDto(0, 0, 0, 0, 0, 0, 0));
     }
 
     [Fact]

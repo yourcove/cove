@@ -7,6 +7,7 @@ import { CreateModalActions, EditModal, Field, TextInput, TextArea } from "../co
 import { EntityReferenceSelector } from "../components/EntityReferenceSelector";
 import { useMultiSelect } from "../hooks/useMultiSelect";
 import { useEntityEngagementBatch } from "../hooks/useEntityEngagementBatch";
+import { usePrefetchBookmarkStates } from "../state/bookmarkStates";
 import { Building2 } from "lucide-react";
 import { STUDIO_CRITERIA } from "../components/filterCriteriaCatalogs";
 import { StudioTagger } from "../components/StudioTagger";
@@ -73,6 +74,8 @@ export function StudiosPage({ onNavigate }: Props) {
     "studio",
     items.map((item) => item.id),
   );
+  // Only the grid's cards have a Save for Later button.
+  usePrefetchBookmarkStates("studio", displayMode === "grid" ? items.map((item) => item.id) : []);
   const selectionResetKey = useMemo(
     () => JSON.stringify({ filter: listData.infiniteFilterKey, objectFilter }),
     [listData.infiniteFilterKey, objectFilter],

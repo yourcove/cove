@@ -263,11 +263,14 @@ public sealed class MetadataServerServiceTests
         await using var context = database.CreateContext();
         var handAdded = new Tag { Name = "Added by hand" };
         var derived = new Tag { Name = "Added by an extension" };
-        var video = new Video { Title = "Original Video", VideoTags = [new VideoTag { Tag = handAdded }] };
-        context.AddRange(derived, video);
+        var worn = new Tag { Name = "Worn by a performer" };
+        var performer = new Performer { Name = "Performer" };
+        var video = new Video { Title = "Original Video", VideoTags = [new VideoTag { Tag = handAdded }, new VideoTag { Tag = worn }], VideoPerformers = [new VideoPerformer { Performer = performer }] };
+        context.AddRange(derived, performer, video);
         await context.SaveChangesAsync(TestContext.Current.CancellationToken);
         context.TagApplications.AddRange(
             new TagApplication { HostType = AffinityHostType.Video, HostId = video.Id, TagId = handAdded.Id, SourceKey = "user" },
+            new TagApplication { HostType = AffinityHostType.Video, HostId = video.Id, TagId = worn.Id, ContextType = "performer", ContextId = performer.Id, SourceKey = "user" },
             new TagApplication { HostType = AffinityHostType.Video, HostId = video.Id, TagId = derived.Id, SourceKey = "ext:ai.tagging", SourceRunId = "run-1" });
         await context.SaveChangesAsync(TestContext.Current.CancellationToken);
 
@@ -292,14 +295,15 @@ public sealed class MetadataServerServiceTests
 
         Assert.True(result.Imported);
         // Overwrite leaves the remote "Action"; the hand-added tag's record must go with its link or it keeps
-        // the tag shown. The extension's tag was never linked and stays.
+        // the tag shown. The extension's tag was never linked and stays, and so does a performer occurrence's tag.
         var action = await context.Tags.SingleAsync(tag => tag.Name == "Action", TestContext.Current.CancellationToken);
         var shownTagIds = await Cove.Data.Services.EffectiveHostTagQuery.ForHostType(context, AffinityHostType.Video)
             .Where(row => row.HostId == video.Id)
             .Select(row => row.TagId)
             .Distinct()
             .ToListAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(new[] { action.Id, derived.Id }.Order(), shownTagIds.Order());
+        Assert.Equal(new[] { action.Id, derived.Id, worn.Id }.Order(), shownTagIds.Order());
+        Assert.True(await context.TagApplications.AnyAsync(application => application.TagId == worn.Id && application.ContextType == "performer", TestContext.Current.CancellationToken));
     }
 
     // The tagger's preview drops a filtered performer and then sends the surviving ones as overrides, so
@@ -742,12 +746,15 @@ public sealed class MetadataServerServiceTests
         await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
         await using var run = await RunImportAgainstARivalAsync(
             database,
-            new MetadataServerVideoImportRequestDto { SetPerformers = false, SetTags = false },
+            new MetadataServerVideoImportRequestDto { SetPerformers = false, SetTags = false, Edits = new VideoReviewEditsDto { Details = "My own note" } },
             rival => rival.Add(RivalStudio(withRemoteId: false)).Entity,
             RivalCommits.OnSave(() => new EntityNameConflictException(NameConflictEntityTypes.Studio)));
 
         Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(run.Response.Result);
         Assert.Equal(2, run.Attempts);
+        // What was typed is applied again on the retry.
+        Assert.Equal("My own note", run.Saved.Details);
+        Assert.Contains("details", run.Response.Value?.HandEditedFields ?? ((VideoDto)((Microsoft.AspNetCore.Mvc.OkObjectResult)run.Response.Result!).Value!).HandEditedFields!);
         var studio = Assert.Single(await run.Verify.Studios.ToListAsync(TestContext.Current.CancellationToken));
         Assert.Equal(run.Rival.WinnerId, studio.Id);
         Assert.Equal(studio.Id, run.Saved.StudioId);
@@ -2599,6 +2606,61 @@ public sealed class MetadataServerServiceTests
         Assert.Equal("Renamed studio", renamed.Name);
         Assert.NotEqual(renamed.Id, createdParent.Id);
         Assert.Equal(createdParent.Id, updatedSecond.ParentId);
+    }
+
+    [Theory]
+    [RequiresPostgres]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ImageDownloads_SendTheServersConfiguredUserAgent(bool performerImage)
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(TestContext.Current.CancellationToken);
+        await using var context = database.CreateContext();
+        var performer = new Performer { Name = "Jane Doe" };
+        var studio = new Studio { Name = "Fixture Studio" };
+        studio.RemoteIds.Add(new StudioRemoteId { Endpoint = Endpoint, RemoteId = "remote-studio" });
+        context.AddRange(performer, studio);
+        await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var handler = new ImageServingHandler(GraphQlData(performerImage
+            ? """
+              "findPerformer": { "id": "remote-performer", "name": "Jane Doe", "aliases": [], "deleted": false, "urls": [], "images": [{ "url": "https://cdn.example/image.jpg" }], "tattoos": [], "piercings": [] }
+              """
+            : """
+              "findStudio": { "id": "remote-studio", "name": "Fixture Studio", "aliases": [], "urls": [], "images": [{ "url": "https://cdn.example/image.jpg" }], "parent": null }
+              """));
+        using var httpClient = new HttpClient(handler);
+        var service = CreateService(context, httpClient, configuration: new CoveConfiguration
+        {
+            Scraping = new ScrapingConfig
+            {
+                MetadataServers = [new MetadataServerInstance { Endpoint = Endpoint, ApiKey = ApiKey, Name = "Fixture Box", UserAgent = "Custom/1.0" }],
+            },
+        });
+
+        if (performerImage)
+            await service.MergePerformerAsync(performer, Endpoint, "remote-performer", TestContext.Current.CancellationToken);
+        else
+            await service.BatchTagStudiosAsync(Endpoint, [studio.Id], refreshAlreadyTagged: true, excludeFields: null, createParentStudios: false, progress: null, TestContext.Current.CancellationToken);
+
+        Assert.Equal(["Custom/1.0"], handler.ImageUserAgents);
+        Assert.False(handler.ApiKeySentForImage);
+    }
+
+    private sealed class ImageServingHandler(string graphQlResponse) : HttpMessageHandler
+    {
+        public List<string> ImageUserAgents { get; } = [];
+        public bool ApiKeySentForImage { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Post)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(graphQlResponse, Encoding.UTF8, "application/json") });
+
+            ImageUserAgents.Add(request.Headers.UserAgent.ToString());
+            ApiKeySentForImage |= request.Headers.Contains("ApiKey");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([0xFF, 0xD8, 0xFF, 0xE0]) });
+        }
     }
 
     [Fact]

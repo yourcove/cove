@@ -3,7 +3,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bookmark, Loader2 } from "lucide-react";
 import { bookmarks } from "../api/client";
 import type { AffinityHostType } from "../api/types";
-import { bookmarkStateQueryOptions, useCanBookmark } from "../state/bookmarkStates";
+import {
+  bookmarkStateQueryOptions,
+  invalidateSaveForLaterFilteredQueries,
+  invalidateSaveForLaterGroupViews,
+  useCanBookmark,
+} from "../state/bookmarkStates";
 
 interface Props {
   hostType: AffinityHostType;
@@ -41,18 +46,8 @@ export function BookmarkButton({ hostType, hostId, className = "", compact = fal
     },
     onSuccess: (state) => {
       queryClient.setQueryData(queryKey, state);
-      // Save for Later is a dynamic group, so refresh every view that pages a group's items.
-      queryClient.invalidateQueries({ queryKey: ["groups"] });
-      queryClient.invalidateQueries({ queryKey: ["group-items"] });
-      queryClient.invalidateQueries({ queryKey: ["group-mixed-items"] });
-      queryClient.invalidateQueries({ queryKey: ["group-items-page-all"] });
-      queryClient.invalidateQueries({ queryKey: ["group-items-popover"] });
-      // Feed widgets also cache their host entities under group-feed; those don't change here.
-      queryClient.invalidateQueries({
-        queryKey: ["group-feed"],
-        predicate: (query) => query.queryKey[2] === "group" || query.queryKey[2] === "items",
-      });
-      queryClient.invalidateQueries({ queryKey: ["front-page-group-items"] });
+      invalidateSaveForLaterGroupViews(queryClient);
+      void invalidateSaveForLaterFilteredQueries(queryClient);
     },
   });
   const busy = mutation.isPending || resolvingClick;

@@ -169,6 +169,53 @@ public sealed class VideoMergeApiTests(
     }
 
     [Fact]
+    public async Task GivenTypedCustomFields_WhenMerged_ThenTheyWinAndTheOthersFollowTheChoices()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        foreach (var (key, type) in new[] { ("typed_note", "text"), ("emptied_note", "text"), ("filled_note", "text"), ("new_score", "number"), ("seen", "boolean") })
+            await AsUser().CreateCustomFieldDefinitionAsync(new CustomFieldDefinitionCreateDto { Key = key, Label = key, Type = type, EntityTypes = ["video"] }, ct);
+        var source = await AsUser().CreateVideoAsync(new VideoBuilder().WithTitle("Source").WithCustomField("typed_note", "Source note")
+            .WithCustomField("emptied_note", "Source note").WithCustomField("filled_note", "Source note").Build(), ct);
+        var target = await AsUser().CreateVideoAsync(new VideoBuilder().WithTitle("Target").WithCustomField("typed_note", "Target note").Build(), ct);
+
+        await AsUser().MergeVideoMetadataAsync(target, source, new VideoMergeMetadataDto(CustomFields: new() { ["typed_note"] = "source" })
+        {
+            Edits = new VideoReviewEditsDto
+            {
+                CustomFields = new() { ["typed_note"] = "My note", ["emptied_note"] = null, ["new_score"] = 7, ["seen"] = false },
+            },
+        }, ct);
+
+        var fields = (await AsUser().GetVideoByIdAsync(target.Id, ct)).CustomFields!;
+        fields["typed_note"].ToString().Should().Be("My note");
+        fields.Should().NotContainKey("emptied_note");
+        fields["filled_note"].ToString().Should().Be("Source note");
+        fields["new_score"].ToString().Should().StartWith("7");
+        fields["seen"].ToString().Should().BeEquivalentTo("false");
+    }
+
+    [Fact]
+    public async Task GivenHiddenStudio_WhenTypedInTheReview_ThenTheMergeIsRefused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var studio = await AsUser().CreateStudioAsync("Hidden typed studio", ct);
+        var source = await AsUser().CreateVideoAsync("Source", ct);
+        var target = await AsUser().CreateVideoAsync("Target", ct);
+        var role = (await AsUser().GetRolesAsync(ct)).Single(item => item.Name == BuiltinRoles.Member);
+        await AsUser().UpdateRoleAsync(role.Id, new UpdateRoleRequest(Description: null,
+            Permissions: role.Permissions.Append(Permissions.VideosDelete).Distinct().ToArray()), ct);
+        await AsUser().CreateContentRuleAsync(new CreateContentRuleRequest(role.Id, EntityKinds.Studio,
+            Effect: "deny", ScopeKind: "all", ScopeValue: "{}", AppliesTo: "read"), ct);
+
+        var merge = () => AsUser(ApiTestUsers.Eva).MergeVideoMetadataAsync(target, source,
+            new VideoMergeMetadataDto { Edits = new VideoReviewEditsDto { StudioId = studio.Id } }, ct);
+
+        await merge.Should().ThrowAsync<InvalidOperationException>().WithMessage("*400*\"message\":\"The chosen studio is no longer in the library.\"*");
+        (await AsUser().GetVideoByIdAsync(target.Id, ct)).StudioId.Should().BeNull();
+        (await AsUser().GetVideoByIdAsync(source.Id, ct)).Title.Should().Be("Source");
+    }
+
+    [Fact]
     public async Task GivenHiddenPerformer_WhenVisibleRelationshipsAreCleared_ThenHiddenLinksArePreserved()
     {
         var ct = TestContext.Current.CancellationToken;

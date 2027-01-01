@@ -27,7 +27,8 @@ export interface TranscodeSource {
 /**
  * The media source for a server transcode of `videoId`, delivered as an HLS playlist on browsers with
  * native HLS support and as the piped MP4 stream elsewhere. Both start at `start` seconds of the
- * original, so the caller keeps treating media time 0 as `start` regardless of delivery.
+ * original, so the caller keeps treating media time 0 as `start` regardless of delivery. `audioTrack` is
+ * a position among the file's audio tracks; without it the server picks one.
  */
 export function transcodeSource(
   videoId: number,
@@ -35,9 +36,16 @@ export function transcodeSource(
   start: number | undefined,
   fileId: number | undefined,
   nativeHls: boolean = supportsNativeHls(),
+  audioTrack?: number,
 ): TranscodeSource {
   const startParam = start != null && start > 0 ? start : undefined;
   return nativeHls
-    ? { url: videos.hlsPlaylistUrl(videoId, resolution ?? "original", startParam, fileId), type: HLS_MIME_TYPE }
-    : { url: videos.transcodeUrl(videoId, resolution, startParam, fileId), type: PIPED_TRANSCODE_MIME_TYPE };
+    ? {
+        url: videos.hlsPlaylistUrl(videoId, resolution ?? "original", startParam, fileId, audioTrack),
+        type: HLS_MIME_TYPE,
+      }
+    : {
+        url: videos.transcodeUrl(videoId, resolution, startParam, fileId, audioTrack),
+        type: PIPED_TRANSCODE_MIME_TYPE,
+      };
 }

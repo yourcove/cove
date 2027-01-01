@@ -171,6 +171,50 @@ public sealed class VideoGenerationAndRescanApiTests(
         segment.Bytes[0].Should().Be(0x47);
     }
 
+    [Fact]
+    [CoversEndpoint("GET", "/api/stream/video/{videoid:int}")]
+    public async Task GivenVideoWithSeveralAudioTracks_WhenOneIsRequested_ThenOnlyThatTrackIsServed()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var ffmpegCapabilities = await AsUser().GetFfmpegCapabilitiesAsync(ct);
+        var name = $"audio-tracks-{Guid.NewGuid():N}";
+        var mp4 = await AsTestFileSystem().CreateMultiAudioVideoAsync(ffmpegCapabilities.FfmpegPath!, $"{name}.mp4", ct);
+        var mkv = await AsTestFileSystem().CreateMultiAudioVideoAsync(ffmpegCapabilities.FfmpegPath!, $"{name}.mkv", ct);
+        var video = await AsUser(ApiTestUsers.Eva).CreateVideoFromFileAsync(mp4, ct);
+        var matroska = await AsUser(ApiTestUsers.Eva).CreateVideoFromFileAsync(mkv, ct);
+        var original = await File.ReadAllBytesAsync(mp4, ct);
+
+        var (status, second) = await AsUser().ReadVideoAudioTrackAsync(video.Id, 1, cancellationToken: ct);
+
+        status.Should().Be(global::System.Net.HttpStatusCode.OK);
+        second.Should().HaveCount(original.Length);
+        CountAscii(original, "trak").Should().Be(3);
+        CountAscii(second, "trak").Should().Be(2);
+
+        var from = original.AsSpan().IndexOf("moov"u8);
+        var (rangeStatus, part) = await AsUser().ReadVideoAudioTrackAsync(video.Id, 1, new(from, from + 2_000), cancellationToken: ct);
+        rangeStatus.Should().Be(global::System.Net.HttpStatusCode.PartialContent);
+        part.Should().Equal(second[from..(from + 2_001)]);
+
+        foreach (var endpoint in new[] { "", "/transcode", "/hls/original.m3u8" })
+        {
+            foreach (var missing in new[] { -1, 2 })
+            {
+                var (missingStatus, _) = await AsUser().ReadVideoAudioTrackAsync(video.Id, missing, endpoint: endpoint, cancellationToken: ct);
+                missingStatus.Should().Be(global::System.Net.HttpStatusCode.BadRequest, "{0} has no track {1}", endpoint, missing);
+            }
+        }
+
+        var (directMatroska, _) = await AsUser().ReadVideoAudioTrackAsync(matroska.Id, 1, cancellationToken: ct);
+        directMatroska.Should().Be(global::System.Net.HttpStatusCode.UnprocessableEntity);
+        var (transcodedMatroska, transcoded) = await AsUser().ReadVideoAudioTrackAsync(matroska.Id, 1, endpoint: "/transcode", cancellationToken: ct);
+        transcodedMatroska.Should().Be(global::System.Net.HttpStatusCode.OK);
+        CountAscii(transcoded, "trak").Should().Be(2);
+    }
+
+    private static int CountAscii(byte[] bytes, string value)
+        => bytes.AsSpan().Count(global::System.Text.Encoding.ASCII.GetBytes(value));
+
     private static bool ContainsAscii(byte[] bytes, string value)
         => bytes.AsSpan().IndexOf(global::System.Text.Encoding.ASCII.GetBytes(value)) >= 0;
 }

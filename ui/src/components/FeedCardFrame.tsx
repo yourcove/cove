@@ -34,6 +34,7 @@ export function FeedPortraitMediaFrame({
 }: FeedPortraitMediaFrameProps) {
   return (
     <div
+      data-result-item
       className={`relative h-[min(82dvh,58rem)] overflow-hidden rounded-2xl border border-border/70 bg-black/90 shadow-[0_18px_40px_rgba(0,0,0,0.35)] ${className ?? ""}`.trim()}
       title={title}
     >
@@ -235,7 +236,7 @@ export function FeedInlineRating({
       onClick={(event) => event.stopPropagation()}
       onMouseDown={(event) => event.stopPropagation()}
     >
-      <InteractiveRating value={value} onChange={onChange} readOnly={readOnly || pending} />
+      <InteractiveRating value={value} onChange={onChange} readOnly={readOnly} pending={pending} />
       {pending ? <span className="text-[10px] text-muted">Saving</span> : null}
     </span>
   );

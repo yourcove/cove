@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useOverlayFocus } from "../hooks/useOverlayFocus";
+import { useRef, useState } from "react";
 import { Download, Loader2, X } from "lucide-react";
 import type { DownloadSelectionEntity, BatchDownloadOptions } from "../utils/batchDownloads";
 import { normalizeBatchDownloadOptions } from "../utils/batchDownloads";
@@ -29,6 +30,8 @@ export function BatchDownloadOptionsDialog({
   onClose,
   onConfirm,
 }: Props) {
+  const panel = useRef<HTMLDivElement>(null);
+  useOverlayFocus(open, panel, onClose);
   const [options, setOptions] = useState<BatchDownloadOptions>(() => normalizeBatchDownloadOptions(initialOptions));
 
   // Reset the options whenever the dialog opens or its initial options change while open.
@@ -52,7 +55,14 @@ export function BatchDownloadOptionsDialog({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="w-full max-w-2xl overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl">
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-label={dialogTitle}
+        tabIndex={-1}
+        className="w-full max-w-2xl overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl"
+      >
         <div className="flex items-start justify-between border-b border-border px-5 py-4">
           <div>
             <h2 className="flex items-center gap-2 text-lg font-bold text-foreground">

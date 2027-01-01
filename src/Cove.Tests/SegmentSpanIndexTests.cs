@@ -391,6 +391,12 @@ public class SegmentSpanIndexTests
             return response.Items.Select(item => item.Span.TagName).Order().ToArray();
         }
 
+        var combination = new SegmentSpanCombination(true,
+            [Request() with { PerformerIds = [jane.Id] }, Request() with { PerformerIds = [kim.Id] }],
+            [Request() with { Q = "jane ex" }]);
+        Assert.Equal(new[] { "c" }, await TitlesAsync(Request() with { Combination = combination }));
+        Assert.Empty(await TitlesAsync(Request() with { Combination = combination with { MatchAny = false } }));
+
         Assert.Equal(new[] { "a" }, await TitlesAsync(Request() with { PerformerIds = [jane.Id] }));
         Assert.Equal(new[] { "c" }, await TitlesAsync(Request() with { PerformerIds = [kim.Id] }));
         Assert.Equal(new[] { "a", "c" }, await TitlesAsync(Request() with { PerformerIds = [jane.Id, kim.Id] }));

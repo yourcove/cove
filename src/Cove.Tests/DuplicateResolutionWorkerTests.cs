@@ -58,16 +58,60 @@ public sealed class DuplicateResolutionWorkerTests
 
         await harness.QueueAsync(search.Id, group.Id, DuplicateResolutionService.MergeAction, new VideoMergeMetadataDto(
             Fields: new() { ["title"] = "source", ["details"] = "target" },
-            TagIds: [harness.DuplicateTagId]));
+            TagIds: [harness.DuplicateTagId])
+        {
+            Edits = new VideoReviewEditsDto { Code = "TYPED-1" },
+        });
         await harness.RunWorkerAsync();
 
         await using var db = harness.CreateContext();
         Assert.False(await db.Videos.AnyAsync(video => video.Id == duplicate.Id, cancellationToken: TestContext.Current.CancellationToken));
         var kept = await db.Videos.Include(video => video.VideoTags).SingleAsync(video => video.Id == keeper.Id, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal("Duplicate title", kept.Title);
+        Assert.Equal("TYPED-1", kept.Code);
         Assert.Null(kept.Details);
         Assert.Equal([harness.DuplicateTagId], kept.VideoTags.Select(link => link.TagId));
         Assert.Equal(DuplicateGroupStatus.Resolved, (await db.DuplicateSearchGroups.SingleAsync(item => item.Id == group.Id, cancellationToken: TestContext.Current.CancellationToken)).Status);
+    }
+
+    [Fact]
+    public void ALongTypedTextInAnyScriptFitsInTheStoredChoices()
+    {
+        var details = new string('я', 10_000);
+
+        var stored = DuplicateResolutionService.SerializeMergeMetadata(new VideoMergeMetadataDto { Edits = new VideoReviewEditsDto { Details = details } });
+
+        Assert.Equal(details, DuplicateResolutionService.ParseMergeMetadata(stored)!.Edits!.Details);
+    }
+
+    [Fact]
+    public async Task MergeResolutionAppliesTypedCustomFields()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var (search, group, keeper, duplicate) = await harness.SeedAsync();
+        await using (var seed = harness.CreateContext())
+        {
+            var score = new CustomFieldDefinition { Key = "score", Label = "Score", Type = "number", EntityTypes = ["video"] };
+            var note = new CustomFieldDefinition { Key = "note", Label = "Note", Type = "text", EntityTypes = ["video"] };
+            seed.CustomFieldDefinitions.AddRange(score, note);
+            await seed.SaveChangesAsync(TestContext.Current.CancellationToken);
+            seed.CustomFieldValues.Add(new CustomFieldValue { DefinitionId = note.Id, EntityType = "video", EntityId = duplicate.Id, TextValue = "Duplicate note" });
+            await seed.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        // Stored as JSON until the worker runs, so the values come back as JSON elements and nulls.
+        await harness.QueueAsync(search.Id, group.Id, DuplicateResolutionService.MergeAction, new VideoMergeMetadataDto
+        {
+            Edits = new VideoReviewEditsDto { CustomFields = new() { ["score"] = 7, ["note"] = null } },
+        });
+        await harness.RunWorkerAsync();
+
+        await using var db = harness.CreateContext();
+        Assert.Equal(DuplicateGroupStatus.Resolved, (await db.DuplicateSearchGroups.SingleAsync(item => item.Id == group.Id, TestContext.Current.CancellationToken)).Status);
+        var value = Assert.Single(await db.CustomFieldValues.Include(item => item.Definition)
+            .Where(item => item.EntityType == "video" && item.EntityId == keeper.Id).ToListAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("score", value.Definition!.Key);
+        Assert.Equal(7, value.NumberValue);
     }
 
     [Fact]

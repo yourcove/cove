@@ -8,6 +8,8 @@ import { FilterButton } from "../components/FilterButton";
 import {
   AUDIO_CRITERIA,
   IMAGE_CRITERIA,
+  GALLERY_CRITERIA,
+  TEXT_CRITERIA,
   PERFORMER_CRITERIA,
   STUDIO_CRITERIA,
   TAG_CRITERIA,
@@ -234,6 +236,40 @@ describe("FilterDialog", () => {
       performerFilterCriterion: {
         objectFilter: { countryCriterion: { value: "CA", modifier: "EQUALS" } },
       },
+    });
+  });
+
+  it("finds images without performers in galleries that have them", async () => {
+    savedFiltersList.mockResolvedValue([]);
+    const onApply = vi.fn();
+    const user = userEvent.setup();
+    const imagesWithoutPerformers = { performerCountCriterion: { value: 0, modifier: "EQUALS" } };
+    renderWithQueryClient(
+      <FilterDialog
+        open
+        onClose={vi.fn()}
+        criteria={IMAGE_CRITERIA}
+        activeFilter={imagesWithoutPerformers}
+        onApply={onApply}
+      />,
+    );
+
+    await user.click(screen.getByText("Related Galleries"));
+    expect(screen.getByLabelText("Galleries")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Find images by gallery" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Every gallery matches" })).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Text search" }));
+    expect(screen.getByRole("searchbox", { name: "Search related galleries" })).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Performer Count" }));
+    await user.click(screen.getByRole("button", { name: ">" }));
+    fireEvent.change(screen.getByLabelText("Value"), { target: { value: "0" } });
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    expect(savedFiltersList).toHaveBeenCalledWith("galleries");
+    expect(onApply).toHaveBeenCalledWith({
+      ...imagesWithoutPerformers,
+      galleryFilterCriterion: { objectFilter: { performerCountCriterion: { value: 0, modifier: "GREATER_THAN" } } },
     });
   });
 
@@ -3437,6 +3473,32 @@ describe("FilterDialog", () => {
     });
   });
 
+  it.each([
+    ["images", IMAGE_CRITERIA],
+    ["galleries", GALLERY_CRITERIA],
+  ])("offers distinct performer matching for %s", (_, criteria) => {
+    renderWithQueryClient(
+      <FilterDialog
+        open
+        onClose={vi.fn()}
+        criteria={criteria}
+        activeFilter={{
+          _filterExpression: {
+            operator: "AND",
+            children: [
+              { filter: { performerFilterCriterion: { objectFilter: { favoriteCriterion: { value: true } } } } },
+              { filter: { performerFilterCriterion: { objectFilter: { favoriteCriterion: { value: false } } } } },
+            ],
+          },
+        }}
+        onApply={vi.fn()}
+        supportsFilterExpressions
+        initialView="advanced"
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Must be different" })).toBeInTheDocument();
+  });
+
   it("does not offer distinct performer matching for unsupported lists or relationship modes", () => {
     const expression = {
       operator: "AND" as const,
@@ -3473,7 +3535,7 @@ describe("FilterDialog", () => {
         <FilterDialog
           open
           onClose={vi.fn()}
-          criteria={IMAGE_CRITERIA}
+          criteria={TEXT_CRITERIA}
           activeFilter={{
             _filterExpression: {
               operator: "AND",
@@ -6032,4 +6094,38 @@ describe("FilterDialog", () => {
       },
     });
   });
+});
+
+it("applies sanitized custom sections alongside an advanced expression", () => {
+  const onApply = vi.fn();
+  const section = {
+    id: "custom",
+    filterKey: "customFieldCriteria",
+    label: "Custom Fields",
+    defaultValue: [],
+    isActive: Array.isArray,
+    sanitize: () => ["normalized"],
+    renderEditor: () => null,
+  };
+  renderWithQueryClient(
+    <FilterDialog
+      open
+      onClose={vi.fn()}
+      criteria={VIDEO_CRITERIA}
+      customSections={[section]}
+      onApply={onApply}
+      activeFilter={{
+        customFieldCriteria: ["draft"],
+        _filterExpression: {
+          operator: "OR",
+          children: [
+            { filter: { titleCriterion: { modifier: "EQUALS", value: "a" } } },
+            { filter: { titleCriterion: { modifier: "EQUALS", value: "b" } } },
+          ],
+        },
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ customFieldCriteria: ["normalized"] }));
 });

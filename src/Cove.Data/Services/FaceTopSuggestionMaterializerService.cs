@@ -11,7 +11,7 @@ namespace Cove.Data.Services;
 /// Drains the face top-suggestion backlog off the request path. It repeatedly picks up a batch of
 /// unlinked faces whose projection is missing or has been invalidated
 /// (<c>TopSuggestionComputedAt == null</c>), recomputes them via <see cref="FaceTopSuggestionService"/>,
-/// and sleeps until <see cref="FaceTopSuggestionBacklog"/> is signalled when there is nothing to do. Invalidation triggers (link/accept/reject, reference-pack
+/// and sleeps until <see cref="FaceTopSuggestionBacklog"/> is signalled when there is nothing to do. Invalidation triggers (link/accept, rejecting a reference match, reference-pack
 /// import, new faces) simply null the stamp; this service does the heavy compute that the faces list
 /// no longer does on the request thread.
 /// </summary>

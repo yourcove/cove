@@ -45,5 +45,7 @@ export function buildSubVideoCreate(
     parentVideoId: video.id,
     clipStartSec: range.startSec,
     clipEndSec: range.endSec,
+    // Named after the segment, not by the person. What is copied from the video the server recognises itself.
+    generatedFields: ["title"],
   };
 }

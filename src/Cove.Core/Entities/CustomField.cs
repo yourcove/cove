@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Cove.Core.Enums;
 
 namespace Cove.Core.Entities;
 
@@ -131,6 +132,8 @@ public class CustomFieldValue : BaseEntity
     public decimal? NumberValue { get; set; }
     public bool? BoolValue { get; set; }
     public DateOnly? DateValue { get; set; }
+    /// <summary>How much of <see cref="DateValue"/> is known; a partial date is stored as the first day of its period.</summary>
+    public DatePrecision DatePrecision { get; set; }
     public DateTime? TimestampValue { get; set; }
     public int? IntegerValue { get; set; }
 

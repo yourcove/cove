@@ -112,7 +112,7 @@ Common paginated responses return `items`, `totalCount`, `page`, and `perPage`:
 
 Do not assume every list uses the same maximum `perPage` or sort vocabulary. Some specialized endpoints return a `hasMore` value or a resource-specific response instead of `totalCount`.
 
-Counting every match is the most expensive part of a broad search, so the video list can skip it. Pass `skipCount=true` to `GET /api/videos`, or `"skipCount": true` in the `findFilter` of `POST /api/videos/find`, when you already have the total, for example from `POST /api/videos/aggregate`. The response then reports `totalCount` as `-1` unless the request still needed a count, such as one with `perPage` set to `0`. Other lists ignore `skipCount` and always count.
+Counting every match is the most expensive part of a broad search, so the video and image lists can skip it. Pass `skipCount=true` to `GET /api/videos` or `GET /api/images`, or `"skipCount": true` in the `findFilter` of `POST /api/videos/find` or `POST /api/images/find`, when you already have the total, for example from `POST /api/videos/aggregate` or `POST /api/images/aggregate`. The response then reports `totalCount` as `-1` unless the request still needed a count, such as one with `perPage` set to `0`. An image list may still count for a page deep in the list, and reports `-1` there too. Other lists ignore `skipCount` and always count.
 
 ## Advanced filtering
 
@@ -134,6 +134,18 @@ Resources with advanced filters commonly expose `POST /api/<resource>/find`. The
 ```
 
 Criteria can include modifiers such as `equals`, `notEquals`, `greaterThan`, `includes`, `includesAll`, `between`, or null checks, but each object-filter field supports only the operations implemented for that resource. JSON enum values are camel case. Read the generated OpenAPI schema and verify the endpoint implementation before persisting a filter payload.
+
+## Save for Later
+
+The API calls Save for Later items *bookmarks*. Each bookmark belongs to the user who sends the request.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/me/bookmarks` | Lists the items the user saved for later, newest first. |
+| `POST /api/me/bookmarks` | Saves one item, or removes it when `saved` is `false`. |
+| `POST /api/me/bookmarks/batch` | Reports which of the given items are saved. It changes nothing. |
+
+To list the same items with [Cove CLI](https://github.com/yourcove/cove/tree/main/cli), run `cove-cli save-for-later list`. See [Personal state](../../../reference/personal-state/) for the permissions these requests need.
 
 ## Common errors
 

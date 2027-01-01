@@ -1,4 +1,4 @@
-import type { CriterionModifier } from "../api/types";
+import type { AffinityHostType, CriterionModifier } from "../api/types";
 import type { ReactNode } from "react";
 import type { GroupFilterHost } from "../utils/groupFilterSupport";
 
@@ -81,6 +81,8 @@ export interface CriterionDefinition<TFilterKey extends string = string> {
   aiTargetType?: "video" | "image";
   /** Permission needed to add this criterion; without it the criterion is hidden unless already active. */
   requiredPermission?: string;
+  /** Offered only to users who can save items of this type for later, unless already active. */
+  bookmarkHostType?: AffinityHostType;
   /** Adult-oriented criterion: SFW mode hides it from the criteria on offer unless it is already active. */
   hiddenInSfwMode?: boolean;
 }

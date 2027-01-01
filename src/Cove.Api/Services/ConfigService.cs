@@ -8,7 +8,7 @@ namespace Cove.Api.Services;
 /// <summary>
 /// Persists user-editable configuration to a JSON file alongside the app.
 /// The config file is loaded at startup and merged with appsettings.json,
-/// with the user config taking precedence.
+/// with the user config taking precedence, except for the ffmpeg paths (see <see cref="SavedFfmpegPaths"/>).
 /// </summary>
 public class ConfigService
 {
@@ -23,6 +23,8 @@ public class ConfigService
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
     };
     private readonly SemaphoreSlim _lock = new(1, 1);
+    // The paths last read from the file, so a save does not lose them when a hand edit left it malformed.
+    private SavedFfmpegPaths _savedFfmpegPaths = SavedFfmpegPaths.None;
 
     public ConfigService(CoveConfiguration config, ILogger<ConfigService> logger)
         : this(config, logger, Path.Combine(CoveDefaultPaths.GetDataRoot(), "cove-config.json"))
@@ -124,6 +126,7 @@ public class ConfigService
             Host = cfg.Host,
             Port = cfg.Port,
             DatabaseCacheMb = cfg.Postgres.SharedBuffersMb,
+            RequestTimeoutSeconds = cfg.RequestTimeoutSeconds,
             MaxParallelTasks = cfg.MaxParallelTasks,
             MaxConcurrentDownloads = cfg.MaxConcurrentDownloads,
             MaxDownloadHeight = cfg.MaxDownloadHeight,
@@ -164,6 +167,7 @@ public class ConfigService
             ExcludeImagePatterns = cfg.ExcludeImagePatterns,
             ExcludeGalleryPatterns = cfg.ExcludeGalleryPatterns,
             CreateGalleriesFromFolders = cfg.CreateGalleriesFromFolders,
+            UpdateVideoDetailsAfterUpgrade = cfg.UpdateVideoDetailsAfterUpgrade,
             WriteImageThumbnails = cfg.WriteImageThumbnails,
             CreateImageClipsFromVideos = cfg.CreateImageClipsFromVideos,
             GalleryCoverRegex = cfg.GalleryCoverRegex,
@@ -200,6 +204,7 @@ public class ConfigService
                         ApiKey = box.ApiKey,
                         Name = box.Name,
                         MaxRequestsPerMinute = box.MaxRequestsPerMinute,
+                        UserAgent = box.UserAgent,
                     })
                     .ToList(),
                 ScraperPreferences = cfg.Scraping.ScraperPreferences
@@ -215,6 +220,7 @@ public class ConfigService
                     CreateTags = cfg.Scraping.IdentifyDefaults.CreateTags,
                     CreatePerformers = cfg.Scraping.IdentifyDefaults.CreatePerformers,
                     CreateStudios = cfg.Scraping.IdentifyDefaults.CreateStudios,
+                    MarkOrganized = cfg.Scraping.IdentifyDefaults.MarkOrganized,
                     AutoApplyMinConfidence = Math.Clamp(cfg.Scraping.IdentifyDefaults.AutoApplyMinConfidence, 0, 100),
                     MultipleServers = IdentifyMultipleServerModes.Normalize(cfg.Scraping.IdentifyDefaults.MultipleServers),
                     AutoApplyMinFingerprintMatches = cfg.Scraping.IdentifyDefaults.AutoApplyMinFingerprintMatches,
@@ -467,7 +473,10 @@ public class ConfigService
 
     private async Task PersistCurrentConfigAsync()
     {
-        var json = JsonSerializer.Serialize(GetConfig(), _jsonOpts);
+        // The live ffmpeg paths can come from detection or startup configuration. The file keeps its own.
+        _savedFfmpegPaths = SavedFfmpegPaths.TryRead(_configPath) ?? _savedFfmpegPaths;
+        var config = GetConfig() with { FfmpegPath = _savedFfmpegPaths.Ffmpeg, FfprobePath = _savedFfmpegPaths.Ffprobe };
+        var json = JsonSerializer.Serialize(config, _jsonOpts);
         await File.WriteAllTextAsync(_configPath, json);
         _logger.LogInformation("Configuration saved to {Path}", _configPath);
     }
@@ -510,6 +519,29 @@ public class ConfigService
             throw new InvalidDataException($"Config file is not valid Cove config JSON: {path}", ex);
         }
     }
+
+    /// <summary>
+    /// Whether applying the settings would change who may use Cove without signing in, or which requests
+    /// it trusts. While authentication is off, every accepted request runs as the owner.
+    /// </summary>
+    public bool ChangesWhoIsTrusted(SecurityConfigDto next)
+    {
+        var current = _config.Auth;
+        return next.Enabled != current.Enabled
+            || next.EnforceDefaultDeny != current.EnforceDefaultDeny
+            || !SameAddresses(next.KnownProxies, current.KnownProxies)
+            || !SameAddresses(next.TrustedHosts, current.TrustedHosts);
+    }
+
+    private static bool SameAddresses(IEnumerable<string>? next, IEnumerable<string>? current)
+        => NormalizeAddresses(next).ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(NormalizeAddresses(current));
+
+    private static List<string> NormalizeAddresses(IEnumerable<string>? addresses)
+        => (addresses ?? [])
+            .Where(address => !string.IsNullOrWhiteSpace(address))
+            .Select(address => address.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
     /// <summary>
     /// Apply a config to the live CoveConfiguration without writing cove-config.json, for when the
@@ -555,6 +587,7 @@ public class ConfigService
             cfg.Host = dto.Host;
         cfg.Port = dto.Port;
         cfg.Postgres.SharedBuffersMb = Math.Clamp(dto.DatabaseCacheMb, PostgresConfig.MinSharedBuffersMb, PostgresConfig.MaxSharedBuffersMb);
+        cfg.RequestTimeoutSeconds = dto.RequestTimeoutSeconds ?? cfg.RequestTimeoutSeconds;
         cfg.MaxParallelTasks = dto.MaxParallelTasks;
         cfg.MaxConcurrentDownloads = dto.MaxConcurrentDownloads > 0 ? dto.MaxConcurrentDownloads : cfg.MaxConcurrentDownloads;
         cfg.MaxDownloadHeight = Math.Max(0, dto.MaxDownloadHeight);
@@ -569,8 +602,8 @@ public class ConfigService
             .ToList();
         cfg.DownloaderSiteCredentials = BuildDownloaderSiteCredentials(dto.DownloaderSiteCredentials ?? [], cfg.DownloaderSiteCredentials);
         cfg.CalculateMd5 = dto.CalculateMd5;
-        cfg.FfmpegPath = string.IsNullOrWhiteSpace(dto.FfmpegPath) ? null : dto.FfmpegPath;
-        cfg.FfprobePath = string.IsNullOrWhiteSpace(dto.FfprobePath) ? null : dto.FfprobePath;
+        // FfmpegPath and FfprobePath are not applied: they choose which program Cove runs, so they are
+        // settled at startup (see SavedFfmpegPaths) and no API caller can change them.
         cfg.MaxStreamingTranscodeSize = dto.MaxStreamingTranscodeSize;
         // Unified hardware acceleration. Use the new field when present; otherwise migrate the legacy
         // EnableFfmpegHwAccel + TranscodeHardwareAcceleration pair from an older saved config.
@@ -600,6 +633,7 @@ public class ConfigService
         cfg.ExcludeImagePatterns = dto.ExcludeImagePatterns;
         cfg.ExcludeGalleryPatterns = dto.ExcludeGalleryPatterns;
         cfg.CreateGalleriesFromFolders = dto.CreateGalleriesFromFolders;
+        cfg.UpdateVideoDetailsAfterUpgrade = dto.UpdateVideoDetailsAfterUpgrade ?? cfg.UpdateVideoDetailsAfterUpgrade;
         cfg.WriteImageThumbnails = dto.WriteImageThumbnails;
         cfg.CreateImageClipsFromVideos = dto.CreateImageClipsFromVideos;
         cfg.GalleryCoverRegex = string.IsNullOrWhiteSpace(dto.GalleryCoverRegex) ? cfg.GalleryCoverRegex : dto.GalleryCoverRegex.Trim();
@@ -622,16 +656,8 @@ public class ConfigService
         cfg.Auth.Username = string.IsNullOrWhiteSpace(dto.Security.Username) ? null : dto.Security.Username.Trim();
         cfg.Auth.AllowAnonymousShareLinks = dto.Security.AllowAnonymousShareLinks;
         cfg.Auth.EnforceDefaultDeny = dto.Security.EnforceDefaultDeny;
-        cfg.Auth.KnownProxies = (dto.Security.KnownProxies ?? [])
-            .Where(proxy => !string.IsNullOrWhiteSpace(proxy))
-            .Select(proxy => proxy.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        cfg.Auth.TrustedHosts = (dto.Security.TrustedHosts ?? [])
-            .Where(host => !string.IsNullOrWhiteSpace(host))
-            .Select(host => host.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        cfg.Auth.KnownProxies = NormalizeAddresses(dto.Security.KnownProxies);
+        cfg.Auth.TrustedHosts = NormalizeAddresses(dto.Security.TrustedHosts);
         if (!string.IsNullOrWhiteSpace(dto.Security.NewPassword))
             cfg.Auth.HashedPassword = BCrypt.Net.BCrypt.HashPassword(dto.Security.NewPassword);
 
@@ -648,6 +674,7 @@ public class ConfigService
                 ApiKey = box.ApiKey?.Trim() ?? string.Empty,
                 Name = box.Name?.Trim() ?? string.Empty,
                 MaxRequestsPerMinute = box.MaxRequestsPerMinute > 0 ? box.MaxRequestsPerMinute : 240,
+                UserAgent = box.UserAgent?.Trim() ?? string.Empty,
             })
             .DistinctBy(box => box.Endpoint, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -666,6 +693,7 @@ public class ConfigService
             CreateTags = dto.Scraping.IdentifyDefaults.CreateTags,
             CreatePerformers = dto.Scraping.IdentifyDefaults.CreatePerformers,
             CreateStudios = dto.Scraping.IdentifyDefaults.CreateStudios,
+            MarkOrganized = dto.Scraping.IdentifyDefaults.MarkOrganized,
             AutoApplyMinConfidence = Math.Clamp(dto.Scraping.IdentifyDefaults.AutoApplyMinConfidence, 0, 100),
             MultipleServers = IdentifyMultipleServerModes.Normalize(dto.Scraping.IdentifyDefaults.MultipleServers),
             AutoApplyMinFingerprintMatches = dto.Scraping.IdentifyDefaults.AutoApplyMinFingerprintMatches,

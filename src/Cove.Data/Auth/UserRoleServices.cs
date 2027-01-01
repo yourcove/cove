@@ -24,9 +24,11 @@ public sealed class UserService : IUserService
     private readonly CoveContext _db;
     private readonly IAuditService _audit;
     private readonly ILogger<UserService> _log;
+    private readonly PasswordResetGuard _resetGuard;
 
-    public UserService(CoveContext db, IAuditService audit, ILogger<UserService> log)
+    public UserService(CoveContext db, IAuditService audit, ILogger<UserService> log, PasswordResetGuard? resetGuard = null)
     {
+        _resetGuard = resetGuard ?? new PasswordResetGuard(db, new PermissionRegistry());
         _db = db;
         _audit = audit;
         _log = log;
@@ -38,6 +40,14 @@ public sealed class UserService : IUserService
     /// </summary>
     public static bool IsLockedOut(User user, DateTime utcNow)
         => user.IsLocked && (user.LockedUntil == null || user.LockedUntil > utcNow);
+
+    /// <summary>
+    /// Whether the lock also refuses access that does not use the password: sessions, API tokens and
+    /// linked external sign-in. The failed-login lockout does not, because anyone who knows a username
+    /// can cause it. Only a lock without an end time does.
+    /// </summary>
+    public static bool IsLockedIndefinitely(User user)
+        => user.IsLocked && user.LockedUntil == null;
 
     /// <summary>The negation of <see cref="IsLockedOut"/> as a query predicate that translates to SQL.</summary>
     public static Expression<Func<User, bool>> IsNotLockedOut(DateTime utcNow)
@@ -86,6 +96,10 @@ public sealed class UserService : IUserService
         var exists = await _db.Users.AnyAsync(u => u.Username.ToLower() == req.Username.ToLower(), ct);
         if (exists) throw new InvalidOperationException("Username already in use.");
 
+        var roleNames = DistinctRoleNames(req.Roles ?? []);
+        var roles = await LoadRolesAsync(roleNames, ct);
+
+        var now = DateTime.UtcNow;
         var user = new User
         {
             Username = req.Username,
@@ -95,14 +109,26 @@ public sealed class UserService : IUserService
             PasswordAlgo = PasswordHasher.Algorithm,
             IsActive = true,
             MustChangePassword = req.MustChangePassword,
-            CreatedAt = DateTime.UtcNow,
-            UpdatedAt = DateTime.UtcNow,
+            CreatedAt = now,
+            UpdatedAt = now,
         };
+        foreach (var role in roles)
+            user.Roles.Add(new UserRoleAssignment
+            {
+                RoleId = role.Id,
+                GrantedAt = now,
+                GrantedByUserId = actor?.UserId,
+            });
+        // One save for the user and its roles, so that a failure leaves neither behind.
         _db.Users.Add(user);
         await _db.SaveChangesAsync(ct);
 
-        if (req.Roles is { Count: > 0 })
-            await SetRolesAsync(user.Id, req.Roles, actor, ct);
+        if (roles.Count > 0)
+        {
+            OwnerAccounts.Invalidate();
+            await _audit.LogAsync(AuditActions.RoleGrant, AuditOutcomes.Success, actor,
+                "user", user.Id.ToString(), new { roles = roleNames }, ct);
+        }
 
         await _audit.LogAsync(AuditActions.UserCreate, AuditOutcomes.Success, actor,
             "user", user.Id.ToString(), new { user.Username }, ct);
@@ -325,6 +351,7 @@ public sealed class UserService : IUserService
         var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == id, ct)
             ?? throw new KeyNotFoundException("User not found.");
         if (user.IsSystem) throw new InvalidOperationException("Cannot delete the Owner account.");
+        await OwnerAccounts.RequireAnotherClaimedOwnerAsync(_db, id, ct);
         _db.Users.Remove(user);
         await _db.SaveChangesAsync(ct);
         OwnerAccounts.Invalidate();
@@ -402,8 +429,7 @@ public sealed class UserService : IUserService
         }
 
         var roles = NormalizeRoles(req.Roles);
-        if (roles.Count > 0)
-            await LoadRolesAsync(roles, ct);
+        await LoadRolesAsync(roles, ct);
 
         var (plain, hash) = TokenService.NewOpaqueToken();
         var expires = DateTime.UtcNow.Add(InviteTokenTtl);
@@ -504,7 +530,7 @@ public sealed class UserService : IUserService
         if (exists) throw new InviteTokenException("Username already in use.");
 
         var roles = DeserializeRoles(row.RolesJson);
-        var roleRows = roles.Count > 0 ? await LoadRolesAsync(roles, ct) : new List<Role>();
+        var roleRows = await LoadRolesAsync(roles, ct);
         var now = DateTime.UtcNow;
         var user = new User
         {
@@ -577,13 +603,19 @@ public sealed class UserService : IUserService
         }
     }
 
+    private static List<string> DistinctRoleNames(IEnumerable<string> roleNames)
+        => roleNames.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
     private async Task<List<Role>> LoadRolesAsync(IReadOnlyList<string> roleNames, CancellationToken ct)
     {
+        if (roleNames.Count == 0)
+            return [];
+
         var roles = await _db.Roles.Where(role => roleNames.Contains(role.Name)).ToListAsync(ct);
         if (roles.Count != roleNames.Count)
         {
-            var missing = roleNames.Except(roles.Select(role => role.Name), StringComparer.OrdinalIgnoreCase);
-            throw new InvalidOperationException($"Unknown role(s): {string.Join(", ", missing)}");
+            throw new UnknownRoleException(
+                roleNames.Except(roles.Select(role => role.Name), StringComparer.OrdinalIgnoreCase));
         }
 
         return roles;
@@ -633,13 +665,10 @@ public sealed class UserService : IUserService
 
     public async Task SetRolesAsync(int userId, IEnumerable<string> roleNames, CovePrincipal? actor, CancellationToken ct = default)
     {
-        var nameList = roleNames.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        var roles = await _db.Roles.Where(r => nameList.Contains(r.Name)).ToListAsync(ct);
-        if (roles.Count != nameList.Count)
-        {
-            var missing = nameList.Except(roles.Select(r => r.Name), StringComparer.OrdinalIgnoreCase);
-            throw new InvalidOperationException($"Unknown role(s): {string.Join(", ", missing)}");
-        }
+        var nameList = DistinctRoleNames(roleNames);
+        var roles = await LoadRolesAsync(nameList, ct);
+        if (!roles.Any(role => role.Name == BuiltinRoles.Owner))
+            await OwnerAccounts.RequireAnotherClaimedOwnerAsync(_db, userId, ct);
 
         await _db.UserRoleAssignments.Where(r => r.UserId == userId).ExecuteDeleteAsync(ct);
         foreach (var r in roles)
@@ -683,6 +712,14 @@ public sealed class UserService : IUserService
             .SetProperty(u => u.LockedUntil, (DateTime?)null), ct);
     }
 
+    public async Task RecordExternalLoginAsync(int userId, string? ip, CancellationToken ct = default)
+    {
+        var now = DateTime.UtcNow;
+        await _db.Users.Where(u => u.Id == userId).ExecuteUpdateAsync(s => s
+            .SetProperty(u => u.LastLoginAt, now)
+            .SetProperty(u => u.LastLoginIp, ip is null ? null : (ip.Length > 64 ? ip[..64] : ip)), ct);
+    }
+
     public async Task RecordLoginFailureAsync(int userId, CancellationToken ct = default)
     {
         var now = DateTime.UtcNow;
@@ -722,7 +759,10 @@ public sealed class UserService : IUserService
         !string.IsNullOrWhiteSpace(u.PasswordHash),
         u.LastLoginAt, u.LastLoginIp, u.CreatedAt,
         u.Roles.Select(r => r.Role!.Name).ToList(),
-        ParseUiPreferences(u.UiPreferencesJson, _log));
+        ParseUiPreferences(u.UiPreferencesJson, _log))
+    {
+        IsLockedIndefinitely = IsLockedIndefinitely(u),
+    };
 
     private async Task<UserInviteToken?> FindLiveTokenAsync(string rawToken, string purpose, CancellationToken ct)
     {
@@ -733,6 +773,17 @@ public sealed class UserService : IUserService
         var row = await _db.UserInviteTokens.FirstOrDefaultAsync(token => token.TokenHash == hash && token.Purpose == purpose, ct);
         if (row is null || row.ConsumedAt is not null || row.ExpiresAt <= DateTime.UtcNow)
             return null;
+
+        // Without this, a link made for a user with few permissions could be kept until they get more.
+        if (purpose == InvitePurpose
+            && row.UserId is { } userId
+            && !await _resetGuard.CreatorMayStillResetAsync(userId, row.CreatedByUserId, ct))
+        {
+            _log.LogWarning(
+                "Refused a password link for user {UserId}: its creator {CreatorId} no longer holds every permission of that user",
+                userId, row.CreatedByUserId);
+            return null;
+        }
 
         return row;
     }
@@ -1122,6 +1173,8 @@ public sealed class RoleService : IRoleService
         var exists = await _db.Roles.AnyAsync(r => r.Name.ToLower() == req.Name.ToLower(), ct);
         if (exists) throw new InvalidOperationException("Role name already in use.");
         ValidatePermissions(req.Permissions);
+        if (req.Permissions.Contains(Permissions.All))
+            throw new SuperuserRoleException();
 
         var role = new Role
         {
@@ -1160,6 +1213,16 @@ public sealed class RoleService : IRoleService
                 // Owner role: must always include "*"
                 if (!permissions.Contains("*"))
                     throw new InvalidOperationException("Cannot remove '*' from the Owner role.");
+            }
+            else if (role.IsBuiltin && !permissions.Any())
+            {
+                throw new EmptyBuiltinRoleException();
+            }
+            // A role that got '*' before this was refused may keep it.
+            else if (permissions.Contains(Permissions.All)
+                && !await _db.RolePermissions.AnyAsync(p => p.RoleId == id && p.PermissionKey == Permissions.All, ct))
+            {
+                throw new SuperuserRoleException();
             }
             await SetPermissionsAsync(id, permissions, actor, ct);
         }

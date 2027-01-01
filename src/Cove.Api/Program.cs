@@ -91,6 +91,18 @@ static int? ReadSavedDatabaseCacheMb(string configPath)
     }
 }
 
+static void ApplySavedFfmpegPaths(CoveConfiguration config, string configPath)
+{
+    try
+    {
+        SavedFfmpegPaths.TryRead(configPath)?.ApplyAtStartup(config);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        // The settings file is loaded and reported in full after startup; ffmpeg is detected instead.
+    }
+}
+
 static string GenerateJwtSecret()
     => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
@@ -328,6 +340,8 @@ try
         .Select(CoveDefaultPaths.ResolveDataPath)
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToList();
+    if (!isTestHarness)
+        ApplySavedFfmpegPaths(coveCfgInstance, Path.Combine(CoveDefaultPaths.GetDataRoot(), "cove-config.json"));
     builder.Services.AddSingleton(coveCfgInstance);
     builder.Services.AddSingleton<IFileManagerLauncher, FileManagerLauncher>();
 
@@ -422,6 +436,7 @@ try
     builder.Services.AddScoped<IVideoFileMaintenanceService, VideoFileMaintenanceService>();
     builder.Services.AddScoped<VideoTimelineDependencyService>();
     builder.Services.AddSingleton<ITranscodeService, TranscodeService>();
+    builder.Services.AddSingleton<SubtitleTrackService>();
     builder.Services.AddScoped<StashMigrationService>();
     builder.Services.AddScoped<ITagProvenanceService, TagProvenanceService>();
     builder.Services.AddScoped<ImageDeletionService>();
@@ -444,6 +459,7 @@ try
     builder.Services.AddSingleton<IHealthFix, IgnoreFix>();
     builder.Services.AddSingleton<IHealthFix, RelinkFileFix>();
     builder.Services.AddSingleton<IHealthFix, RemoveRecordFix>();
+    builder.Services.AddSingleton<IHealthFix, ConfirmFolderRemovedFix>();
     builder.Services.AddSingleton<IHealthFix, ReprobeFix>();
     builder.Services.AddSingleton<IHealthFix, RegenerateAssetsFix>();
     builder.Services.AddSingleton<IHealthFix, RescanLibraryFix>();
@@ -454,6 +470,7 @@ try
     builder.Services.AddScoped<FileHealthIssueRecorder>();
     builder.Services.AddSingleton<VideoAlignmentExtractor>();
     builder.Services.AddSingleton<VideoTimelineConfirmation>();
+    builder.Services.AddSingleton<FaceReviewPreviewCache>();
     builder.Services.AddScoped<IFieldProvenanceService, FieldProvenanceService>();
     builder.Services.AddScoped<IFieldProvenanceBatchRecorder, FieldProvenanceService>();
     builder.Services.AddScoped<TagApplicationService>();
@@ -642,7 +659,7 @@ try
     });
     builder.Services.AddSingleton<Cove.Api.Http.OpenApiDocumentCache>();
 
-    // Response compression â€” reduces 22KB video lists to ~2KB
+    // Response compression — reduces 22KB video lists to ~2KB
     builder.Services.AddResponseCompression(options =>
     {
         options.EnableForHttps = true;
@@ -676,16 +693,13 @@ try
     {
         options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
 
-        // Tight: /api/auth/login + /api/auth/refresh — 10 requests / 15s sliding window per IP+username.
-        options.AddPolicy("auth-strict", httpContext =>
+        // Tight: 10 requests / 15s sliding window per client address. The username is deliberately not
+        // part of the key: one address could then try any number of usernames. Guesses at one account
+        // from many addresses are stopped by the account lockout instead.
+        System.Threading.RateLimiting.RateLimitPartition<string> LimitAuthByClientAddress(HttpContext httpContext)
         {
-            var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-            var key = ip;
-            // Best-effort: combine with submitted username so two users behind a NAT don't lock each other.
-            if (httpContext.Request.HasJsonContentType() && httpContext.Request.ContentLength is > 0 and < 4096)
-            {
-                // body cannot be read here without buffering; key on IP only.
-            }
+            var authConfig = httpContext.RequestServices.GetRequiredService<CoveConfiguration>().Auth;
+            var key = Cove.Api.Middleware.AuthDisabledRequestGuard.GetRateLimitAddress(httpContext, authConfig)?.ToString() ?? "unknown";
             return System.Threading.RateLimiting.RateLimitPartition.GetSlidingWindowLimiter(key, _ =>
                 new System.Threading.RateLimiting.SlidingWindowRateLimiterOptions
                 {
@@ -695,7 +709,12 @@ try
                     QueueProcessingOrder = System.Threading.RateLimiting.QueueProcessingOrder.OldestFirst,
                     QueueLimit = 0,
                 });
-        });
+        }
+
+        options.AddPolicy("auth-strict", LimitAuthByClientAddress);
+        // Each policy counts separately, so sign-in attempts cannot use up the session refreshes of
+        // other users who share the address.
+        options.AddPolicy("auth-refresh", LimitAuthByClientAddress);
 
         options.AddPolicy("interactions", httpContext =>
         {
@@ -758,7 +777,7 @@ try
     }
 
     // Middleware pipeline
-    // UseSerilogRequestLogging removed â€” adds 3-5ms per request overhead
+    // UseSerilogRequestLogging removed — adds 3-5ms per request overhead
     app.UseMiddleware<Cove.Api.Middleware.OperationLogContextMiddleware>();
     app.UseMiddleware<Cove.Api.Middleware.CompoundSortValidationMiddleware>();
     app.UseMiddleware<Cove.Api.Middleware.DatabaseUnavailableMiddleware>();

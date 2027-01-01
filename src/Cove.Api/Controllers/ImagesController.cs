@@ -36,6 +36,7 @@ public class ImagesController(IImageRepository imageRepo, Data.CoveContext db, I
         [FromQuery] bool? organized = null, [FromQuery] int? studioId = null,
         [FromQuery] string? tagIds = null, [FromQuery] string? performerIds = null,
         [FromQuery] int? galleryId = null, [FromQuery] string? ids = null,
+        [FromQuery] bool skipCount = false,
         CancellationToken ct = default)
     {
         var filter = new ImageFilter
@@ -53,6 +54,7 @@ public class ImagesController(IImageRepository imageRepo, Data.CoveContext db, I
             Direction = primarySort?.Direction ?? (direction == "desc" ? SortDirection.Desc : SortDirection.Asc),
             Sorts = sortClauses.Count > 0 ? sortClauses : null,
             Seed = seed,
+            SkipCount = skipCount,
         };
 
         var (items, totalCount) = await imageRepo.FindAsync(filter, findFilter, ct);
@@ -63,9 +65,11 @@ public class ImagesController(IImageRepository imageRepo, Data.CoveContext db, I
     [HttpPost("find")]
     public async Task<ActionResult<PaginatedResponse<ImageDto>>> FindPost([FromBody] FilteredQueryRequest<ImageFilter> req, CancellationToken ct)
     {
+        if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
+            return BadRequest(new { message = expressionError });
         var findFilter = req.FindFilter ?? new FindFilter();
         var filter = req.ObjectFilter ?? new ImageFilter();
-        var (items, totalCount) = await imageRepo.FindAsync(filter, findFilter, ct);
+        var (items, totalCount) = await imageRepo.FindAsync(filter, findFilter, ct, req.FilterExpression);
         var dtos = await MapListToDtos(items, ct);
         return Ok(new PaginatedResponse<ImageDto>(dtos, totalCount, findFilter.Page, findFilter.PerPage));
     }
@@ -78,17 +82,21 @@ public class ImagesController(IImageRepository imageRepo, Data.CoveContext db, I
     [HttpPost("find-ids")]
     public async Task<ActionResult<ImageIdsDto>> FindIds([FromBody] FilteredQueryRequest<ImageFilter> req, CancellationToken ct)
     {
+        if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
+            return BadRequest(new { message = expressionError });
         var filter = req.ObjectFilter ?? new ImageFilter();
         var findFilter = req.FindFilter ?? new FindFilter();
-        return Ok(new ImageIdsDto(await imageRepo.FindIdsAsync(filter, findFilter, ct)));
+        return Ok(new ImageIdsDto(await imageRepo.FindIdsAsync(filter, findFilter, ct, req.FilterExpression)));
     }
 
     [HttpPost("aggregate")]
     public async Task<ActionResult<ImageAggregate>> Aggregate([FromBody] FilteredQueryRequest<ImageFilter> req, CancellationToken ct)
     {
+        if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
+            return BadRequest(new { message = expressionError });
         var filter = req.ObjectFilter ?? new ImageFilter();
         if (req.Ids is { Count: > 0 }) filter.Ids = req.Ids;
-        return Ok(await imageRepo.AggregateAsync(filter, req.FindFilter, ct));
+        return Ok(await imageRepo.AggregateAsync(filter, req.FindFilter, ct, req.FilterExpression));
     }
 
     [HttpGet("{id:int}")]
@@ -494,6 +502,11 @@ public class ImagesController(IImageRepository imageRepo, Data.CoveContext db, I
     [RequiresEntityAccess(EntityKinds.Group, Permissions.GroupsRead, RouteValueName = null, ActionArgumentName = "dto", PropertyName = "GroupIds.GroupId", DeniedBehavior = EntityAccessDeniedBehavior.Forbidden)]
     public async Task<IActionResult> BulkUpdate([FromBody] BulkImageUpdateDto dto, CancellationToken ct)
     {
+        // Save for Later belongs to the current user. Refuse it before anything else in the request is written.
+        var bookmarkUserId = 0;
+        if (dto.SaveForLater.HasValue && !BulkBookmarks.TryGetUserId(principalAccessor?.Current, AffinityHostType.Image, out bookmarkUserId))
+            return Forbid();
+
         var images = await db.Images
             .Include(i => i.ImageTags)
             .Include(i => i.ImagePerformers)
@@ -554,6 +567,8 @@ public class ImagesController(IImageRepository imageRepo, Data.CoveContext db, I
             foreach (var image in images)
                 await engagementService.SetFavoriteAsync(AffinityHostType.Image, image.Id, dto.Favorite.Value, ct);
         }
+        if (dto.SaveForLater is bool saveForLater)
+            await BulkBookmarks.SetAsync(db, bookmarkUserId, AffinityHostType.Image, images.Select(item => item.Id), saveForLater, ct);
         return Ok(new BulkUpdateResult(images.Select(image => image.Id).ToList()));
     }
 

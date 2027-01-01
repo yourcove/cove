@@ -1,7 +1,8 @@
+import { FilterMatchCount } from "./FilterMatchCount";
 import { useState, useMemo, useCallback, useEffect, useEffectEvent, useId, useRef } from "react";
 import { X, Search, Pin, PinOff, Plus, ArrowLeft, Workflow, ChevronDown, ChevronUp } from "lucide-react";
 import type { RelatedFilterCriterion, FilterExpression } from "../api/types";
-import { RelatedEntityIcon, relatedEntityNoun } from "./relatedEntityDisplay";
+import { RelatedEntityIcon, relatedEntityNoun, relatedEntityPluralNoun } from "./relatedEntityDisplay";
 import {
   ActiveObjectFilterChips,
   getFilterChipTargetKey,
@@ -12,6 +13,7 @@ import {
 import { pushOverlay } from "../utils/overlayState";
 import { useOptionalAuth } from "../auth/optionalAuth";
 import { useSfwMode } from "../state/AppConfigContext";
+import { useCanBookmarkHostType } from "../state/bookmarkStates";
 import {
   FILTER_EXPRESSION_STATE_KEY,
   countFilterExpressionConditions,
@@ -90,6 +92,8 @@ interface FilterDialogProps {
   initialExpressionPath?: number[];
   subjectLabel?: string;
   openAtRoot?: boolean;
+  previewContext?: unknown;
+  validateDraft?: (draft: Record<string, unknown>) => string | undefined;
   previewCount?: (draft: Record<string, unknown>, signal: AbortSignal) => Promise<number | null>;
 }
 
@@ -122,6 +126,8 @@ export function FilterDialog({
   subjectLabel = "items",
   openAtRoot = false,
   previewCount,
+  previewContext,
+  validateDraft,
 }: FilterDialogProps) {
   const supportsExpressions = supportsFilterExpressions;
   const [editFilter, setEditFilter] = useState<Record<string, unknown>>({ ...activeFilter });
@@ -142,6 +148,7 @@ export function FilterDialog({
   const backdropPointerDownRef = useRef(false);
   const [search, setSearch] = useState("");
   const auth = useOptionalAuth();
+  const canBookmarkHostType = useCanBookmarkHostType();
   const sfwMode = useSfwMode();
   const [expandedCriterion, setExpandedCriterion] = useState<string | null>(null);
   const [relatedWorkspaceSelection, setRelatedWorkspaceSelection] = useState<{
@@ -221,6 +228,7 @@ export function FilterDialog({
         .filter(
           (criterion) =>
             ((!criterion.requiredPermission || !auth || auth.hasPermission(criterion.requiredPermission)) &&
+              (!criterion.bookmarkHostType || canBookmarkHostType(criterion.bookmarkHostType)) &&
               !(sfwMode && criterion.hiddenInSfwMode)) ||
             isCriterionValueValid(getCriterionFilterValue(editFilter, criterion), criterion) ||
             expressionHasActiveCriterion(
@@ -236,7 +244,7 @@ export function FilterDialog({
           return a.label.localeCompare(b.label);
         })
     );
-  }, [auth, conditionDraft, criteria, editFilter, search, sfwMode]);
+  }, [auth, canBookmarkHostType, conditionDraft, criteria, editFilter, search, sfwMode]);
 
   const activeCriterionCount = useMemo(() => {
     const criteriaCount = criteria.filter((criterion) =>
@@ -368,7 +376,8 @@ export function FilterDialog({
       ? selectedItem.criterion
       : undefined;
   const relatedWorkspaceNoun = relatedEntityNoun(relatedWorkspaceCriterion?.entityType) ?? "video";
-  const relatedWorkspaceTitle = `${relatedWorkspaceNoun.charAt(0).toUpperCase()}${relatedWorkspaceNoun.slice(1)}s`;
+  const relatedWorkspacePlural = relatedEntityPluralNoun(relatedWorkspaceCriterion?.entityType) ?? "videos";
+  const relatedWorkspaceTitle = `${relatedWorkspacePlural.charAt(0).toUpperCase()}${relatedWorkspacePlural.slice(1)}`;
   const relatedExpressionInstances = useMemo(
     () =>
       relatedWorkspaceCriterion
@@ -1046,15 +1055,19 @@ export function FilterDialog({
     const mergedExpression = expressionDraft
       ? sanitizeFilterExpression(toEditableFilterExpression(expressionDraft, criteria), criteria)
       : undefined;
-    return hasExpression
-      ? {
-          ...expressionPassthroughFilter(draft, criteria),
-          ...(mergedExpression ? { [FILTER_EXPRESSION_STATE_KEY]: mergedExpression } : {}),
-        }
-      : activeEditFilter;
+    if (!hasExpression) return activeEditFilter;
+    const result = expressionPassthroughFilter(draft, criteria);
+    for (const { filterKey } of customSections ?? []) {
+      if (Object.hasOwn(activeEditFilter, filterKey)) result[filterKey] = activeEditFilter[filterKey];
+      else delete result[filterKey];
+    }
+    if (mergedExpression) result[FILTER_EXPRESSION_STATE_KEY] = mergedExpression;
+    return result;
   };
   const handleApply = () => {
-    onApply(appliedFilter(editFilter));
+    const result = appliedFilter(editFilter);
+    if (validateDraft?.(result)) return;
+    onApply(result);
     onClose();
   };
 
@@ -1519,10 +1532,11 @@ export function FilterDialog({
 
   if (!open) return null;
   const previewDraft =
-    previewCount && (!conditionDraft || conditionCanSave)
+    (previewCount || validateDraft) && (!conditionDraft || conditionCanSave)
       ? appliedFilter(conditionDraft ? withCondition(editFilter, conditionDraft) : editFilter)
       : null;
 
+  const draftError = previewDraft ? validateDraft?.(previewDraft) : undefined;
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 md:p-4"
@@ -2345,9 +2359,14 @@ export function FilterDialog({
             <span />
           )}
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {previewCount && previewDraft && (
+            {draftError && (
+              <span role="alert" className="text-xs text-red-400">
+                {draftError}
+              </span>
+            )}
+            {!draftError && previewCount && previewDraft && (
               <FilterMatchCount
-                key={JSON.stringify([subjectLabel, previewDraft])}
+                key={JSON.stringify([subjectLabel, previewContext, previewDraft])}
                 count={previewCount}
                 draft={previewDraft}
               />
@@ -2404,6 +2423,7 @@ export function FilterDialog({
                 ) : (
                   <button
                     type="button"
+                    disabled={!!draftError}
                     onClick={handleApply}
                     aria-keyshortcuts="Control+Enter Meta+Enter"
                     className="min-h-11 rounded-lg bg-accent px-5 text-sm font-semibold text-white hover:bg-accent-hover"
@@ -2417,37 +2437,5 @@ export function FilterDialog({
         </div>
       </div>
     </div>
-  );
-}
-
-function FilterMatchCount({
-  count,
-  draft,
-}: {
-  count: NonNullable<FilterDialogProps["previewCount"]>;
-  draft: Record<string, unknown>;
-}) {
-  const [label, setLabel] = useState("Counting…");
-  const load = useEffectEvent(async (signal: AbortSignal) => {
-    try {
-      const total = await count(draft, signal);
-      if (!signal.aborted)
-        setLabel(total === null ? "" : total.toLocaleString() + (total === 1 ? " match" : " matches"));
-    } catch {
-      if (!signal.aborted) setLabel("Count unavailable");
-    }
-  });
-  useEffect(() => {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => void load(controller.signal), 500);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, []);
-  return (
-    <span role="status" className="text-xs tabular-nums text-secondary">
-      {label}
-    </span>
   );
 }

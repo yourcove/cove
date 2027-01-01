@@ -1,3 +1,4 @@
+import { resultListProps } from "../keyboard/resultNavigation";
 import type { CSSProperties, ReactNode } from "react";
 
 interface EntityCardGridProps {
@@ -15,6 +16,7 @@ export function EntityCardGrid({
 }: EntityCardGridProps) {
   return (
     <div
+      {...resultListProps}
       className={["entity-card-grid", "grid", gapClassName, className].filter(Boolean).join(" ")}
       // min(…, 100%) lets a card narrower than its minimum fill a container that is narrower still (a
       // phone at a large card size); a bare minimum would push the column past the screen edge.

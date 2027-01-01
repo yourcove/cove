@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MediaDetailLayout } from "../components/MediaDetailLayout/MediaDetailLayout";
@@ -137,6 +138,8 @@ describe("MediaDetailLayout", () => {
     const tablist = screen.getByRole("tablist", { name: /detail tabs/i });
 
     expect(tablist.closest(".media-detail-layout-tabs-row")).not.toBeNull();
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Details" }), { key: "End" });
+    expect(screen.getByRole("tab", { name: "Segments" })).toHaveFocus();
     expect(screen.queryByTestId("media-detail-layout-sidebar-toggle")).not.toBeInTheDocument();
     expect(screen.getByText("Body content")).toBeInTheDocument();
   });
@@ -199,6 +202,36 @@ describe("MediaDetailLayout", () => {
     expect(segmentsTab).toHaveFocus();
   });
 
+  it("moves the Edit shortcut into the form without stealing arrow focus from the tabs", () => {
+    function Editor() {
+      const [active, setActive] = useState("details");
+      return (
+        <MediaDetailLayout
+          title="Example"
+          activeTab={active}
+          onTabChange={setActive}
+          tabs={[
+            { key: "details", label: "Details" },
+            { key: "edit", label: "Edit" },
+          ]}
+          keyboardShortcuts={[{ id: "detail.edit", key: "e", description: "Edit", handler: () => setActive("edit") }]}
+        >
+          <MediaDetailLayout.Content>{active === "edit" && <input aria-label="Title" />}</MediaDetailLayout.Content>
+        </MediaDetailLayout>
+      );
+    }
+    render(<Editor />);
+    fireEvent.keyDown(window, { key: "e" });
+    expect(screen.getByRole("textbox")).toHaveFocus();
+    screen.getByRole("textbox").blur();
+    fireEvent.keyDown(window, { key: "e" });
+    expect(screen.getByRole("textbox")).toHaveFocus();
+    const tab = screen.getByRole("tab", { name: "Edit" });
+    tab.focus();
+    fireEvent.keyDown(tab, { key: "ArrowLeft" });
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Details" }), { key: "ArrowRight" });
+    expect(tab).toHaveFocus();
+  });
   it("fires keyboard shortcut handlers", () => {
     const onShortcut = vi.fn();
 

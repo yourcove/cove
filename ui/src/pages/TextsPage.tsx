@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { system, texts } from "../api/client";
-import type { DownloaderMatch, TextCreate, TextDocument, TextFilterCriteria } from "../api/types";
+import type { DownloaderMatch, FindFilter, TextCreate, TextDocument, TextFilterCriteria } from "../api/types";
 import { CreateModalActions, EditModal, Field, TextArea, TextInput } from "../components/EditModal";
 import { ListPage, type DisplayMode } from "../components/ListPage";
 import { CustomFieldsEditor } from "../components/shared";
@@ -9,6 +9,7 @@ import { IsoDateInput } from "../components/IsoDateInput";
 import { TextTile } from "../components/EntityCards";
 import { useAuth } from "../auth/AuthContext";
 import { canWriteEntity } from "../auth/visibility";
+import { useTextQueueNavigation } from "../hooks/useTextQueueNavigation";
 import { useListUrlState } from "../hooks/useListUrlState";
 import { useInfiniteListData } from "../hooks/useInfiniteListData";
 import { useMultiSelect } from "../hooks/useMultiSelect";
@@ -67,19 +68,31 @@ export function TextsPage({ onNavigate }: Props) {
   const [selectAllMatchingPending, setSelectAllMatchingPending] = useState(false);
 
   const hasObjectFilter = Object.keys(objectFilter).length > 0;
+  const queryPage = useCallback(
+    (nextFilter: FindFilter) =>
+      hasObjectFilter
+        ? texts.findFiltered({ findFilter: nextFilter, objectFilter: objectFilter as TextFilterCriteria })
+        : texts.find(nextFilter),
+    [hasObjectFilter, objectFilter],
+  );
   const listData = useInfiniteListData<TextDocument>({
     queryKey: ["texts", filter, objectFilter],
     filter,
     chunkSize: defaultState.filter.perPage ?? 40,
-    queryPage: (nextFilter) =>
-      hasObjectFilter
-        ? texts.findFiltered({ findFilter: nextFilter, objectFilter: objectFilter as TextFilterCriteria })
-        : texts.find(nextFilter),
+    queryPage,
   });
 
   const items = listData.items;
   const totalCount = listData.totalCount;
   const isLoading = listData.isLoading;
+  const { openText, navigateFromList } = useTextQueueNavigation({
+    items,
+    filter,
+    totalCount,
+    infinitePageSize: listData.infinitePageSize,
+    queryPage,
+    onNavigate,
+  });
   const selectionResetKey = useMemo(
     () => JSON.stringify({ filter: listData.infiniteFilterKey, objectFilter }),
     [listData.infiniteFilterKey, objectFilter],
@@ -172,6 +185,7 @@ export function TextsPage({ onNavigate }: Props) {
             onDone={selectNone}
             textItems={items}
             downloadItems={items}
+            onNavigate={onNavigate}
           />
         }
       >
@@ -190,6 +204,7 @@ export function TextsPage({ onNavigate }: Props) {
             getTitle={getTextDisplayTitle}
             getImageUrl={(text) => text.imagePath ?? undefined}
             getRoute={(text) => ({ page: "text", id: text.id })}
+            onNavigate={navigateFromList}
             queryKey="texts"
           />
         ) : displayMode === "list" ? (
@@ -200,7 +215,7 @@ export function TextsPage({ onNavigate }: Props) {
             selectedIds={selectedIds}
             selecting={selecting}
             onToggle={toggle}
-            onNavigate={onNavigate}
+            onNavigate={navigateFromList}
             infinitePageSize={listData.infinitePageSize}
             hasNextPage={listData.infiniteQuery.hasNextPage}
             isFetchingNextPage={listData.infiniteQuery.isFetchingNextPage}
@@ -223,10 +238,8 @@ export function TextsPage({ onNavigate }: Props) {
                 selected={selectedIds.has(text.id)}
                 selecting={selecting}
                 onSelect={(toggleOptions) => toggle(text.id, toggleOptions)}
-                onClick={(toggleOptions) =>
-                  selecting ? toggle(text.id, toggleOptions) : onNavigate({ page: "text", id: text.id })
-                }
-                onNavigate={onNavigate}
+                onClick={(toggleOptions) => (selecting ? toggle(text.id, toggleOptions) : openText(text.id))}
+                onNavigate={navigateFromList}
               />
             )}
           />

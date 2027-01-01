@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { buildReleaseDocs } from "../../scripts/releases.mjs";
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { access, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
@@ -12,6 +14,8 @@ const scriptsDirectory = path.dirname(fileURLToPath(import.meta.url));
 const siteRoot = path.join(scriptsDirectory, '..');
 const astroCli = path.join(siteRoot, 'node_modules', 'astro', 'bin', 'astro.mjs');
 const productionOrigin = 'https://yourcove.net';
+// Fixture builds share Astro’s generated content directory. Restore the caller’s preview.
+test.after(() => { buildReleaseDocs(process.env.COVE_DOCS_DEPLOYMENT !== "production"); });
 
 function* getElements(node) {
   if (node.tagName) yield node;
@@ -148,6 +152,7 @@ test('the default preview output is visibly non-production and blocks indexing',
   });
 
   try {
+    assert.equal(existsSync(path.join(outputDirectory, "docs/releases/next/index.html")), existsSync(path.join(siteRoot, "../docs/releases/next.md")));
     for (const route of ['/', '/docs/']) {
       const { document } = await readPage(outputDirectory, route);
       assertRobotsMeta(document, 'noindex, nofollow, noarchive');
@@ -187,6 +192,7 @@ test('production output remains indexable with canonical and sitemap metadata', 
   });
 
   try {
+    assert.equal(existsSync(path.join(outputDirectory, "docs/releases/next/index.html")), false);
     for (const route of ['/', '/docs/']) {
       const { document } = await readPage(outputDirectory, route);
       assertRobotsMeta(

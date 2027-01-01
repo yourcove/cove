@@ -12,6 +12,7 @@ import { createAppQueryClient } from "../queryClient";
 import { resetMutationFailureForTests } from "../state/mutationFailure";
 
 const mocks = vi.hoisted(() => ({
+  facesList: vi.fn(),
   performersFind: vi.fn(),
   performersGet: vi.fn(),
   tagsCreate: vi.fn(),
@@ -19,7 +20,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../api/client", () => ({
-  faces: {},
+  faces: { list: mocks.facesList },
   galleries: {},
   groups: {},
   images: {},
@@ -44,6 +45,215 @@ afterEach(() => {
 });
 
 describe("EntityReferenceMultiSelector", () => {
+  function renderSelection(options: Partial<React.ComponentProps<typeof EntityReferenceMultiSelector>> = {}) {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    function Form() {
+      const [values, setValues] = useState([1, 2, 3]);
+      return (
+        <>
+          <button>Before</button>
+          <EntityReferenceMultiSelector
+            entityType="tag"
+            values={values}
+            seedOptions={[
+              { id: 1, label: "First" },
+              { id: 2, label: "Second" },
+              { id: 3, label: "Last" },
+            ]}
+            onChange={(ids) => {
+              setValues(ids);
+              onChange(ids);
+            }}
+            {...options}
+          />
+          <button>After</button>
+        </>
+      );
+    }
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Form />
+      </QueryClientProvider>,
+    );
+    const input = screen.getByRole("combobox");
+    const chip = (name: string) => screen.getByText(name).parentElement!;
+    screen.getByText("Before").focus();
+    return { user, input, chip, onChange };
+  }
+
+  it.each(["tag", "performer", "group", "gallery"] as const)(
+    "tabs through selected %s items once and then search in either direction",
+    async (entityType) => {
+      const { user, input, chip } = renderSelection({ entityType });
+      await user.tab();
+      expect(chip("First")).toHaveFocus();
+      expect(chip("First")).toHaveAccessibleDescription(/arrow keys/i);
+      await user.keyboard("{ArrowRight}");
+      expect(chip("Second")).toHaveFocus();
+      await user.tab();
+      expect(input).toHaveFocus();
+      expect(input).toHaveAccessibleDescription(/Backspace/);
+      await user.tab();
+      expect(screen.getByText("After")).toHaveFocus();
+      await user.tab({ shift: true });
+      expect(input).toHaveFocus();
+      await user.tab({ shift: true });
+      expect(chip("Second")).toHaveFocus();
+      await user.tab({ shift: true });
+      expect(screen.getByText("Before")).toHaveFocus();
+    },
+  );
+  it("uses the nearest chip in the adjacent row, even in a short last row", async () => {
+    const { user, chip } = renderSelection({
+      values: [1, 2, 3, 4, 5],
+      seedOptions: ["First", "Second", "Third", "Fourth", "Last"].map((label, i) => ({ label, id: i + 1 })),
+    });
+    for (const [name, x, y, width] of [
+      ["First", 0, 0, 40],
+      ["Second", 45, 0, 100],
+      ["Third", 0, 26, 70],
+      ["Fourth", 75, 26, 34],
+      ["Last", 0, 52, 35],
+    ] as const)
+      vi.spyOn(chip(name), "getBoundingClientRect").mockReturnValue(new DOMRect(x, y, width, 20));
+    await user.tab();
+    await user.keyboard("{ArrowUp}{ArrowRight}{ArrowDown}");
+    expect(chip("Fourth")).toHaveFocus();
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    expect(chip("Last")).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(chip("Third")).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(chip("First")).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(chip("Last")).toHaveFocus();
+  });
+  it("tabs directly into an empty search", async () => {
+    const { user, input } = renderSelection({ values: [] });
+    await user.tab();
+    expect(input).toHaveFocus();
+    await user.tab();
+    expect(screen.getByText("After")).toHaveFocus();
+  });
+  it("skips a disabled picker even with selected items", async () => {
+    const { user } = renderSelection({ disabled: true });
+    await user.tab();
+    expect(screen.getByText("After")).toHaveFocus();
+  });
+  it.each([false, true])("keeps the active performer when its label loads (menu open %s)", async (menuOpen) => {
+    const user = userEvent.setup();
+    const client = new QueryClient();
+    mocks.performersGet.mockReturnValue(new Promise(() => {}));
+    const form = (loaded: boolean) => (
+      <QueryClientProvider client={client}>
+        <EntityReferenceMultiSelector
+          entityType="performer"
+          values={[1]}
+          onChange={vi.fn()}
+          seedOptions={loaded ? [{ id: 1, label: "First", performerImagePath: "/example.jpg" }] : []}
+        />
+      </QueryClientProvider>
+    );
+    const view = render(form(false));
+    await user.tab();
+    if (menuOpen) await user.keyboard("{Enter}");
+    view.rerender(form(true));
+    const performer = screen.getByText("First").parentElement;
+    expect(menuOpen ? screen.getByRole("menuitem") : performer).toHaveFocus();
+    if (menuOpen) await user.keyboard("{Escape}");
+    expect(performer).toHaveFocus();
+  });
+  it("reviews chips before removal, keeps a neighbor focused and returns to search", async () => {
+    const { user, input, chip, onChange } = renderSelection();
+    input.focus();
+    await user.keyboard("{Backspace}");
+    expect(chip("Last")).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "Backspace", repeat: true });
+    expect(onChange).not.toHaveBeenCalled();
+    await user.keyboard("{ArrowLeft}{ArrowLeft}{ArrowLeft}");
+    expect(chip("First")).toHaveFocus();
+    await user.keyboard("{ArrowRight}{Delete}");
+    expect(onChange).toHaveBeenLastCalledWith([1, 3]);
+    expect(chip("Last")).toHaveFocus();
+    await user.tab();
+    expect(input).toHaveFocus();
+    await user.keyboard("{ArrowLeft}{Backspace}");
+    expect(chip("First")).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(input).toHaveFocus();
+    await user.keyboard("{Backspace}{Backspace}");
+    expect(onChange).toHaveBeenLastCalledWith([]);
+    expect(input).toHaveFocus();
+  });
+
+  it("leaves typing, modified keys, IME composition and held backspace in the input", async () => {
+    mocks.tagsFind.mockResolvedValue({ items: [] });
+    const { user, input, onChange } = renderSelection();
+    input.focus();
+    await user.keyboard("ab{ArrowLeft}{Backspace}");
+    expect(input).toHaveValue("b");
+    expect(input).toHaveFocus();
+    await user.keyboard("{Escape}");
+    for (const flags of [{ ctrlKey: true }, { isComposing: true }, { repeat: true }])
+      fireEvent.keyDown(input, { key: "Backspace", ...flags });
+    expect(input).toHaveFocus();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("opens a removable chip's actions and restores focus on Escape or removal", async () => {
+    const { user, input, chip, onChange } = renderSelection();
+    input.focus();
+    await user.keyboard("{ArrowLeft}{Enter}");
+    expect(screen.getByRole("menuitem", { name: "Remove Last" })).toHaveFocus();
+    expect(fireEvent.keyDown(document.activeElement!, { key: "Enter", repeat: true })).toBe(false);
+    await user.keyboard("{Escape}");
+    expect(chip("Last")).toHaveFocus();
+    await user.keyboard("{Shift>}{F10}{/Shift}{Enter}");
+    expect(onChange).toHaveBeenCalledWith([1, 2]);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(chip("Second")).toHaveFocus();
+  });
+
+  it("keeps locked chips intact while allowing keyboard access to their actions", async () => {
+    const report = vi.fn();
+    const { user, input, chip, onChange } = renderSelection({
+      lockedIds: [2, 3],
+      reportableIds: [3],
+      onReportIncorrect: report,
+      onAdjustThreshold: vi.fn(),
+    });
+    await user.tab();
+    expect(chip("First")).toHaveFocus();
+    await user.tab();
+    expect(input).toHaveFocus();
+    await user.keyboard("{ArrowLeft}{Backspace}{Delete}{ArrowLeft}{Delete}{Enter}");
+    expect(chip("Second")).toHaveFocus();
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    await user.keyboard("{ArrowRight}{Enter}");
+    expect(screen.getByRole("menuitem", { name: /Adjust when/ })).toHaveFocus();
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(report).toHaveBeenCalledWith(3);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("names the suggested performer that a face search matched", async () => {
+    mocks.facesList.mockReset().mockResolvedValue({
+      items: [
+        { id: 1, label: "face-0042", primarySourceKey: "face-0042", topSuggestion: { performerName: "Sample Person" } },
+      ],
+    });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <EntityReferenceMultiSelector entityType="face" values={[]} onChange={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    await userEvent.type(screen.getByRole("combobox"), "Sample");
+
+    expect(await screen.findByRole("option", { name: /face-0042.*Suggested: Sample Person/ })).toBeInTheDocument();
+  });
+
   it("exposes portal-rendered combobox options and selects the active option with clamped keyboard navigation", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
@@ -1077,4 +1287,75 @@ describe("a create the server rejects", () => {
       expect(await screen.findByRole("option", { name: "Create “Takenx”" })).toBeInTheDocument();
     },
   );
+});
+
+describe("EntityReferenceSelector search failure", () => {
+  it("does not report the next search as empty before it is answered", async () => {
+    let answer: (value: unknown) => void = () => {};
+    mocks.performersFind.mockImplementation(({ q }: { q: string }) =>
+      q === "John"
+        ? new Promise((resolve) => {
+            answer = resolve;
+          })
+        : Promise.resolve({ items: [] }),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <EntityReferenceSelector entityType="performer" onChange={vi.fn()} creatable={false} />
+      </QueryClientProvider>,
+    );
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "Joh" } });
+    expect(await screen.findByText("No performers found")).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "John" } });
+    expect(screen.getByText("Loading...")).toBeInTheDocument();
+    expect(screen.queryByText("No performers found")).not.toBeInTheDocument();
+
+    await act(async () => answer({ items: [] }));
+    expect(await screen.findByText("No performers found")).toBeInTheDocument();
+  });
+
+  it("keeps retry reachable and does not offer Create until the failed search is answered", async () => {
+    let answerRetry: (value: unknown) => void = () => {};
+    let tagAttempts = 0;
+    mocks.tagsFind.mockImplementation(({ q }: { q: string }) => {
+      if (q !== "Tag") return Promise.resolve({ items: [] });
+      tagAttempts += 1;
+      return tagAttempts === 1
+        ? Promise.reject(new Error("API Error 502: Bad Gateway"))
+        : new Promise((resolve) => {
+            answerRetry = resolve;
+          });
+    });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <EntityReferenceSelector entityType="tag" onChange={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    const input = screen.getByRole("combobox");
+    // An earlier empty answer is kept as placeholder data while the next search runs.
+    fireEvent.change(input, { target: { value: "Ta" } });
+    expect(await screen.findByRole("option", { name: "Create “Ta”" })).toBeInTheDocument();
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value: "Tag" } });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not search tags");
+    expect(screen.queryByRole("option", { name: /Create/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("No tags found")).not.toBeInTheDocument();
+    expect(input).toHaveAttribute("aria-expanded", "false");
+    expect(input).not.toHaveAttribute("aria-controls");
+
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "Try again" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+
+    expect(input).toHaveFocus();
+    expect(await screen.findByText("Loading...")).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Create/ })).not.toBeInTheDocument();
+
+    await act(async () => answerRetry({ items: [{ id: 1, name: "Tag" }] }));
+    expect(await screen.findByRole("option", { name: "Tag" })).toBeInTheDocument();
+    expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
+  });
 });

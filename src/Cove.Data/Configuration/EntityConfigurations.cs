@@ -57,6 +57,11 @@ public class VideoConfiguration : IEntityTypeConfiguration<Video>
         builder.HasIndex(s => s.MaxBitRate);
         builder.HasIndex(s => s.MaxFileSize);
         builder.HasIndex(s => s.MaxFileModTime);
+        // A list's totals sum the duration and size of every matching video. Carrying both in an index on Id
+        // lets an Index Only Scan read them, instead of fetching each wide video row of a broad filter. A folder
+        // filter follows a clip to its source video, so the index carries that id too.
+        builder.HasIndex(s => s.Id, "IX_videos_Id_totals")
+            .IncludeProperties(s => new { s.ParentVideoId, s.MaxDuration, s.MaxFileSize });
         builder.HasIndex(s => s.MinPath);
         builder.HasIndex(s => s.MaxPath);
         builder.HasIndex(s => s.HasDimensionData);
@@ -603,6 +608,8 @@ public class ImageConfiguration : IEntityTypeConfiguration<Image>
         builder.HasIndex(i => i.MaxResolution);
         builder.HasIndex(i => i.MaxFileSize);
         builder.HasIndex(i => i.MaxFileModTime);
+        // Lets an Index Only Scan read a list's totals, as IX_videos_Id_totals does for videos.
+        builder.HasIndex(i => i.Id, "IX_images_Id_totals").IncludeProperties(i => i.MaxFileSize);
         builder.HasIndex(i => i.MinPath);
         builder.HasIndex(i => i.MaxPath);
         builder.HasIndex(i => i.HasDimensionData);
@@ -1193,6 +1200,7 @@ public class VideoMatchResultConfiguration : IEntityTypeConfiguration<VideoMatch
         builder.Property(result => result.CandidatesJson).IsRequired();
         builder.Property(result => result.AppliedSource).HasMaxLength(1000);
         builder.Property(result => result.AppliedRemoteId).HasMaxLength(500);
+        builder.Property(result => result.RunOutcome).HasMaxLength(50);
         builder.HasOne(result => result.Video).WithMany().HasForeignKey(result => result.VideoId).OnDelete(DeleteBehavior.Cascade);
         builder.HasIndex(result => result.VideoId).IsUnique();
         builder.HasIndex(result => result.RunId);
@@ -1324,6 +1332,13 @@ public class VideoFileConfiguration : IEntityTypeConfiguration<VideoFile>
             .HasDatabaseName("IX_files_Id_VideoId_video")
             .IncludeProperties(v => v.VideoId)
             .HasFilter("\"VideoId\" IS NOT NULL");
+        builder.OwnsOne(v => v.ProbeMetadata, metadata =>
+        {
+            metadata.ToJson();
+            metadata.OwnsMany(m => m.AudioTracks);
+            metadata.OwnsMany(m => m.SubtitleTracks);
+        });
+        builder.Navigation(v => v.ProbeMetadata).IsRequired();
     }
 }
 

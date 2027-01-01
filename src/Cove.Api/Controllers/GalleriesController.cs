@@ -60,9 +60,11 @@ public class GalleriesController(IGalleryRepository galleryRepo, Data.CoveContex
     [HttpPost("find")]
     public async Task<ActionResult<PaginatedResponse<GalleryDto>>> FindPost([FromBody] FilteredQueryRequest<GalleryFilter> req, CancellationToken ct)
     {
+        if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
+            return BadRequest(new { message = expressionError });
         var findFilter = req.FindFilter ?? new FindFilter();
         var filter = req.ObjectFilter ?? new GalleryFilter();
-        var (items, totalCount) = await galleryRepo.FindAsync(filter, findFilter, ct);
+        var (items, totalCount) = await galleryRepo.FindAsync(filter, findFilter, ct, req.FilterExpression);
         var dtos = await MapListToDtos(items, ct);
         return Ok(new PaginatedResponse<GalleryDto>(dtos, totalCount, findFilter.Page, findFilter.PerPage));
     }
@@ -70,9 +72,11 @@ public class GalleriesController(IGalleryRepository galleryRepo, Data.CoveContex
     [HttpPost("aggregate")]
     public async Task<ActionResult<GalleryAggregate>> Aggregate([FromBody] FilteredQueryRequest<GalleryFilter> req, CancellationToken ct)
     {
+        if (!FilterExpressionQuery.TryValidate(req.FilterExpression, out var expressionError))
+            return BadRequest(new { message = expressionError });
         var filter = req.ObjectFilter ?? new GalleryFilter();
         if (req.Ids is { Count: > 0 }) filter.Ids = req.Ids;
-        return Ok(await galleryRepo.AggregateAsync(filter, req.FindFilter, ct));
+        return Ok(await galleryRepo.AggregateAsync(filter, req.FindFilter, ct, req.FilterExpression));
     }
 
     [HttpGet("{id:int}")]
@@ -600,6 +604,11 @@ public class GalleriesController(IGalleryRepository galleryRepo, Data.CoveContex
     [RequiresEntityAccess(EntityKinds.Performer, Permissions.PerformersRead, RouteValueName = null, ActionArgumentName = "dto", PropertyName = "PerformerIds", DeniedBehavior = EntityAccessDeniedBehavior.Forbidden)]
     public async Task<IActionResult> BulkUpdate([FromBody] BulkGalleryUpdateDto dto, CancellationToken ct)
     {
+        // Save for Later belongs to the current user. Refuse it before anything else in the request is written.
+        var bookmarkUserId = 0;
+        if (dto.SaveForLater.HasValue && !BulkBookmarks.TryGetUserId(principalAccessor?.Current, AffinityHostType.Gallery, out bookmarkUserId))
+            return Forbid();
+
         var galleries = await db.Galleries
             .Include(g => g.GalleryTags)
             .Include(g => g.GalleryPerformers)
@@ -645,6 +654,8 @@ public class GalleriesController(IGalleryRepository galleryRepo, Data.CoveContex
             foreach (var gallery in galleries)
                 await engagementService.SetFavoriteAsync(AffinityHostType.Gallery, gallery.Id, dto.Favorite.Value, ct);
         }
+        if (dto.SaveForLater is bool saveForLater)
+            await BulkBookmarks.SetAsync(db, bookmarkUserId, AffinityHostType.Gallery, galleries.Select(item => item.Id), saveForLater, ct);
         return Ok(new BulkUpdateResult(galleries.Select(gallery => gallery.Id).ToList()));
     }
 

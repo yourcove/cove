@@ -26,16 +26,21 @@ public partial class FacesController
     }
 
     private async Task<Dictionary<int, FaceReviewSupport>> GroupSuggestionsAsync(
-        int performerId, IQueryable<Face> candidates, string category, CancellationToken ct)
+        int performerId, IQueryable<Face> candidates, string category, CancellationToken ct, bool reusePreview = false)
     {
-        if (principalAccessor?.Current?.UserId is not int reviewerId || ReviewEvidenceProvider() is not { } provider)
+        if (principalAccessor?.Current is not { UserId: int reviewerId } reviewer || ReviewEvidenceProvider() is not { } provider)
             return [];
 
+        // Only previews may reuse scores. Saving links must see the evidence as it is now.
+        var previews = reusePreview ? reviewPreviews : null;
+        var writeToken = previews?.GetChangeToken();
         var ids = await candidates.Select(face => face.Id).ToArrayAsync(ct);
         if (ids.Length == 0)
             return [];
 
-        var scores = await provider.CompareAsync(performerId, reviewerId, ids, ct);
+        var scores = previews is not null && writeToken is not null
+            ? await previews.CompareAsync(provider, reviewer, performerId, ids, writeToken, ct)
+            : await provider.CompareAsync(performerId, reviewerId, ids, ct);
         return ids.Where(id => scores.TryGetValue(id, out var support) && category switch
             {
                 "all" => true,
@@ -69,7 +74,7 @@ public partial class FacesController
         var decisions = db.FaceSuggestionDecisions.Where(d => d.UserId == userId);
         var rejected = decisions.Where(d => d.PerformerId == performerId && d.Decision == FaceSuggestionDecisionValues.Reject);
         var query = db.Faces.AsNoTracking().Where(f => !f.Ignored && f.MergedIntoFaceId == null && f.PerformerId == null);
-        query = FaceQueryHelpers.ApplyAppearancePathCriterion(db, query, pathCriterion);
+        query = await FaceQueryHelpers.ApplyAppearancePathCriterionAsync(db, query, pathCriterion, cancellationToken);
         if (!string.IsNullOrWhiteSpace(q))
         {
             var term = q.Trim().ToLowerInvariant();
@@ -90,8 +95,8 @@ public partial class FacesController
                 && !decisions.Any(d => d.FaceId == f.Id && d.PerformerId == f.TopSuggestionPerformerId));
             if (category is "ready" or "review")
             {
-                // One comparison answers both groups.
-                var all = await GroupSuggestionsAsync(performerId, query, "all", cancellationToken);
+                // One comparison answers both groups and all their pages.
+                var all = await GroupSuggestionsAsync(performerId, query, "all", cancellationToken, reusePreview: true);
                 var readyIds = all.Where(pair => pair.Value.Strong && !pair.Value.SharesMedia).Select(pair => pair.Key).ToArray();
                 if (category == "ready")
                 {

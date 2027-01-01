@@ -8,12 +8,13 @@ import {
   FieldProvenanceHover,
   resolveTagProvenance,
 } from "../components/shared";
-import { EntityRefBadge, PerformerTile, StudioHeaderImage } from "../components/EntityCards";
+import { EntityRefBadge, PerformerTile, StudioHeaderImage, SuggestedNameMarker } from "../components/EntityCards";
 import {
   Check,
   Clapperboard,
   Download,
   Eye,
+  EyeOff,
   FolderOpen,
   Image as ImageIcon,
   ImageOff,
@@ -56,6 +57,8 @@ import { canDeleteEntity, canReadEntity, canWriteEntity } from "../auth/visibili
 import { useEntityEngagement } from "../hooks/useEntityEngagement";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import type { FaceHostFace } from "../api/types";
+import { faceStoredName } from "../utils/faceDisplay";
+import { formatShownTitle } from "./segments/segmentDisplayUtils";
 import { createPlaybackSessionId, trackInteraction } from "../utils/interactionTracking";
 import { ImageVisualSimilarityPanel, useImageVisualSimilarityAvailable } from "../components/VisualSimilarityPanel";
 import { PerformerContextTagList, getPerformerContextTags } from "../components/PerformerContextTags";
@@ -63,6 +66,11 @@ import { ImageEditPanel } from "./ImageEditModal";
 import { getLoadError, isApiNotFoundError } from "../utils/queryLoadState";
 import { LikeHistorySection } from "../components/LikeHistorySection";
 import { LoadedImage } from "../components/LoadedImage";
+import { DetectionBoxes } from "../components/DetectionBoxes";
+import { useImageFaceBoxes } from "../hooks/useImageFaceBoxes";
+import { useImageXray } from "../hooks/useImageXray";
+import { usePictureRect } from "../hooks/usePictureRect";
+import { markPerformerListsStale } from "../components/performerListInvalidation";
 
 const ImageDownloadDialog = lazy(() =>
   import("../components/ImageDownloadDialog").then((module) => ({ default: module.ImageDownloadDialog })),
@@ -155,17 +163,27 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
   } = useQuery({
     queryKey: ["image", id, "faces"],
     queryFn: () => faces.imageFaces(id),
+    staleTime: 0,
     enabled: canReadFaces,
   });
+  const [xrayEnabled, toggleXray] = useImageXray();
+  const { boxes: faceBoxes, facesById } = useImageFaceBoxes(id, { withNames: xrayEnabled });
+  const [imageElement, setImageElement] = useState<HTMLImageElement | null>(null);
+  // While another image loads, the element keeps the picture of the one before.
+  const [pictureId, setPictureId] = useState<number | null>(null);
+  const pictureRect = usePictureRect(pictureId === id && !imageLoadFailed ? imageElement : null);
+  const refreshImageFaces = () => {
+    queryClient.invalidateQueries({ queryKey: ["image", id, "faces"] });
+    queryClient.invalidateQueries({ queryKey: ["image", id, "detections"] });
+    queryClient.invalidateQueries({ queryKey: ["face"] });
+    markPerformerListsStale(queryClient);
+  };
   const imageFacesLoadError = getLoadError(imageFacesData, imageFacesError);
   const imageFaces = imageFacesData ?? [];
   // Splits the wrong-person occurrences off a face that isn't really in this image (AI.Faces extension).
   const markFaceNotPresentMut = useMutation({
     mutationFn: (faceId: number) => faces.markNotPresent(faceId, { hostType: "image", hostId: Number(id) }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["image", id, "faces"] });
-      queryClient.invalidateQueries({ queryKey: ["face"] });
-    },
+    onSuccess: refreshImageFaces,
   });
   // Separating two people tangled into one face, one appearance at a time rather than rejecting the
   // whole image (see FaceSplitDialog).
@@ -580,6 +598,7 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
                   target="_blank"
                   rel="noopener noreferrer"
                   className="block truncate text-sm text-accent hover:underline"
+                  title={url}
                 >
                   {url}
                 </a>
@@ -662,7 +681,10 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
         imageFaces.length > 0 ? (
           <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
             {imageFaces.map((face) => {
-              const title = face.performerName?.trim() || face.label?.trim() || `Face #${face.id}`;
+              const suggestion = face.suggestedPerformerName?.trim();
+              const name = faceStoredName(face)?.trim();
+              const separateSuggestion = suggestion && name && name.toLowerCase() !== suggestion.toLowerCase();
+              const title = name || suggestion || `Face #${face.id}`;
               const linkProps = createRouteLinkProps<HTMLAnchorElement>({ page: "face", id: face.id }, () =>
                 onNavigate({ page: "face", id: face.id }),
               );
@@ -674,7 +696,10 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
                     {...linkProps}
                     className="flex w-full items-center gap-2 rounded-lg border border-border bg-surface/35 px-2 py-2 transition-colors hover:border-accent"
                   >
-                    <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-md bg-surface text-[10px] text-muted">
+                    <div
+                      aria-hidden="true"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-md bg-surface text-[10px] text-muted"
+                    >
                       {face.coverImageUrl ? (
                         <LoadedImage
                           src={face.coverImageUrl}
@@ -687,7 +712,21 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
                       )}
                     </div>
                     <div className="min-w-0">
-                      <div className="truncate text-sm text-foreground">{title}</div>
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm text-foreground">
+                        <span className="break-words">{title}</span>
+                        {separateSuggestion ? (
+                          <span className="break-words text-secondary">
+                            {" · "}
+                            {suggestion}
+                          </span>
+                        ) : null}
+                        {suggestion ? (
+                          <>
+                            <SuggestedNameMarker />
+                            <span className="sr-only">{" (suggested)"}</span>
+                          </>
+                        ) : null}
+                      </div>
                       <div className="text-[11px] text-secondary">{formatImageFaceSummary(face)}</div>
                     </div>
                   </a>
@@ -718,7 +757,7 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
                             await askConfirmation({
                               title: "Correct face match",
                               confirmLabel: "Mark not present",
-                              message: `Mark "${title}" as NOT present in this image?\n\nIts occurrence here (and other media that matches it) will be split off into the correct face.`,
+                              message: `Mark "${formatShownTitle(title, !!suggestion && !separateSuggestion)}" as NOT present in this image?\n\nIts occurrence here (and other media that matches it) will be split off into the correct face.`,
                             })
                           ) {
                             markFaceNotPresentMut.mutate(face.id);
@@ -865,10 +904,7 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
         hostType="image"
         hostId={Number(id)}
         onClose={() => setSplitFace(null)}
-        onSplit={() => {
-          queryClient.invalidateQueries({ queryKey: ["image", id, "faces"] });
-          queryClient.invalidateQueries({ queryKey: ["face"] });
-        }}
+        onSplit={refreshImageFaces}
         onMarkNotPresent={
           canWriteFaces && canEditOccurrences && splitFace
             ? () => markFaceNotPresentMut.mutate(splitFace.id)
@@ -943,6 +979,7 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
               </div>
             ) : null}
             <LoadedImage
+              ref={setImageElement}
               src={images.imageUrl(id)}
               alt={displayTitle}
               className={[
@@ -950,9 +987,27 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
                 imageLoadFailed ? "hidden" : "cursor-zoom-in",
               ].join(" ")}
               onError={() => setImageLoadFailed(true)}
-              onLoad={(event) => setImageLoadFailed(event.currentTarget.naturalWidth === 0)}
+              onLoad={(event) => {
+                setImageLoadFailed(event.currentTarget.naturalWidth === 0);
+                setPictureId(id);
+              }}
               onClick={openLightbox}
             />
+            {xrayEnabled && pictureRect ? (
+              <DetectionBoxes detections={faceBoxes} facesById={facesById} picture={pictureRect} fitLabels />
+            ) : null}
+            {!imageLoadFailed && faceBoxes.length > 0 ? (
+              <button
+                type="button"
+                onClick={toggleXray}
+                className={`absolute top-3 right-14 z-[3] rounded bg-black/60 p-2 transition-opacity hover:bg-black/80 focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100 ${xrayEnabled ? "text-accent" : "text-white opacity-0"}`}
+                title="X-ray"
+                aria-label="X-ray"
+                aria-pressed={xrayEnabled}
+              >
+                {xrayEnabled ? <Eye className="h-5 w-5" /> : <EyeOff className="h-5 w-5" />}
+              </button>
+            ) : null}
             {!imageLoadFailed ? (
               <button
                 type="button"
@@ -960,7 +1015,7 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
                   event.stopPropagation();
                   openLightbox();
                 }}
-                className="absolute top-3 right-3 rounded bg-black/60 p-2 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:bg-black/80"
+                className="absolute top-3 right-3 z-[3] rounded bg-black/60 p-2 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:bg-black/80"
                 title="View fullscreen (F)"
               >
                 <Maximize className="h-5 w-5" />

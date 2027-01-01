@@ -8,8 +8,9 @@ namespace Cove.Api.Services;
 
 /// <summary>
 /// The files earlier scans refused to import, held in memory for one scan. A file whose size and modified time still
-/// match its rejection is not validated again; one that changed, or that a forced rescan looks at, is. Verdicts reached
-/// during the scan are collected here and written once by <see cref="SaveAsync"/>.
+/// match its rejection is not validated again; one that changed, that a forced rescan looks at, or whose rejection no
+/// longer stands (<see cref="StillStandsAsync"/>), is. Verdicts reached during the scan are collected here and written
+/// once by <see cref="SaveAsync"/>.
 /// </summary>
 internal sealed class ScanRejectedFileIndex
 {
@@ -58,15 +59,35 @@ internal sealed class ScanRejectedFileIndex
     /// <summary>
     /// Notes that discovery found this path and says whether it is still the file that was rejected: same size and the same
     /// modified time. Any difference counts, also an older time, because a replacement copied with its original time is a
-    /// different file.
+    /// different file. An unchanged file whose rejection no longer stands is not reported either, so it is validated again.
     /// </summary>
-    public bool IsUnchangedRejection(DiscoveredFile file)
+    public async Task<bool> IsUnchangedRejectionAsync(DiscoveredFile file, CancellationToken ct)
     {
         if (!_known.TryGetValue(file.StoredPath, out var known))
             return false;
 
         _seen.TryAdd(known.Path, 0);
-        return _matchingEnabled && known.Size == file.Size && known.ModTime == StoredModTime(file);
+        return _matchingEnabled && known.Size == file.Size && known.ModTime == StoredModTime(file)
+            && await StillStandsAsync(known, file.Path, ct);
+    }
+
+    /// <summary>
+    /// Whether the rejection of an unchanged file still holds. A later version of Cove can accept a container that an
+    /// earlier one called truncated, so that check, which reads only box headers, is repeated. Any other rejection stands
+    /// until the file changes, and so does this one when the file cannot be read now.
+    /// </summary>
+    public static async Task<bool> StillStandsAsync(ScanRejectedFile rejection, string nativePath, CancellationToken ct)
+    {
+        if (rejection.Reason != ScanFileValidator.IsoBmffTruncatedReason)
+            return true;
+        try
+        {
+            return await ScanFileValidator.ValidateDeclaredContainerLengthAsync(nativePath, ct) != null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
     }
 
     /// <summary>Remembers that the file, as discovery saw it, cannot be imported.</summary>
@@ -156,8 +177,9 @@ internal sealed class ScanRejectedFileIndex
             }
 
             var removals = _dropped.Keys.Where(path => !_rejected.ContainsKey(path)).ToList();
+            // The reason counts too: StillStandsAsync decides by it whether the file is validated again.
             var upserts = _rejected.Values
-                .Where(file => !_known.TryGetValue(file.Path, out var known) || known.Size != file.Size || known.ModTime != file.ModTime)
+                .Where(file => !_known.TryGetValue(file.Path, out var known) || known.Size != file.Size || known.ModTime != file.ModTime || known.Reason != file.Reason)
                 .ToList();
             if (removals.Count == 0 && upserts.Count == 0)
                 return;

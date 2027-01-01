@@ -1,5 +1,7 @@
-import { AssignmentReview, useAssignmentCount } from "../components/AssignmentReview";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useFaceCapabilities } from "../hooks/useFaceCapabilities";
+import { useSuspiciousFaceCount } from "../hooks/useSuspiciousFaceCount";
+import type { Route } from "../router/location";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InfiniteData } from "@tanstack/react-query";
 import type {
@@ -14,7 +16,7 @@ import type {
 } from "../api/types";
 import { faces } from "../api/client";
 import type { Face, FaceBatchOperationResult } from "../api/types";
-import { faceDisplayName } from "../utils/faceDisplay";
+import { faceDisplayName, faceStoredName } from "../utils/faceDisplay";
 import { describeBatchLinkOutcome } from "../utils/faceBatchLink";
 import {
   FACE_NUMBER_MODIFIERS,
@@ -27,7 +29,7 @@ import {
   readFacePerformerCriterion,
   type FacePerformerCriterion,
 } from "../utils/facePerformerCriterion";
-import { Fingerprint, Link2, Trash2 } from "lucide-react";
+import { Fingerprint, Link2, Trash2, X } from "lucide-react";
 import { ListPage, type DisplayMode } from "../components/ListPage";
 import type { CriterionDefinition } from "../components/filterCriteriaTypes";
 import { CardSelectionToggle, RouteCardLinkOverlay } from "../components/RouteCardLinkOverlay";
@@ -50,7 +52,7 @@ import {
 import { useAuth } from "../auth/AuthContext";
 import { canDeleteEntity, canReadEntity, canWriteEntity } from "../auth/visibility";
 import { VirtualizedEntityGrid } from "../components/VirtualizedEntityLayouts";
-import { FACE_SORT_OPTIONS } from "../components/faceSortOptions";
+import { FACE_SORT_OPTIONS, SUSPICIOUS_FACE_SORT } from "../components/faceSortOptions";
 import {
   FACE_PATH_CRITERION,
   FACE_PATH_MODIFIERS,
@@ -58,6 +60,7 @@ import {
 } from "../components/faceFilterCriteria";
 import { sanitizeFilterCriteria } from "../components/filterCriterionState";
 import { LoadedImage } from "../components/LoadedImage";
+import { markPerformerListsStale } from "../components/performerListInvalidation";
 
 interface Props {
   onNavigate: (r: any) => void;
@@ -76,6 +79,7 @@ const FACE_CRITERIA: CriterionDefinition[] = [
   { id: "source", label: "Source Key", type: "string", filterKey: "primarySourceKeyCriterion" },
   { id: "hasCover", label: "Has Cover", type: "bool", filterKey: "hasCoverCriterion" },
   { id: "hasSuggestion", label: "Has Suggestion", type: "bool", filterKey: "hasSuggestionCriterion" },
+  { id: "suspicious", label: "Has Suspicious Appearances", type: "bool", filterKey: "suspiciousCriterion" },
   { id: "ignored", label: "Ignored", type: "bool", filterKey: "ignoredCriterion" },
   {
     id: "performers",
@@ -215,6 +219,7 @@ function readCustomFieldCriteria(value: unknown): CustomFieldCriterion[] {
 
 function sanitizeFaceFilters(filter: Record<string, unknown>) {
   const next: Record<string, unknown> = {};
+  if (filter._filterExpression) next._filterExpression = filter._filterExpression;
   const linkedCriterion = readBoolCriterion(filter.linkedCriterion);
   const minSuggestionConfidence = readMinSuggestionConfidence(filter.minSuggestionConfidence);
   const suggestionConfidenceCriterion = readFaceConfidenceCriterion(filter.suggestionConfidenceCriterion);
@@ -223,6 +228,7 @@ function sanitizeFaceFilters(filter: Record<string, unknown>) {
   const pathCriterion = readPathCriterion(filter.pathCriterion);
   const hasCoverCriterion = readBoolCriterion(filter.hasCoverCriterion);
   const hasSuggestionCriterion = readBoolCriterion(filter.hasSuggestionCriterion);
+  const suspiciousCriterion = readBoolCriterion(filter.suspiciousCriterion);
   const ignoredCriterion = readBoolCriterion(filter.ignoredCriterion);
   const detectionCountCriterion = readFaceCountCriterion(filter.detectionCountCriterion);
   const appearanceCountCriterion = readFaceCountCriterion(filter.appearanceCountCriterion);
@@ -247,6 +253,7 @@ function sanitizeFaceFilters(filter: Record<string, unknown>) {
   if (pathCriterion) next.pathCriterion = pathCriterion;
   if (hasCoverCriterion) next.hasCoverCriterion = hasCoverCriterion;
   if (hasSuggestionCriterion) next.hasSuggestionCriterion = hasSuggestionCriterion;
+  if (suspiciousCriterion) next.suspiciousCriterion = suspiciousCriterion;
   if (ignoredCriterion) next.ignoredCriterion = ignoredCriterion;
   if (detectionCountCriterion) next.detectionCountCriterion = detectionCountCriterion;
   if (appearanceCountCriterion) next.appearanceCountCriterion = appearanceCountCriterion;
@@ -330,8 +337,9 @@ export function FacesPage({ onNavigate }: Props) {
   const { hasPermission } = useAuth();
   const canReadPerformers = canReadEntity("performer", hasPermission);
   const canWriteFaces = canWriteEntity("face", hasPermission);
-  const [reviewingAssignments, setReviewingAssignments] = useState(false);
-  const assignmentCount = useAssignmentCount(canWriteFaces && canReadPerformers);
+  const { canGroupSuggestions } = useFaceCapabilities(canWriteFaces && canReadPerformers);
+  const canReviewSuspicious = canWriteFaces && canReadPerformers && canGroupSuggestions;
+  const suspiciousFaceCount = useSuspiciousFaceCount(canReviewSuspicious);
   const canDeleteFaces = canDeleteEntity("face", hasPermission);
   const defaultState = useMemo(() => {
     const savedFilter = getDefaultFilter("faces");
@@ -359,6 +367,7 @@ export function FacesPage({ onNavigate }: Props) {
   const pathCriterion = readPathCriterion(objectFilter.pathCriterion);
   const hasCoverCriterion = readBoolCriterion(objectFilter.hasCoverCriterion);
   const hasSuggestionCriterion = readBoolCriterion(objectFilter.hasSuggestionCriterion);
+  const suspiciousCriterion = readBoolCriterion(objectFilter.suspiciousCriterion);
   const ignoredCriterion = readBoolCriterion(objectFilter.ignoredCriterion);
   const detectionCountCriterion = readFaceCountCriterion(objectFilter.detectionCountCriterion);
   const appearanceCountCriterion = readFaceCountCriterion(objectFilter.appearanceCountCriterion);
@@ -383,6 +392,22 @@ export function FacesPage({ onNavigate }: Props) {
     [objectFilter.customFieldCriteria],
   );
   const sort = readFaceSort(filter.sort);
+  // Only offered to users who can review them, but always shown when set, so that it can be taken off again.
+  const filtersSuspicious = suspiciousCriterion != null;
+  const criteriaDefinitions = useMemo(
+    () =>
+      canReviewSuspicious || filtersSuspicious
+        ? FACE_CRITERIA
+        : FACE_CRITERIA.filter((criterion) => criterion.id !== "suspicious"),
+    [canReviewSuspicious, filtersSuspicious],
+  );
+  const sortOptions = useMemo(
+    () =>
+      canReviewSuspicious || sort === SUSPICIOUS_FACE_SORT
+        ? FACE_SORT_OPTIONS
+        : FACE_SORT_OPTIONS.filter((option) => option.value !== SUSPICIOUS_FACE_SORT),
+    [canReviewSuspicious, sort],
+  );
   const [comparison, setComparison] = useState<{ face: Face; suggestion: FaceTopSuggestion } | null>(null);
   const [batchCompareFaceIds, setBatchCompareFaceIds] = useState<number[]>([]);
   const [batchCompareIndex, setBatchCompareIndex] = useState(0);
@@ -404,6 +429,7 @@ export function FacesPage({ onNavigate }: Props) {
       pathModifier: pathCriterion?.modifier,
       hasCover: hasCoverCriterion?.value,
       hasSuggestion: hasSuggestionCriterion?.value,
+      suspicious: suspiciousCriterion?.value,
       ignored: ignoredCriterion?.value,
       detectionCount: detectionCountCriterion?.value,
       detectionCount2: detectionCountCriterion?.value2,
@@ -457,6 +483,7 @@ export function FacesPage({ onNavigate }: Props) {
       hasCoverCriterion?.value,
       hasSuggestionCriterion?.value,
       ignoredCriterion?.value,
+      suspiciousCriterion?.value,
       imageCountCriterion?.modifier,
       imageCountCriterion?.value,
       imageCountCriterion?.value2,
@@ -485,17 +512,28 @@ export function FacesPage({ onNavigate }: Props) {
     ],
   );
   const listData = useInfiniteListData<Face>({
-    queryKey: ["faces", query],
+    queryKey: ["faces", query, appliedObjectFilter._filterExpression],
     filter,
     chunkSize: defaultState.filter.perPage ?? 40,
     queryPage: (nextFilter) =>
-      faces.list({
-        ...query,
-        seed: nextFilter.seed,
-        page: nextFilter.page ?? 1,
-        perPage: nextFilter.perPage ?? defaultState.filter.perPage ?? 40,
-      }),
+      appliedObjectFilter._filterExpression
+        ? faces.findFiltered({ findFilter: nextFilter, objectFilter: appliedObjectFilter })
+        : faces.list({
+            ...query,
+            seed: nextFilter.seed,
+            page: nextFilter.page ?? 1,
+            perPage: nextFilter.perPage ?? defaultState.filter.perPage ?? 40,
+          }),
   });
+
+  // A comparison that finished in the background changes the filtered list along with the number on the button.
+  const refetchList = listData.refetch;
+  const listedCount = useRef(suspiciousFaceCount);
+  useEffect(() => {
+    const before = listedCount.current;
+    listedCount.current = suspiciousFaceCount;
+    if (filtersSuspicious && before != null && before !== suspiciousFaceCount) void refetchList();
+  }, [filtersSuspicious, refetchList, suspiciousFaceCount]);
 
   const items = listData.items;
   const totalCount = listData.totalCount;
@@ -593,6 +631,7 @@ export function FacesPage({ onNavigate }: Props) {
   const invalidateFace = useCallback(
     (faceId: number) => {
       queryClient.invalidateQueries({ queryKey: ["faces"] });
+      markPerformerListsStale(queryClient);
       queryClient.invalidateQueries({ queryKey: ["face", faceId] });
       queryClient.invalidateQueries({ queryKey: ["face", faceId, "suggestions"] });
     },
@@ -625,14 +664,23 @@ export function FacesPage({ onNavigate }: Props) {
       }),
     onSuccess: (updatedFace, variables) => {
       queryClient.setQueryData(["face", variables.faceId], updatedFace);
-      if (variables.decision === "accept") {
-        const keepFace = faceMatchesPatchedQuery(updatedFace, {
+      // Show the decision at once: the list reload can take a while when several faces are decided in a row.
+      // Rejecting another candidate in the Compare dialog leaves the face's top suggestion as it is.
+      const listedFace = items.find((face) => face.id === variables.faceId);
+      const patchedFace =
+        variables.decision === "accept"
+          ? updatedFace
+          : variables.decision === "reject" && listedFace?.topSuggestion?.performerId === variables.performerId
+            ? { ...listedFace, topSuggestion: undefined }
+            : undefined;
+      if (patchedFace) {
+        const keepFace = faceMatchesPatchedQuery(patchedFace, {
           linked: query.linked,
           performers: linkedPerformersCriterion,
           topSuggestionPerformers: topSuggestionPerformersCriterion,
         });
         queryClient.setQueriesData({ queryKey: ["faces", query] }, (data) =>
-          patchFaceListCache(data, updatedFace, keepFace),
+          patchFaceListCache(data, patchedFace, keepFace),
         );
       }
       invalidateFace(variables.faceId);
@@ -648,6 +696,7 @@ export function FacesPage({ onNavigate }: Props) {
       setBatchLinkOutcome(result.skipped.length > 0 || result.failed.length > 0 ? result : null);
       selectNone();
       queryClient.invalidateQueries({ queryKey: ["faces"] });
+      markPerformerListsStale(queryClient);
     },
   });
 
@@ -685,10 +734,19 @@ export function FacesPage({ onNavigate }: Props) {
     setFilter({ ...filter, page: 1, sort: "video_count", direction: "desc" });
   }, [filter, setFilter, setObjectFilter]);
 
+  const showSuspicious = useCallback(() => {
+    setObjectFilter({ suspiciousCriterion: { value: true } });
+    setFilter({ ...filter, q: undefined, page: 1, sort: SUSPICIOUS_FACE_SORT, direction: "desc" });
+  }, [filter, setFilter, setObjectFilter]);
+
+  // Someone who asked for these faces wants to see what is wrong with them.
+  const opensSuspicious = suspiciousCriterion?.value === true;
+
   const deleteComparedFaceMutation = useMutation({
     mutationFn: (faceId: number) => faces.delete(faceId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["faces"] });
+      markPerformerListsStale(queryClient);
     },
   });
 
@@ -733,22 +791,22 @@ export function FacesPage({ onNavigate }: Props) {
     [suggestionDecisionMutation],
   );
 
+  const handleRejectSuggestion = useCallback(
+    (face: Face, suggestion: FaceTopSuggestion) =>
+      suggestionDecisionMutation.mutate({
+        faceId: face.id,
+        performerId: suggestion.performerId,
+        decision: "reject",
+      }),
+    [suggestionDecisionMutation],
+  );
+
   const handleStartBatchCompare = useCallback(() => {
     setBatchCompareFaceIds(batchComparableFaces.map((face) => face.id));
     setBatchCompareIndex(0);
     setComparison(null);
   }, [batchComparableFaces]);
 
-  if (reviewingAssignments && canWriteFaces && canReadPerformers)
-    return (
-      <div className="space-y-4 p-4">
-        <button type="button" className="text-sm text-accent" onClick={() => setReviewingAssignments(false)}>
-          Back to Faces
-        </button>
-        <h1 className="text-xl font-semibold">Suspicious assignments</h1>
-        <AssignmentReview />
-      </div>
-    );
   return (
     <>
       <ListPage
@@ -762,13 +820,14 @@ export function FacesPage({ onNavigate }: Props) {
             >
               Recurring, not identified
             </button>
-            {assignmentCount ? (
+            {suspiciousFaceCount ? (
               <button
                 type="button"
                 className="rounded-lg border border-border px-3 py-1.5 text-sm text-accent hover:bg-card-hover"
-                onClick={() => setReviewingAssignments(true)}
+                title="Linked faces with appearances that may show someone else"
+                onClick={showSuspicious}
               >
-                Suspicious assignments ({assignmentCount})
+                Suspicious faces ({suspiciousFaceCount.toLocaleString()})
               </button>
             ) : null}
           </>
@@ -784,7 +843,7 @@ export function FacesPage({ onNavigate }: Props) {
         onRetry={() => {
           void listData.refetch();
         }}
-        sortOptions={FACE_SORT_OPTIONS}
+        sortOptions={sortOptions}
         displayMode={displayMode}
         onDisplayModeChange={setDisplayMode}
         showClearAllObjectFilters={false}
@@ -795,7 +854,7 @@ export function FacesPage({ onNavigate }: Props) {
         onSelectAllMatching={listData.infinitePageSize ? selectAll : undefined}
         selectAllMatchingLabel="Select shown"
         infiniteScroll={listData.infiniteScroll}
-        criteriaDefinitions={FACE_CRITERIA}
+        criteriaDefinitions={criteriaDefinitions}
         objectFilter={appliedObjectFilter}
         onObjectFilterChange={handleObjectFilterChange}
         selectedIds={selectedIds}
@@ -891,11 +950,13 @@ export function FacesPage({ onNavigate }: Props) {
               <FaceTile
                 face={face}
                 onClick={(toggleOptions) =>
-                  selecting ? toggle(face.id, toggleOptions) : onNavigate({ page: "face", id: face.id })
+                  selecting ? toggle(face.id, toggleOptions) : onNavigate(faceRoute(face.id, opensSuspicious))
                 }
+                appearanceView={opensSuspicious ? "suspicious" : undefined}
                 selected={selectedIds.has(face.id)}
                 onSelect={(toggleOptions) => toggle(face.id, toggleOptions)}
                 selecting={selecting}
+                hideName
               >
                 {face.performerId ? (
                   <LinkedPerformerSummary face={face} onNavigate={onNavigate} canReadPerformers={canReadPerformers} />
@@ -908,6 +969,7 @@ export function FacesPage({ onNavigate }: Props) {
                     canWriteFaces={canWriteFaces}
                     onOpenCompare={(suggestion) => setComparison({ face, suggestion })}
                     onLinkSuggestion={(suggestion) => handleConfirmSuggestion(face, suggestion)}
+                    onRejectSuggestion={(suggestion) => handleRejectSuggestion(face, suggestion)}
                     actionDisabled={pendingDecisionFaces.has(face.id)}
                   />
                 )}
@@ -917,11 +979,13 @@ export function FacesPage({ onNavigate }: Props) {
         ) : (
           <FaceListTable
             faces={items}
+            opensSuspicious={opensSuspicious}
             onNavigate={onNavigate}
             canReadPerformers={canReadPerformers}
             canWriteFaces={canWriteFaces}
             onOpenCompare={(face, suggestion) => setComparison({ face, suggestion })}
             onLinkSuggestion={(face, suggestion) => handleConfirmSuggestion(face, suggestion)}
+            onRejectSuggestion={handleRejectSuggestion}
             busyFaceIds={pendingDecisionFaces}
             selectedIds={selectedIds}
             onToggle={toggle}
@@ -1117,24 +1181,34 @@ export function FacesPage({ onNavigate }: Props) {
   );
 }
 
+function faceRoute(id: number, suspicious: boolean): Route {
+  return suspicious
+    ? { page: "face", id, detailTab: "appearances", appearanceView: "suspicious" }
+    : { page: "face", id };
+}
+
 function FaceListTable({
   faces,
+  opensSuspicious,
   onNavigate,
   canReadPerformers,
   canWriteFaces,
   onOpenCompare,
   onLinkSuggestion,
+  onRejectSuggestion,
   busyFaceIds,
   selectedIds,
   onToggle,
   selecting,
 }: {
   faces: Face[];
+  opensSuspicious: boolean;
   onNavigate: (r: any) => void;
   canReadPerformers: boolean;
   canWriteFaces: boolean;
   onOpenCompare: (face: Face, suggestion: FaceTopSuggestion) => void;
   onLinkSuggestion: (face: Face, suggestion: FaceTopSuggestion) => void;
+  onRejectSuggestion: (face: Face, suggestion: FaceTopSuggestion) => void;
   busyFaceIds: Set<number>;
   selectedIds: Set<number>;
   onToggle: MultiSelectToggleHandler;
@@ -1156,11 +1230,13 @@ function FaceListTable({
           <FaceListRow
             key={face.id}
             face={face}
+            route={faceRoute(face.id, opensSuspicious)}
             onNavigate={onNavigate}
             canReadPerformers={canReadPerformers}
             canWriteFaces={canWriteFaces}
             onOpenCompare={(suggestion) => onOpenCompare(face, suggestion)}
             onLinkSuggestion={(suggestion) => onLinkSuggestion(face, suggestion)}
+            onRejectSuggestion={(suggestion) => onRejectSuggestion(face, suggestion)}
             actionDisabled={busyFaceIds.has(face.id)}
             selected={selectedIds.has(face.id)}
             onToggle={(toggleOptions) => onToggle(face.id, toggleOptions)}
@@ -1202,11 +1278,13 @@ function useFaceListDensity(): FaceListDensity {
 
 function FaceListRow({
   face,
+  route,
   onNavigate,
   canReadPerformers,
   canWriteFaces,
   onOpenCompare,
   onLinkSuggestion,
+  onRejectSuggestion,
   actionDisabled,
   selected,
   onToggle,
@@ -1214,11 +1292,13 @@ function FaceListRow({
   density,
 }: {
   face: Face;
+  route: Route;
   onNavigate: (r: any) => void;
   canReadPerformers: boolean;
   canWriteFaces: boolean;
   onOpenCompare: (suggestion: FaceTopSuggestion) => void;
   onLinkSuggestion: (suggestion: FaceTopSuggestion) => void;
+  onRejectSuggestion: (suggestion: FaceTopSuggestion) => void;
   actionDisabled?: boolean;
   selected: boolean;
   onToggle: BoundMultiSelectToggleHandler;
@@ -1229,12 +1309,13 @@ function FaceListRow({
 
   return (
     <div
+      data-result-item
       onClick={selecting ? (event) => onToggle(toggleOptionsFromEvent(event)) : undefined}
       className={`group relative cursor-pointer px-4 ${density.rowPaddingClassName} transition-colors ${selected ? "bg-accent/10" : "hover:bg-surface/40"}`}
     >
       <RouteCardLinkOverlay
-        route={{ page: "face", id: face.id }}
-        onClick={() => onNavigate({ page: "face", id: face.id })}
+        route={route}
+        onClick={() => onNavigate(route)}
         label={`Open face ${title}`}
         disabled={selecting}
         selectionSafeZone
@@ -1263,7 +1344,9 @@ function FaceListRow({
               </div>
             ) : null}
             <div className="min-w-0">
-              <div className="truncate text-sm font-medium text-foreground">{title}</div>
+              <div className="truncate text-sm font-medium text-foreground" title={title}>
+                {title}
+              </div>
               {density.showMeta ? (
                 <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-secondary">
                   {face.performerId ? (
@@ -1293,6 +1376,7 @@ function FaceListRow({
               canWriteFaces={canWriteFaces}
               onOpenCompare={onOpenCompare}
               onLinkSuggestion={onLinkSuggestion}
+              onRejectSuggestion={onRejectSuggestion}
               actionDisabled={actionDisabled}
               compact
             />
@@ -1310,13 +1394,15 @@ function FaceListRow({
   );
 }
 
-function TopSuggestionFooter({
+export function TopSuggestionFooter({
+  face,
   suggestion,
   onNavigate,
   canReadPerformers,
   canWriteFaces,
   onOpenCompare,
   onLinkSuggestion,
+  onRejectSuggestion,
   actionDisabled,
   compact = false,
 }: {
@@ -1327,11 +1413,23 @@ function TopSuggestionFooter({
   canWriteFaces: boolean;
   onOpenCompare: (suggestion: FaceTopSuggestion) => void;
   onLinkSuggestion: (suggestion: FaceTopSuggestion) => void;
+  onRejectSuggestion: (suggestion: FaceTopSuggestion) => void;
   actionDisabled?: boolean;
   compact?: boolean;
 }) {
   if (!suggestion) {
-    return <div className="text-xs text-secondary">No top suggestion yet.</div>;
+    // The list row already shows the name in its own column; the card has nowhere else for it.
+    const name = compact ? undefined : faceStoredName(face);
+    return (
+      <div className="space-y-1">
+        {name ? (
+          <div className="truncate text-sm font-medium text-foreground" title={name}>
+            {name}
+          </div>
+        ) : null}
+        <div className="text-xs text-secondary">No top suggestion yet.</div>
+      </div>
+    );
   }
 
   const localPerformerId =
@@ -1362,7 +1460,11 @@ function TopSuggestionFooter({
       <div className="min-w-0 flex-1 space-y-1">
         <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">Top suggestion</div>
         {performerLinkProps ? (
-          <a {...performerLinkProps} className="block truncate text-sm font-medium text-accent hover:underline">
+          <a
+            {...performerLinkProps}
+            className="block truncate text-sm font-medium text-accent hover:underline"
+            title={suggestion.performerName}
+          >
             {suggestion.performerName}
           </a>
         ) : suggestion.externalUrl ? (
@@ -1371,13 +1473,16 @@ function TopSuggestionFooter({
             target="_blank"
             rel="noopener noreferrer"
             className="block truncate text-sm font-medium text-accent hover:underline"
+            title={suggestion.performerName}
           >
             {suggestion.performerName}
           </a>
         ) : (
-          <div className="truncate text-sm font-medium text-foreground">{suggestion.performerName}</div>
+          <div className="truncate text-sm font-medium text-foreground" title={suggestion.performerName}>
+            {suggestion.performerName}
+          </div>
         )}
-        <div className={canWriteFaces ? "pr-20 text-xs text-secondary" : "text-xs text-secondary"}>
+        <div className={canWriteFaces ? "truncate pr-24 text-xs text-secondary" : "text-xs text-secondary"}>
           {formatPercent(suggestion.confidence)}% confidence
         </div>
       </div>
@@ -1391,7 +1496,7 @@ function TopSuggestionFooter({
               onLinkSuggestion(suggestion);
             }}
             disabled={actionDisabled}
-            title="Link"
+            title={`Link to top suggestion: ${suggestion.performerName}`}
             aria-label="Link top suggestion"
             className="inline-flex items-center gap-1 rounded-lg border border-accent bg-accent/10 px-1.5 py-1 text-xs font-medium text-accent transition-colors hover:bg-accent/15 disabled:cursor-not-allowed disabled:opacity-60"
           >
@@ -1412,6 +1517,21 @@ function TopSuggestionFooter({
           >
             <Fingerprint className="h-3.5 w-3.5" />
             <span className="sr-only">Compare</span>
+          </button>
+          <button
+            type="button"
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onRejectSuggestion(suggestion);
+            }}
+            disabled={actionDisabled}
+            title={`Reject: not ${suggestion.performerName}`}
+            aria-label="Reject top suggestion"
+            className="inline-flex items-center gap-1 rounded-lg border border-border px-1.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-red-400 hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <X className="h-3.5 w-3.5" />
+            <span className="sr-only">Reject</span>
           </button>
         </div>
       ) : null}
@@ -1443,13 +1563,23 @@ function LinkedPerformerSummary({
 
   return (
     <div className={`relative z-10 ${compact ? "text-xs" : "space-y-1"}`}>
-      <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">Linked performer</div>
+      <div className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-muted">
+        <Link2 className="h-3 w-3 shrink-0 text-emerald-500" aria-hidden="true" />
+        Linked performer
+      </div>
       {performerLinkProps ? (
-        <a {...performerLinkProps} className="truncate text-sm font-medium text-accent hover:underline">
+        <a
+          {...performerLinkProps}
+          className="truncate text-sm font-medium text-accent hover:underline"
+          title={face.performerName || `Performer #${performerId}`}
+        >
           {face.performerName || `Performer #${performerId}`}
         </a>
       ) : (
-        <div className="truncate text-sm font-medium text-foreground">
+        <div
+          className="truncate text-sm font-medium text-foreground"
+          title={face.performerName || `Performer #${performerId}`}
+        >
           {face.performerName || `Performer #${performerId}`}
         </div>
       )}

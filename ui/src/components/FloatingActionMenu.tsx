@@ -1,3 +1,4 @@
+import { useOverlayFocus } from "../hooks/useOverlayFocus";
 import { type ReactNode, type RefObject, useRef } from "react";
 import { createPortal } from "react-dom";
 import { type PopoverAlign, usePopoverPosition } from "../hooks/usePopoverPosition";
@@ -28,6 +29,7 @@ export function FloatingActionMenu({
   const backdropPointerDownRef = useRef(false);
   const { style } = usePopoverPosition(open, anchorRef, menuRef, { align, offset });
 
+  useOverlayFocus(open, menuRef, onClose, role === "menu" ? "menu" : "dialog");
   if (!open || typeof document === "undefined") return null;
 
   return createPortal(
@@ -46,6 +48,7 @@ export function FloatingActionMenu({
     >
       <div
         ref={menuRef}
+        tabIndex={-1}
         className={[
           "absolute z-[60] overflow-x-hidden overflow-y-auto rounded-lg border border-border bg-surface shadow-xl",
           className,

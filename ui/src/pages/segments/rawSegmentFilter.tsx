@@ -5,6 +5,7 @@ import type { FilterDialogCustomSection } from "../../components/filterCriteriaT
 import {
   readBoolCriterion,
   readMultiIdCriterionIds,
+  readMultiIdCriterionDepth,
   readNumberCriterion,
   readStringCriterion,
   readStringCriterionValue,
@@ -18,6 +19,7 @@ import {
 export type { SegmentNumberCriterionValue, SegmentStringCriterionValue, SegmentTimestampCriterionValue };
 
 export interface RawSegmentFilterValue {
+  expression?: import("../../api/types").FilterExpression;
   sourceCategory?: "user" | "extensions";
   sourceKey?: string;
   kind?: string;
@@ -104,6 +106,10 @@ export function readRawSegmentListFilter(objectFilter: Record<string, unknown>) 
   const rawSourceKey = readStringCriterion(objectFilter.rawSourceCriterion);
 
   return {
+    expression: objectFilter._filterExpression as RawSegmentFilterValue["expression"],
+    videoTagIds: readMultiIdCriterionIds(objectFilter.videoTagsCriterion),
+    videoTagDepth: readMultiIdCriterionDepth(objectFilter.videoTagsCriterion),
+    tagDepth: readMultiIdCriterionDepth(objectFilter.rawTagsCriterion),
     videoTitle: readStringCriterion(objectFilter.videoTitleCriterion) || undefined,
     videoIds: videoSelection.includeIds,
     excludeVideoIds: videoSelection.excludeIds,

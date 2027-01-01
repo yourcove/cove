@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { tags, tagGroups } from "../api/client";
 import { useEntityEngagementBatch } from "../hooks/useEntityEngagementBatch";
+import { usePrefetchBookmarkStates } from "../state/bookmarkStates";
 import type { Tag, TagCreate, TagFilterCriteria } from "../api/types";
 import { ListPage, type DisplayMode } from "../components/ListPage";
 import { useMultiSelect } from "../hooks/useMultiSelect";
@@ -110,6 +111,8 @@ export function TagsPage({ onNavigate }: Props) {
     "tag",
     items.map((item) => item.id),
   );
+  // Only the grid's cards have a Save for Later button.
+  usePrefetchBookmarkStates("tag", displayMode === "grid" ? items.map((item) => item.id) : []);
   const selectionItems: Array<Pick<Tag, "id" | "name" | "imagePath">> =
     displayMode === "graph" ? (graphData?.items ?? []) : items;
   const selectionResetKey = useMemo(

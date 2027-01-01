@@ -30,3 +30,19 @@ export function hasDocumentKeyboardOverlay(target: EventTarget | null) {
     (target instanceof Element && target.closest("[role='listbox'], [role='menu']") != null)
   );
 }
+
+// Some older overlays (such as the video queue) only mark their full-screen backdrop.
+export function hasBlockingBackdrop() {
+  return document.querySelector(".fixed.inset-0:not(.pointer-events-none)") != null;
+}
+
+export function hasPageKeyboardOverlay(target: EventTarget | null) {
+  return hasDocumentKeyboardOverlay(target) || hasBlockingBackdrop();
+}
+
+/** Viewer bindings can run in their own dialog, but not a menu or dialog above it. */
+export function isNestedKeyboardOverlay(target: EventTarget | null) {
+  const overlay =
+    target instanceof Element ? target.closest("[role=dialog], [role=menu], [role=listbox], [aria-modal=true]") : null;
+  return !!overlay && !overlay.hasAttribute("data-keyboard-viewer");
+}

@@ -118,7 +118,7 @@ two-argument call still resolves to the modern overload — no ambiguity either 
   parameter type are both part of the signature, while in-repo assignments keep compiling. Keep the
   declared type and store the more specific instance in it. If the richer type genuinely has to be the
   declared type, accept the break deliberately: keep the `CP` entry in `CompatibilitySuppressions.xml`
-  with a comment explaining it, and list it as a breaking change in `CHANGELOG.md`.
+  with a comment explaining it, and record the breaking change in `releases/pending/<slug>.required.md`.
   `PerformerFilter.CountryCriterion` is the example.
 - **Adding an abstract member to an interface extensions implement** (`IExtension`, `IUIExtension`,
   and friends) — give it a default implementation, or every existing extension fails to load.

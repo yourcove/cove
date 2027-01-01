@@ -52,6 +52,15 @@ describe("LoadedImage", () => {
     expect(screen.getByText("No cover")).toBeVisible();
   });
 
+  it("preloads an empty crossOrigin in anonymous mode", () => {
+    vi.stubGlobal("Image", FakePreload);
+    const view = render(<LoadedImage src="/a.jpg" alt="Frame" />);
+    fireEvent.load(screen.getByRole("img", { name: "Frame" }));
+
+    view.rerender(<LoadedImage src="/b.jpg" alt="Frame" crossOrigin="" />);
+    expect(preloadOf("/b.jpg").crossOrigin).toBe("anonymous");
+  });
+
   it("keeps a shown picture up while its replacement loads, then swaps it in", () => {
     vi.stubGlobal("Image", FakePreload);
     const view = render(<LoadedImage src="/a.jpg" alt="Frame" />);

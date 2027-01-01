@@ -39,7 +39,7 @@ describe("custom field filter section relative dates", () => {
     render(<>{section.renderEditor(value, () => {})}</>);
     const input = screen.getByDisplayValue("-1h30min");
     expect(input).toBeValid();
-    expect(input).toHaveAttribute("placeholder", "yyyy-MM-ddTHH:mm:ss or -1h30min");
+    expect(input).toHaveAttribute("placeholder", "yyyy-MM-dd or -1h30min");
   });
 
   it("accepts day offsets but rejects time units on a date field", () => {
@@ -57,4 +57,20 @@ describe("custom field filter section relative dates", () => {
       section.sanitize?.([{ ...criterion("recorded_at", "-1h", "BETWEEN"), value2: "+1.5s" } as CustomFieldCriterion]),
     ).toEqual([]);
   });
+});
+
+it("keeps the custom field key and shows a whole day when reopening a timestamp", () => {
+  const saved = section.sanitize?.([criterion("recorded_at", "2026-07-01", "EQUALS")]);
+  expect(saved).toEqual([
+    expect.objectContaining({
+      key: "recorded_at",
+      type: "timestamp",
+      modifier: "BETWEEN",
+      value: new Date(2026, 6, 1).toISOString(),
+    }),
+  ]);
+  expect(section.summarize?.(saved)).toBe("Recorded At Equals 2026-07-01");
+  render(<>{section.renderEditor(saved, () => {})}</>);
+  expect(screen.getByDisplayValue("2026-07-01")).toBeValid();
+  expect(screen.getByLabelText("Choose date and time")).toBeInTheDocument();
 });

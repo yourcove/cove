@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { ResearchIcon } from "./ResearchIcon";
 import { captureActionStatusSession } from "../state/actionStatus";
 import { reportMutationFailure } from "../state/mutationFailure";
 import { reportBatchDownload } from "../utils/reportBatchDownload";
 import { resolveEntityTags, useTagLookup } from "../hooks/useEntityTags";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
+  BookOpenText,
   Clapperboard,
   Download,
   Edit,
@@ -41,6 +43,11 @@ import { GenerateDialog } from "./GenerateDialog";
 import { IdentifyDialog } from "./IdentifyDialog";
 import { MetadataServerBatchDialog } from "./MetadataServerBatchDialog";
 import { VideoQueue } from "./VideoQueue";
+import { audioQueueItem } from "../hooks/useAudioQueueNavigation";
+import { useOptionalAppConfig } from "../state/AppConfigContext";
+import { useOptionalAudioQueue } from "../state/AudioQueueContext";
+import { textQueueItem } from "../hooks/useTextQueueNavigation";
+import { useOptionalTextQueue } from "../state/TextQueueContext";
 import { ExtensionSelectionActions } from "./ExtensionSelectionActions";
 import { MediaScrapeDialog } from "./MediaScrapeDialog";
 import { MergeDialog } from "./MergeDialog";
@@ -288,6 +295,9 @@ export function BulkSelectionActions({
   onNavigate,
   removeFromParent,
 }: Props) {
+  const audioQueue = useOptionalAudioQueue();
+  const textQueue = useOptionalTextQueue();
+  const continuePlaylist = useOptionalAppConfig()?.config?.ui?.continuePlaylistDefault ?? false;
   const [showBulkEdit, setShowBulkEdit] = useState(false);
   const [showMerge, setShowMerge] = useState(false);
   const [showIdentify, setShowIdentify] = useState(false);
@@ -533,7 +543,7 @@ export function BulkSelectionActions({
           onClick={() => setShowIdentify(true)}
           className="flex items-center gap-1 px-2 py-0.5 rounded text-xs text-accent hover:text-accent-hover hover:bg-accent/10"
         >
-          <Search className="w-3 h-3" />
+          <ResearchIcon className="w-3.5 h-3.5" />
           Research
         </button>
       )}
@@ -576,16 +586,33 @@ export function BulkSelectionActions({
       {isAudios && audioItems && onNavigate && (
         <button
           onClick={() => {
-            const selectedAudio = audioItems.find((item) => selectedIds.has(item.id));
-            if (selectedAudio) {
-              onNavigate({ page: "audio", id: selectedAudio.id });
-              onDone();
-            }
+            const selectedAudios = audioItems.filter((item) => selectedIds.has(item.id));
+            if (selectedAudios.length === 0) return;
+            const ids = selectedAudios.map((item) => item.id);
+            audioQueue?.setQueue(ids, ids[0], selectedAudios.map(audioQueueItem), { autoplay: continuePlaylist });
+            onDone();
+            onNavigate({ page: "audio", id: ids[0] });
           }}
           className="flex items-center gap-1 px-2 py-0.5 rounded text-xs text-green-400 hover:text-green-300 hover:bg-green-900/20"
         >
           <Play className="w-3 h-3" />
           Play
+        </button>
+      )}
+      {isTexts && textItems && onNavigate && (
+        <button
+          onClick={() => {
+            const selectedTexts = textItems.filter((item) => selectedIds.has(item.id));
+            if (selectedTexts.length === 0) return;
+            const ids = selectedTexts.map((item) => item.id);
+            textQueue?.setQueue(ids, ids[0], selectedTexts.map(textQueueItem));
+            onDone();
+            onNavigate({ page: "text", id: ids[0] });
+          }}
+          className="flex items-center gap-1 px-2 py-0.5 rounded text-xs text-green-400 hover:text-green-300 hover:bg-green-900/20"
+        >
+          <BookOpenText className="w-3 h-3" />
+          Read
         </button>
       )}
       {canSetParentCover && coverFromSelectionAction && (

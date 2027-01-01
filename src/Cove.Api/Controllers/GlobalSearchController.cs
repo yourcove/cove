@@ -256,11 +256,7 @@ public sealed class GlobalSearchController(
     private IQueryable<Performer> ApplyPerformerSearch(IQueryable<Performer> query, string term)
     {
         var text = FullTextSearchHelpers.Apply(db, query, term);
-        var lower = term.ToLowerInvariant();
-        var aliases = FullTextSearchHelpers.UnionMatchesById(
-            query,
-            text,
-            query.Where(performer => performer.Aliases.Any(alias => alias.Alias.ToLower().Contains(lower))));
+        var aliases = FullTextSearchHelpers.ApplyNameMatches(text, query, term, performer => performer.Aliases.Select(alias => alias.Alias));
         return FullTextSearchHelpers.ApplyRelationalMatches(aliases, query, term,
             tagSelectors: [performer => performer.PerformerTags.Where(link => link.Tag != null).Select(link => link.Tag!)]);
     }
@@ -268,11 +264,7 @@ public sealed class GlobalSearchController(
     private IQueryable<Studio> ApplyStudioSearch(IQueryable<Studio> query, string term)
     {
         var text = FullTextSearchHelpers.Apply(db, query, term);
-        var lower = term.ToLowerInvariant();
-        var aliases = FullTextSearchHelpers.UnionMatchesById(
-            query,
-            text,
-            query.Where(studio => studio.Aliases.Any(alias => alias.Alias.ToLower().Contains(lower))));
+        var aliases = FullTextSearchHelpers.ApplyNameMatches(text, query, term, studio => studio.Aliases.Select(alias => alias.Alias));
         return FullTextSearchHelpers.ApplyRelationalMatches(aliases, query, term,
             tagSelectors: [studio => studio.StudioTags.Where(link => link.Tag != null).Select(link => link.Tag!)]);
     }
@@ -280,11 +272,7 @@ public sealed class GlobalSearchController(
     private IQueryable<Tag> ApplyTagSearch(IQueryable<Tag> query, string term)
     {
         var text = FullTextSearchHelpers.Apply(db, query, term);
-        var lower = term.ToLowerInvariant();
-        return FullTextSearchHelpers.UnionMatchesById(
-            query,
-            text,
-            query.Where(tag => tag.Aliases.Any(alias => alias.Alias.ToLower().Contains(lower))));
+        return FullTextSearchHelpers.ApplyNameMatches(text, query, term, tag => tag.Aliases.Select(alias => alias.Alias));
     }
 
     private IQueryable<Gallery> ApplyGallerySearch(IQueryable<Gallery> query, string term)
@@ -293,13 +281,8 @@ public sealed class GlobalSearchController(
         var relational = FullTextSearchHelpers.ApplyRelationalMatches(text, query, term,
             tagSelectors: [gallery => gallery.GalleryTags.Where(link => link.Tag != null).Select(link => link.Tag!)],
             performerSelectors: [gallery => gallery.GalleryPerformers.Where(link => link.Performer != null).Select(link => link.Performer!)]);
-        var path = term.ToLowerInvariant().Replace('\\', '/');
-        return FullTextSearchHelpers.UnionMatchesById(
-            query,
-            relational,
-            query.Where(gallery =>
-                gallery.Files.Any(file => file.Path.ToLower().Contains(path))
-                || (gallery.Folder != null && gallery.Folder.Path.ToLower().Contains(path))));
+        return FullTextSearchHelpers.ApplyNameMatches(relational, query, term.Replace('\\', '/'),
+            gallery => gallery.Files.Select(file => file.Path), gallery => gallery.Folder!.Path);
     }
 
     private IQueryable<Image> ApplyImageSearch(IQueryable<Image> query, string term)

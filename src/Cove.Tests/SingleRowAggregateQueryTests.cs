@@ -49,7 +49,7 @@ public sealed class SingleRowAggregateQueryTests
             runtimeLogLevelManager: null!,
             NullLogger<SystemController>.Instance);
 
-        var result = await controller.GetStats(TestContext.Current.CancellationToken);
+        var result = await controller.GetStats(ct: TestContext.Current.CancellationToken);
 
         Assert.IsType<StatsDto>(Assert.IsType<OkObjectResult>(result.Result).Value);
     }

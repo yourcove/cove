@@ -2,6 +2,7 @@ using Cove.ApiTests.Builders;
 using Cove.ApiTests.Infrastructure;
 using Cove.Core.Auth;
 using Cove.Core.DTOs;
+using Cove.Core.Entities;
 using Cove.Core.Entities.Auth;
 
 namespace Cove.ApiTests.Tests.Entities.Videos;
@@ -95,6 +96,60 @@ public sealed class VideoMetadataServerApiTests(
         draftFingerprints.Single().GetProperty("hash").GetString().Should().Be(matchingMd5);
         draftFingerprints.Single().GetProperty("algorithm").GetString().Should().Be("MD5");
         draftFingerprints.Single().GetProperty("duration").GetInt32().Should().Be(durationSeconds);
+    }
+
+    [Fact]
+    [CoversEndpoint("POST", "/api/videos/{id:int}/metadata-server/import")]
+    public async Task GivenValuesTypedInTheReview_WhenImported_ThenTheyWinOverTheRecordAndAreHandEdited()
+    {
+        var owner = AsUser();
+        var suffix = Guid.NewGuid().ToString("N");
+        var metadataScene = AsMetadataService().CreateScene(
+            new MetadataServiceSceneBuilder().WithId($"typed-{suffix}").WithTitle($"Remote title {suffix}").Build());
+        var video = await owner.CreateVideoAsync($"Local title {suffix}", TestContext.Current.CancellationToken);
+        var studio = await owner.CreateStudioAsync($"Typed studio {suffix}", TestContext.Current.CancellationToken);
+
+        var missingStudio = () => owner.ImportVideoFromMetadataServiceAsync(video, metadataScene, TestContext.Current.CancellationToken, new VideoReviewEditsDto { StudioId = int.MaxValue });
+        var unknownField = () => owner.ImportVideoFromMetadataServiceAsync(video, metadataScene, TestContext.Current.CancellationToken, new VideoReviewEditsDto { ClearFields = ["rating"] });
+        await missingStudio.Should().ThrowAsync<InvalidOperationException>();
+        await unknownField.Should().ThrowAsync<InvalidOperationException>().WithMessage("*400*");
+        (await owner.GetVideoByIdAsync(video.Id, TestContext.Current.CancellationToken)).Title.Should().Be($"Local title {suffix}");
+
+        var imported = await owner.ImportVideoFromMetadataServiceAsync(video, metadataScene, TestContext.Current.CancellationToken,
+            new VideoReviewEditsDto { Title = "My own title", Details = "My own note", Date = "2020-05", StudioId = studio.Id });
+
+        imported.Title.Should().Be("My own title");
+        imported.Details.Should().Be("My own note");
+        imported.Date.Should().Be("2020-05");
+        imported.StudioId.Should().Be(studio.Id);
+        imported.HandEditedFields.Should().BeEquivalentTo("title", "details", "date", "studio");
+        imported.RemoteIds.Should().ContainSingle(remote => remote.RemoteId == metadataScene.Id);
+    }
+
+    [Fact]
+    [CoversEndpoint("POST", "/api/videos/{id:int}/metadata-server/import")]
+    public async Task GivenCustomFieldsTypedInTheReview_WhenImported_ThenOnlyThoseChange()
+    {
+        var owner = AsUser();
+        var suffix = Guid.NewGuid().ToString("N");
+        var metadataScene = AsMetadataService().CreateScene(
+            new MetadataServiceSceneBuilder().WithId($"custom-{suffix}").WithTitle($"Remote title {suffix}").Build());
+        var video = await owner.CreateVideoAsync($"Local title {suffix}", TestContext.Current.CancellationToken);
+        async Task<string> FieldAsync(string name, string type) => (await owner.CreateCustomFieldDefinitionAsync(
+            new CustomFieldDefinitionCreateDto { Label = $"{name} {suffix}", Type = type, EntityTypes = [CustomFieldEntityTypes.Video] },
+            TestContext.Current.CancellationToken)).Key;
+        var (notes, score, kept) = (await FieldAsync("Notes", CustomFieldTypes.LongText), await FieldAsync("Score", CustomFieldTypes.Number), await FieldAsync("Kept", CustomFieldTypes.Text));
+        Task<VideoDto> ImportAsync(Dictionary<string, object?> values) => owner.ImportVideoFromMetadataServiceAsync(
+            video, metadataScene, TestContext.Current.CancellationToken, new VideoReviewEditsDto { CustomFields = values });
+        await ImportAsync(new() { [score] = 3, [kept] = "Stays" });
+
+        var notANumber = () => ImportAsync(new() { [notes] = "Not saved either", [score] = "many" });
+        await notANumber.Should().ThrowAsync<InvalidOperationException>().WithMessage("*400*");
+        var imported = await ImportAsync(new() { [notes] = "My own note", [score] = null });
+
+        imported.CustomFields!.Keys.Should().BeEquivalentTo(notes, kept);
+        imported.CustomFields[notes].ToString().Should().Be("My own note");
+        imported.CustomFields[kept].ToString().Should().Be("Stays");
     }
 
     [Fact]

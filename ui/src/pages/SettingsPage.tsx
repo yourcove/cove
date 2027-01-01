@@ -56,7 +56,7 @@ import {
   usersApi,
   entityEngagement,
 } from "../api/client";
-import { recentChangelog } from "../data/changelog";
+import { visibleReleases, releaseTitle, releaseUrl } from "../data/changelog";
 import type {
   ExternalIdentityLinkRow,
   ScanOptions,
@@ -93,6 +93,7 @@ import type {
 } from "../api/types";
 import { useExtensions } from "../extensions/ExtensionLoader";
 import { ExtensionLoadFailureDetails } from "../extensions/ExtensionLoadStatus";
+import { resolveExtensionIcon } from "../extensions/extensionIcon";
 import { DOWNLOADER_METADATA_PREFERENCE_ID, getScraperSiteKey } from "../components/videoScrapeUtils";
 import { useAppConfig } from "../state/AppConfigContext";
 import { SFW_HIDDEN_METADATA_BATCH_FIELDS } from "../components/sfwPerformerFields";
@@ -114,6 +115,7 @@ import {
   SelectField,
   TaskCard,
   TextAreaField,
+  ReadOnlyField,
   TextField,
 } from "../components/SettingsPrimitives";
 import {
@@ -526,7 +528,7 @@ const tabDescriptions: Partial<Record<BuiltInSettingsTab, string>> = {
   "api-tokens": "Long-lived personal access tokens. Scope is intersected with your own permissions.",
   "share-links": "Anonymous, time-limited, optionally password-gated read-only links.",
   audit: "Authentication, authorization, and admin action history.",
-  "server-host-network": "Host, port, and runtime listener settings.",
+  "server-host-network": "Host, port, database cache, and request timeout settings.",
   "system-info-about": "Version, project information, and release history.",
   "system-info-runtime-status": "Effective runtime values and shutdown control.",
   "system-info-updates": "Check for new Cove versions, install them, and revert.",
@@ -534,6 +536,7 @@ const tabDescriptions: Partial<Record<BuiltInSettingsTab, string>> = {
 };
 
 const settingsSearchKeywords: Partial<Record<BuiltInSettingsTab, string[]>> = {
+  "server-host-network": ["timeout", "timed out", "slow"],
   "api-tokens": ["api", "token", "personal access token", "swagger", "openapi", "rest api"],
   "my-appearance-theme": [
     "browser search",
@@ -625,39 +628,6 @@ const settingsSearchKeywords: Partial<Record<BuiltInSettingsTab, string[]>> = {
   "system-info-updates": ["update", "upgrade", "new version", "release notes", "nightly", "revert", "auto-update"],
   logs: ["logs", "tail", "server log level", "filter", "trace", "debug"],
 };
-
-const extensionSettingsTabIcons: Record<string, typeof FolderOpen> = {
-  database: Database,
-  download: Download,
-  filetext: FileText,
-  folderopen: FolderOpen,
-  harddrive: HardDrive,
-  history: History,
-  info: Info,
-  keyboard: Keyboard,
-  keyround: KeyRound,
-  layers: Layers,
-  monitor: Monitor,
-  playcircle: PlayCircle,
-  plug: Plug,
-  scrolltext: ScrollText,
-  search: Search,
-  searchcode: SearchCode,
-  server: Server,
-  shield: Shield,
-  upload: Upload,
-  usercog: UserCog,
-  users: Users,
-};
-
-function resolveExtensionSettingsTabIcon(iconName?: string): typeof FolderOpen {
-  if (!iconName) {
-    return Plug;
-  }
-
-  const normalized = iconName.replace(/[^a-z0-9]/gi, "").toLowerCase();
-  return extensionSettingsTabIcons[normalized] ?? Plug;
-}
 
 const SETTINGS_TAB_QUERY_KEY = "tab";
 const SETTINGS_NAV_GROUPS_STORAGE_KEY = "cove-settings-nav-groups";
@@ -981,7 +951,7 @@ function emptyDownloaderSiteCredential(): DownloaderSiteCredentialConfig {
 }
 
 function emptyMetadataServer(): MetadataServer {
-  return { name: "", endpoint: "", apiKey: "", maxRequestsPerMinute: 240 };
+  return { name: "", endpoint: "", apiKey: "", maxRequestsPerMinute: 240, userAgent: "" };
 }
 
 function defaultIdentifyDefaults(): IdentifyDefaultsConfig {
@@ -989,6 +959,7 @@ function defaultIdentifyDefaults(): IdentifyDefaultsConfig {
     createTags: true,
     createPerformers: true,
     createStudios: true,
+    markOrganized: false,
     autoApplyMinConfidence: 95,
     multipleServers: "fill-gaps",
   };
@@ -1353,6 +1324,7 @@ function normalizeConfig(config: CoveConfig): CoveConfig {
           endpoint: box.endpoint.trim(),
           apiKey: box.apiKey.trim(),
           maxRequestsPerMinute: box.maxRequestsPerMinute,
+          userAgent: box.userAgent?.trim() ?? "",
         }))
         .filter((box) => box.endpoint !== ""),
       scraperPreferences: (config.scraping.scraperPreferences ?? [])
@@ -1388,6 +1360,24 @@ function normalizeConfig(config: CoveConfig): CoveConfig {
   };
 }
 
+const REQUEST_TIMEOUT_OPTIONS = [
+  { value: "15", label: "15 seconds (default)" },
+  { value: "30", label: "30 seconds" },
+  { value: "60", label: "1 minute" },
+  { value: "120", label: "2 minutes" },
+  { value: "300", label: "5 minutes" },
+  { value: "600", label: "10 minutes" },
+  { value: "0", label: "No limit" },
+];
+
+/** The choices, with the current value added when the settings file holds one that is not among them. */
+function requestTimeoutOptions(seconds: number | undefined) {
+  if (seconds === undefined || REQUEST_TIMEOUT_OPTIONS.some((option) => option.value === String(seconds))) {
+    return REQUEST_TIMEOUT_OPTIONS;
+  }
+  return [{ value: String(seconds), label: `${seconds} seconds` }, ...REQUEST_TIMEOUT_OPTIONS];
+}
+
 export function SettingsPage() {
   const { config, status, configLoading, statusLoading } = useAppConfig();
   const sfwMode = status?.sfwMode === true;
@@ -1408,6 +1398,8 @@ export function SettingsPage() {
       .map((page) => ({ value: page.route, label: page.label })),
   ];
   const canWriteSystemSettings = hasPermission("system.settings.write");
+  // While authentication is off, every request runs as the owner.
+  const canChangeTrust = hasPermission("*");
   const canShutdownSystem = hasPermission("system.shutdown");
   const askConfirmation = useConfirmation(canShutdownSystem);
   const canReadSegments = hasPermission("segments.read");
@@ -1434,7 +1426,7 @@ export function SettingsPage() {
       .map((tab) => ({
         key: tab.key.toLowerCase(),
         label: tab.label,
-        icon: resolveExtensionSettingsTabIcon(tab.icon),
+        icon: resolveExtensionIcon(tab.icon, Plug),
         order: tab.order,
         parentTabKey: tab.parentTabKey?.toLowerCase(),
         description: tab.description,
@@ -1616,6 +1608,18 @@ export function SettingsPage() {
       ),
     [availableDownloaders],
   );
+
+  const setMetadataServerUserAgent = (index: number, userAgent: string) => {
+    updateDraft((current) => ({
+      ...current,
+      scraping: {
+        ...current.scraping,
+        metadataServers: current.scraping.metadataServers.map((item, itemIndex) =>
+          itemIndex === index ? { ...item, userAgent } : item,
+        ),
+      },
+    }));
+  };
 
   const updateScraperPreference = (entityType: string, site: string, scraperId: string) => {
     updateDraft((current) => ({
@@ -2527,7 +2531,7 @@ export function SettingsPage() {
                           />
                           <CheckboxLabel
                             label="May be offline"
-                            description="For an external or network drive that is often disconnected. File Health does not report the folder as a problem while it is missing, empty or cannot be read. Clean and File Health leave records alone while their library folder itself is missing, empty or unreadable, with or without this. A drive mounted in a subfolder of a library folder is only covered when it is added as a library folder of its own."
+                            description="For an external or network drive that is often disconnected. File Health does not report the folder, or a folder directly inside it, as a problem while it is missing, empty or cannot be read. Clean and File Health leave the records in such a folder alone, with or without this. A drive mounted deeper inside a library folder is only covered when it is added as a library folder of its own."
                             checked={path.mayBeOffline ?? false}
                             onChange={(checked) =>
                               updateDraft((current) => ({
@@ -2667,19 +2671,17 @@ export function SettingsPage() {
                   description="FFmpeg binaries, frame extraction, hardware acceleration, and transcode options."
                 >
                   <div className="space-y-4">
-                    <div className="grid gap-4 md:grid-cols-2">
-                      <TextField
-                        label="FFmpeg path"
-                        value={draft.ffmpegPath ?? ""}
-                        onChange={(value) => updateDraft((d) => ({ ...d, ffmpegPath: value || undefined }))}
-                        placeholder="C:\\ffmpeg\\bin\\ffmpeg.exe"
-                      />
-                      <TextField
-                        label="FFprobe path"
-                        value={draft.ffprobePath ?? ""}
-                        onChange={(value) => updateDraft((d) => ({ ...d, ffprobePath: value || undefined }))}
-                        placeholder="C:\\ffmpeg\\bin\\ffprobe.exe"
-                      />
+                    <div>
+                      <div className="grid gap-4 md:grid-cols-2">
+                        <ReadOnlyField label="FFmpeg path" value={draft.ffmpegPath ?? ""} placeholder="Not found" />
+                        <ReadOnlyField label="FFprobe path" value={draft.ffprobePath ?? ""} placeholder="Not found" />
+                      </div>
+                      <p className="mt-1 text-xs text-secondary">
+                        Cove finds FFmpeg when it starts. To use another build, set the <code>COVE__FfmpegPath</code>{" "}
+                        and <code>COVE__FfprobePath</code> environment variables on the server, or edit{" "}
+                        <code>ffmpegPath</code> and <code>ffprobePath</code> in <code>cove-config.json</code>. In that
+                        file, write Windows paths with forward slashes. Then restart Cove.
+                      </p>
                     </div>
                     <div>
                       <SelectField
@@ -3110,6 +3112,13 @@ export function SettingsPage() {
                       checked={draft.createGalleriesFromFolders}
                       onChange={(checked) =>
                         updateDraft((current) => ({ ...current, createGalleriesFromFolders: checked }))
+                      }
+                    />
+                    <CheckboxLabel
+                      label="Update details of existing videos after an upgrade"
+                      checked={draft.updateVideoDetailsAfterUpgrade}
+                      onChange={(checked) =>
+                        updateDraft((current) => ({ ...current, updateVideoDetailsAfterUpgrade: checked }))
                       }
                     />
                     <CheckboxLabel
@@ -3737,7 +3746,7 @@ export function SettingsPage() {
                     </div>
                     <CheckboxLabel
                       label="Auto-advance to the next item in a list"
-                      description="When a video finishes, automatically play the next item in the active list or playlist."
+                      description="When a video or audio finishes, automatically play the next item in the active list or playlist."
                       checked={draft.ui.continuePlaylistDefault}
                       onChange={(checked) =>
                         updateDraft((d) => ({ ...d, ui: { ...d.ui, continuePlaylistDefault: checked } }))
@@ -4011,7 +4020,7 @@ export function SettingsPage() {
                 <CheckboxLabel
                   label="Authentication required"
                   checked={draft.security.enabled}
-                  disabled={ownerFormSaving}
+                  disabled={ownerFormSaving || !canChangeTrust}
                   onChange={(checked) => {
                     void (async () => {
                       // Turning authentication on while the owner has no password would leave nobody
@@ -4035,6 +4044,11 @@ export function SettingsPage() {
                     })();
                   }}
                 />
+                {!canChangeTrust ? (
+                  <div className="text-sm text-secondary">
+                    Only an owner can turn authentication on or off, or change the trusted hosts.
+                  </div>
+                ) : null}
                 {ownerSignInSetupOpen ? (
                   <OwnerSignInSetup
                     onCancel={() => setOwnerSignInSetupOpen(false)}
@@ -4084,7 +4098,10 @@ export function SettingsPage() {
                     <strong> before</strong> disabling authentication.
                   </div>
                 ) : null}
-                <div className="rounded-lg border border-border bg-background px-3 py-3">
+                <fieldset
+                  disabled={!canChangeTrust}
+                  className="rounded-lg border border-border bg-background px-3 py-3"
+                >
                   <div className="font-medium text-foreground">Trusted hosts</div>
                   <div className="mt-1 text-sm text-secondary">
                     Hostnames listed here are treated as trusted even when authentication is disabled, so the outside-IP
@@ -4112,7 +4129,7 @@ export function SettingsPage() {
                               },
                             }))
                           }
-                          className="flex-1 rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground focus:border-accent focus:outline-none"
+                          className="flex-1 disabled:opacity-60 rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground focus:border-accent focus:outline-none"
                         />
                         <button
                           type="button"
@@ -4127,7 +4144,7 @@ export function SettingsPage() {
                               },
                             }))
                           }
-                          className="inline-flex justify-center rounded-lg border border-red-500/50 px-3 py-2 text-sm font-medium text-red-300 hover:bg-red-500/10"
+                          className="inline-flex disabled:opacity-60 justify-center rounded-lg border border-red-500/50 px-3 py-2 text-sm font-medium text-red-300 hover:bg-red-500/10"
                         >
                           Remove
                         </button>
@@ -4144,12 +4161,12 @@ export function SettingsPage() {
                           },
                         }))
                       }
-                      className="inline-flex justify-center rounded-lg border border-border px-3 py-2 text-sm font-medium text-foreground hover:border-accent hover:text-accent"
+                      className="inline-flex disabled:opacity-60 justify-center rounded-lg border border-border px-3 py-2 text-sm font-medium text-foreground hover:border-accent hover:text-accent"
                     >
                       Add trusted host
                     </button>
                   </div>
-                </div>
+                </fieldset>
                 <CheckboxLabel
                   label="Allow anonymous share links"
                   checked={draft.security.allowAnonymousShareLinks}
@@ -4444,6 +4461,23 @@ export function SettingsPage() {
                             </button>
                           </div>
                         </div>
+                        <div className="mt-3 flex flex-col gap-3 md:flex-row md:items-end">
+                          <div className="min-w-0 flex-1">
+                            <TextField
+                              label="User agent"
+                              value={metadataServer.userAgent ?? ""}
+                              onChange={(value) => setMetadataServerUserAgent(index, value)}
+                              placeholder="Leave empty to identify as Cove"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setMetadataServerUserAgent(index, navigator.userAgent)}
+                            className="inline-flex items-center justify-center gap-2 rounded-xl border border-border px-3 py-2 text-sm text-foreground hover:border-accent hover:text-accent"
+                          >
+                            Use this browser's
+                          </button>
+                        </div>
                         {validation && (
                           <p className={`mt-3 text-sm ${validation.valid ? "text-emerald-300" : "text-red-300"}`}>
                             {validation.status}
@@ -4664,6 +4698,22 @@ export function SettingsPage() {
                           }))
                         }
                       />
+                      <CheckboxLabel
+                        label="Mark researched videos as organized"
+                        checked={draft.scraping.identifyDefaults.markOrganized}
+                        onChange={(checked) =>
+                          updateDraft((current) => ({
+                            ...current,
+                            scraping: {
+                              ...current.scraping,
+                              identifyDefaults: {
+                                ...current.scraping.identifyDefaults,
+                                markOrganized: checked,
+                              },
+                            },
+                          }))
+                        }
+                      />
                     </div>
                     <div className="flex items-start gap-2 rounded-xl border border-border bg-card px-3 py-2 text-xs text-secondary">
                       <Info className="h-4 w-4 text-accent mt-0.5 flex-shrink-0" />
@@ -4769,6 +4819,38 @@ export function SettingsPage() {
           </SectionCard>
         )}
 
+        {resolvedActiveTab === "server-host-network" && (
+          <SectionCard
+            title="Request Timeout"
+            description="Requests normally finish within the default 15 seconds. With a very large library or a very complex query, one can occasionally need longer and time out. Choose a longer limit here if that happens."
+          >
+            <div className="space-y-4">
+              <div className="grid gap-4 md:grid-cols-2">
+                <SelectField
+                  label="Request timeout"
+                  description="How long the browser waits for a list, search or other request before it stops with an error."
+                  value={String(draft.requestTimeoutSeconds ?? 15)}
+                  options={requestTimeoutOptions(draft.requestTimeoutSeconds)}
+                  onChange={(value) => updateDraft((current) => ({ ...current, requestTimeoutSeconds: Number(value) }))}
+                />
+              </div>
+              <p className="text-sm text-secondary">
+                Please also{" "}
+                <a
+                  href="https://github.com/yourcove/cove/issues/new?template=bug_report.md"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-accent hover:underline"
+                >
+                  report the slow operation
+                </a>{" "}
+                to the development team, so that it can be made faster. Say what you did, how long it took, and roughly
+                how large your library is.
+              </p>
+            </div>
+          </SectionCard>
+        )}
+
         {resolvedActiveTab === "extensions-installed" && <ExtensionsPanel mode="installed" />}
         {activeExtensionSettingsTab && (
           <>
@@ -4859,24 +4941,33 @@ export function SettingsPage() {
               </div>
             </SectionCard>
 
-            <SectionCard title="Release History" description="Recent releases and what changed.">
-              <div className="space-y-6">
-                {recentChangelog(3).map((entry) => (
-                  <div key={entry.version} className="border-l-2 border-accent pl-4">
-                    <h3 className="text-lg font-semibold text-foreground">v{entry.version}</h3>
-                    <p className="text-xs text-muted mt-1">
-                      {entry.date}
-                      {entry.summary ? ` — ${entry.summary}` : ""}
-                    </p>
-                    <ul className="mt-3 space-y-2 text-sm text-secondary">
-                      {entry.highlights.map((highlight, index) => (
-                        <li key={index} className="flex items-start gap-2">
-                          <span className="text-emerald-400 mt-0.5">•</span> {highlight}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
+            <SectionCard title="What’s new" description="Explore recent releases and try examples in your library.">
+              <div className="divide-y divide-border">
+                {visibleReleases(status?.version)
+                  .slice(0, 3)
+                  .map((entry) => (
+                    <a key={entry.version} href={releaseUrl(entry.version)} className="group block py-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="font-semibold text-foreground">{releaseTitle(entry.version)}</h3>
+                        {entry.version === "next" ? (
+                          <span className="rounded bg-accent/15 px-2 py-1 text-xs text-accent">In development</span>
+                        ) : (
+                          <time className="text-xs text-muted">{entry.date}</time>
+                        )}
+                      </div>
+                      <p className="mt-2 text-sm leading-relaxed text-secondary">{entry.summary}</p>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {entry.highlights.map((h) => (
+                          <span key={h} className="rounded bg-surface px-2 py-1 text-xs text-secondary">
+                            {h}
+                          </span>
+                        ))}
+                      </div>
+                      <span className="mt-3 inline-block text-sm font-medium text-accent group-hover:underline">
+                        {entry.version === "next" ? "Preview upcoming changes" : "Read release notes"} →
+                      </span>
+                    </a>
+                  ))}
               </div>
             </SectionCard>
           </>

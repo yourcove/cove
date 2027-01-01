@@ -19,17 +19,14 @@ public class CleanService(
             using var scope = scopeFactory.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<CoveContext>();
             await using var plan = await CleanPlan.CreateAsync(ct);
-            // Records under a library folder that is missing, empty or unreadable (an unplugged drive, an unmounted share)
-            // are unknown, not missing.
+            // Records under a library folder, or a first-level subfolder of one, that is missing, empty or unreadable (an
+            // unplugged drive, an unmounted share) are unknown, not missing.
             // Without this guard one clean with a drive disconnected would delete everything that lives on it.
             var roots = LibraryRootAvailability.FromConfiguration(scope.ServiceProvider.GetService<CoveConfiguration>() ?? new CoveConfiguration());
             var offlineRoots = roots.UnreachableRoots()
                 .Where(root => scopedPaths.Count == 0 || GeneratePathFilter.Contains(root.Path, scopedPaths) || scopedPaths.Any(path => roots.RootFor(path) == root))
                 .Select(root => root.Path)
                 .ToList();
-            if (offlineRoots.Count > 0)
-                logger.LogWarning("Clean is skipping {Count} library folder(s) that are missing, empty or cannot be read: {Roots}", offlineRoots.Count, string.Join(", ", offlineRoots));
-
             foreach (var kind in LibraryFileInspector.Kinds)
             {
                 await LibraryFileInspector.InspectAsync(db, kind, scopedPaths, roots, async batch =>
@@ -41,6 +38,11 @@ public class CleanService(
                 }, progress, ct);
             }
 
+            // Which subfolders hold records, and so which of them are offline, is known only after the inspection.
+            offlineRoots.AddRange(roots.UnreachableSubfolders().Select(folder => folder.Path).Order(StringComparer.Ordinal));
+            if (offlineRoots.Count > 0)
+                logger.LogWarning("Clean is skipping {Count} folder(s) that are missing, empty or cannot be read: {Roots}", offlineRoots.Count, string.Join(", ", offlineRoots));
+
             var missing = await plan.CountAsync("files", ct);
             var videos = await plan.CountAsync("video", ct);
             var images = await plan.CountAsync("image", ct);
@@ -51,7 +53,10 @@ public class CleanService(
                 missing, videos, images, galleries, audios, texts);
             var skippedNote = offlineRoots.Count == 0 ? null
                 : offlineRoots.Count == 1 ? $"Skipped {offlineRoots[0]} because it is missing, empty or cannot be read."
-                : $"Skipped {offlineRoots.Count} library folders that are missing, empty or cannot be read: {string.Join(", ", offlineRoots)}.";
+                : $"Skipped {offlineRoots.Count} folders that are missing, empty or cannot be read: {DescribeFolders(offlineRoots)}.";
+            if (roots.UnreachableSubfolders() is { Count: > 0 } offlineSubfolders)
+                skippedNote += " If you deleted such a folder on purpose, "
+                    + (offlineSubfolders.Any(folder => folder.MayBeOffline) ? "turn off \"May be offline\" for its library folder, " : "") + "run the File Health missing-files check and use \"Folder was removed\" on its issue.";
             if (dryRun)
             {
                 logger.LogInformation("Dry run - no changes made");
@@ -63,11 +68,11 @@ public class CleanService(
             // was checked, so the folders are checked again before anything is deleted, and nothing is deleted if one
             // of them was lost.
             var recheck = LibraryRootAvailability.FromConfiguration(scope.ServiceProvider.GetService<CoveConfiguration>() ?? new CoveConfiguration());
-            var lostRoots = roots.Roots.Where(root => roots.IsReachable(root) && !recheck.IsReachable(root)).Select(root => root.Path).ToList();
+            var lostRoots = roots.FoldersLostBy(recheck).Select(root => root.Path).ToList();
             if (lostRoots.Count > 0)
             {
-                logger.LogWarning("Clean removed nothing: {Count} library folder(s) became missing, empty or unreadable while it was checking them: {Roots}", lostRoots.Count, string.Join(", ", lostRoots));
-                progress.SetSummary($"Nothing was removed: {string.Join(", ", lostRoots)} became missing, empty or unreadable while Clean was checking it. Reconnect it and run Clean again.");
+                logger.LogWarning("Clean removed nothing: {Count} folder(s) became missing, empty or unreadable while it was checking them: {Roots}", lostRoots.Count, string.Join(", ", lostRoots));
+                progress.SetSummary($"Nothing was removed: {DescribeFolders(lostRoots)} became missing, empty or unreadable while Clean was checking it. Reconnect it and run Clean again.");
                 return;
             }
 
@@ -105,6 +110,10 @@ public class CleanService(
                 progress.SetSummary($"Removed {removal.Removed} orphaned items and {pruned} missing files. {skippedNote}");
         }, exclusive: false);
     }
+
+    /// <summary>Names the first few folders in a job summary; the log names them all.</summary>
+    private static string DescribeFolders(IReadOnlyList<string> folders)
+        => folders.Count <= 5 ? string.Join(", ", folders) : $"{string.Join(", ", folders.Take(5))} and {folders.Count - 5} more";
 
     private sealed class OrphanRemoval(int total)
     {

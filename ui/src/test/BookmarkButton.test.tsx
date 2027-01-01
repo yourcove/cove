@@ -39,4 +39,28 @@ describe("BookmarkButton", () => {
     );
     expect(mocks.toggle).toHaveBeenCalledWith({ hostType: "video", hostId: 5, saved: true });
   });
+
+  it("refreshes the lists filtered by Save for Later, also in a related filter, and no others", async () => {
+    mocks.batch.mockResolvedValue([{ hostType: "performer", hostId: 5, saved: true }]);
+    mocks.toggle.mockResolvedValue({ hostType: "performer", hostId: 5, saved: false });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const saved = { saveForLaterCriterion: { value: true } };
+    const filtered = ["performers", { page: 1 }, saved, undefined];
+    const related = ["videos", { page: 1 }, { performerFilterCriterion: { objectFilter: saved } }, undefined];
+    const serialized = ["performers", "infinite", JSON.stringify(saved)];
+    const unfiltered = ["performers", { page: 1 }, { favoriteCriterion: { value: true } }, undefined];
+    for (const key of [filtered, related, serialized, unfiltered]) queryClient.setQueryData(key, { items: [] });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <BookmarkButton hostType="performer" hostId={5} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Remove from Save for Later" }));
+
+    await waitFor(() => expect(queryClient.getQueryState(filtered)?.isInvalidated).toBe(true));
+    expect(queryClient.getQueryState(related)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(serialized)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(unfiltered)?.isInvalidated).toBe(false);
+  });
 });

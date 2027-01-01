@@ -1,7 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using System.Linq.Expressions;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using PermissionKeys = Cove.Core.Auth.Permissions;
+using Cove.Core.DTOs;
 using Cove.Core.Entities;
 using Cove.Core.Interfaces;
 using Cove.Core.Common;
@@ -9,12 +11,19 @@ using Cove.Data.Services;
 
 namespace Cove.Data.Repositories;
 
-public class VideoRepository : IVideoRepository
+public class VideoRepository : IVideoRepository, IVideoResearchBins
 {
     private readonly CoveContext _db;
     private string? _searchText;
     private VideoTextSearch? _searchPlan;
+    private readonly int _folderSubqueryThreshold = FolderSubqueryThreshold;
+
+    internal const int FolderSubqueryThreshold = FolderFiles.SubqueryThreshold;
+
     public VideoRepository(CoveContext db) => _db = db;
+
+    internal VideoRepository(CoveContext db, int folderSubqueryThreshold) : this(db)
+        => _folderSubqueryThreshold = folderSubqueryThreshold;
 
     public async Task<Video?> GetByIdAsync(int id, CancellationToken ct = default)
         => await _db.Videos.FindAsync([id], ct);
@@ -91,7 +100,8 @@ public class VideoRepository : IVideoRepository
         using var relativeDates = RelativeDateEvaluation.Begin();
         var currentPrincipal = _db.CurrentPrincipalForReadOptimization;
         var hasRelatedFilter = filter?.PerformerFilterCriterion != null
-            || FilterExpressionQuery.Contains(expression, leaf => leaf.PerformerFilterCriterion != null);
+            || filter?.GroupsCriterion != null
+            || FilterExpressionQuery.Contains(expression, leaf => leaf.PerformerFilterCriterion != null || leaf.GroupsCriterion != null);
         var readScopePlan = !allowReadScopeOptimization || hasRelatedFilter
             ? null
             : await ReadScopeListOptimization.TryBuildPlanAsync<Video>(
@@ -107,8 +117,11 @@ public class VideoRepository : IVideoRepository
         // names only its own conditions instead of repeating everything applied before the group.
         var expressionRoot = filterQuery;
 
-        async Task<IQueryable<Video>> ApplyLeafAsync(IQueryable<Video> query, VideoFilter leaf, bool applyPerformerCriterion = true)
+        // With excludedFolders, a "not under" condition only adds its folder there, and the caller excludes them together.
+        async Task<IQueryable<Video>> ApplyLeafAsync(IQueryable<Video> query, VideoFilter leaf, bool applyPerformerCriterion = true, List<string>? excludedFolders = null)
         {
+            // Candidate selection and the final query must expand the same original hierarchy roots.
+            leaf = leaf.ShallowCopy();
             ExpandedHierarchyCriterion? expandedTags = null;
             if (HierarchicalCriterionExpander.RequiresExpansion(leaf.TagsCriterion))
             {
@@ -128,8 +141,20 @@ public class VideoRepository : IVideoRepository
                 leaf.PerformerTagsCriterion = expandedPerformerTags.Criterion;
             }
 
+            if (!string.IsNullOrWhiteSpace(leaf.SearchText))
+                query = await ApplyVideoSearchAsync(query, leaf.SearchText, ct);
             query = ApplyFilters(query, leaf, expandedTags?.ValueGroups, expandedTags?.RequiredIdGroups, expandedStudios?.ValueGroups, expandedStudios?.RequiredIdGroups, expandedPerformerTags?.ValueGroups);
             query = await VrLayoutQuery.ApplyAsync(_db, query, leaf, ct);
+            if (leaf.PathCriterion is { Modifier: CriterionModifier.UnderPath } underPath)
+                query = await WhereUnderFoldersAsync(query, [NormalizeFolderPathValue(underPath.Value)], ct);
+            if (leaf.PathCriterion is { Modifier: CriterionModifier.NotUnderPath } notUnderPath)
+            {
+                var folder = NormalizeFolderPathValue(notUnderPath.Value);
+                if (excludedFolders != null)
+                    excludedFolders.Add(folder);
+                else
+                    query = WhereNotUnderFolderText(query, folder);
+            }
             query = await GroupMembershipQuery.ApplyAsync(_db, query, leaf.GroupsCriterion, GroupMembershipQuery.Videos, ct);
             query = await RelatedFilterQuery.ApplySegmentsToVideosAsync(_db, query, leaf.SegmentFilterCriterion, ct);
             return includeRelatedFilters && applyPerformerCriterion
@@ -137,10 +162,10 @@ public class VideoRepository : IVideoRepository
                 : query;
         }
 
-        async Task<IQueryable<Video>> ApplyExpressionNodeAsync(IQueryable<Video> input, FilterExpressionNode<VideoFilter> node)
-            => node.Filter != null ? await ApplyLeafAsync(input, node.Filter) : await ApplyExpressionAsync(input, node.Group!);
+        async Task<IQueryable<Video>> ApplyExpressionNodeAsync(IQueryable<Video> input, FilterExpressionNode<VideoFilter> node, bool anyOfBranch = false)
+            => node.Filter != null ? await ApplyLeafAsync(input, node.Filter) : await ApplyExpressionAsync(input, node.Group!, anyOfBranch);
 
-        async Task<IQueryable<Video>> ApplyExpressionAsync(IQueryable<Video> input, FilterExpression<VideoFilter> group)
+        async Task<IQueryable<Video>> ApplyExpressionAsync(IQueryable<Video> input, FilterExpression<VideoFilter> group, bool anyOfBranch = false)
         {
             if (group.Operator == FilterExpressionOperator.And)
             {
@@ -155,6 +180,8 @@ public class VideoRepository : IVideoRepository
                     : [];
                 if (distinctCriteria.Length > 8)
                     throw new ArgumentException("Distinct related-performer groups may not contain more than 8 matching conditions.", nameof(expression));
+                // Excluding several folders reads the files once for all of them.
+                var excludedFolders = new List<string>();
                 var current = distinctCriteria.Length > 1
                     ? await RelatedFilterQuery.ApplyDistinctVideoPerformersAsync(_db, input, distinctCriteria, ct)
                     : input;
@@ -163,23 +190,44 @@ public class VideoRepository : IVideoRepository
                     var handledDistinctCriterion = distinctCriteria.Length > 1
                         && child.Filter?.PerformerFilterCriterion is { Mode: RelatedFilterMode.AtLeastOne, Exclude: false };
                     current = child.Filter != null
-                        ? await ApplyLeafAsync(current, child.Filter, !handledDistinctCriterion)
-                        : await ApplyExpressionAsync(current, child.Group!);
+                        ? await ApplyLeafAsync(current, child.Filter, !handledDistinctCriterion, excludedFolders)
+                        : await ApplyExpressionAsync(current, child.Group!, anyOfBranch);
                 }
-                return current;
+                // An "any of" branch that tests only the video row is read together with the other such branches, so
+                // its folders must not bring in the files.
+                if (anyOfBranch && FilterExpressionQuery.TestsOnlyTheRow(current, expressionRoot))
+                    return excludedFolders.Aggregate(current, WhereNotUnderFolderText);
+                return await WhereNotUnderFoldersAsync(current, excludedFolders, ct);
             }
             if (group.Operator == FilterExpressionOperator.Not)
                 return FilterExpressionQuery.MatchingNone(input, await ApplyExpressionNodeAsync(expressionRoot, group.Children[0]));
             var branches = new List<IQueryable<Video>>(group.Children.Count);
+            // "Any of" several folders reads the files once for all of them rather than once for each folder.
+            var folders = group.Operator == FilterExpressionOperator.Or ? new List<string>() : null;
             foreach (var child in group.Children)
-                branches.Add(await ApplyExpressionNodeAsync(expressionRoot, child));
+            {
+                if (folders != null && child.Filter != null && OnlyUnderFolder(child.Filter) is { } folder)
+                    folders.Add(folder);
+                else
+                    branches.Add(await ApplyExpressionNodeAsync(expressionRoot, child, anyOfBranch: group.Operator == FilterExpressionOperator.Or));
+            }
+            if (folders is { Count: > 0 })
+            {
+                if (branches.Count == 0)
+                    return await WhereUnderFoldersAsync(input, folders, ct);
+                branches.Add(await WhereUnderFoldersAsync(expressionRoot, folders, ct));
+            }
             return group.Operator == FilterExpressionOperator.JustOne
                 ? FilterExpressionQuery.MatchingExactlyOne(input, branches)
-                : FilterExpressionQuery.MatchingAny(input, branches);
+                : FilterExpressionQuery.MatchingAny(expressionRoot, input, branches);
         }
 
         if (filter != null)
-            filterQuery = await ApplyLeafAsync(filterQuery, filter);
+        {
+            var excludedFolders = new List<string>();
+            filterQuery = await ApplyLeafAsync(filterQuery, filter, excludedFolders: excludedFolders);
+            filterQuery = await WhereNotUnderFoldersAsync(filterQuery, excludedFolders, ct);
+        }
         if (!FilterExpressionQuery.TryValidate(expression, out var expressionError))
             throw new ArgumentException(expressionError, nameof(expression));
         if (expression is { Children.Count: > 0 })
@@ -194,7 +242,7 @@ public class VideoRepository : IVideoRepository
     {
         var filterQuery = await BuildFilteredQueryAsync(filter, findFilter, ct: ct, expression: expression);
 
-        // COUNT runs on the lightweight query â€” no JOINs from Includes
+        // COUNT runs on the lightweight query — no JOINs from Includes
         var perPage = findFilter?.PerPage ?? 25;
 
         // Short-circuit for count-only requests (perPage <= 0)
@@ -328,10 +376,41 @@ public class VideoRepository : IVideoRepository
             ?? new VideoAggregate(0, 0, 0);
     }
 
+    async Task<IReadOnlyList<ResearchBinDto>> IVideoResearchBins.CountAsync(
+        VideoFilter? filter, FindFilter? findFilter, FilterExpression<VideoFilter>? expression, CancellationToken ct)
+    {
+        if (filter != null)
+        {
+            filter.ResearchOutcomeCriterion = null;
+            filter.ResearchConfidenceCriterion = null;
+            filter.ResearchWaitingCriterion = null;
+        }
+
+        var query = await BuildFilteredQueryAsync(filter, findFilter, ct: ct, expression: expression);
+        var counts = await query.AsNoTracking()
+            .SelectMany(
+                video => _db.VideoMatchResults.Where(result => result.VideoId == video.Id).DefaultIfEmpty(),
+                (video, result) => new
+                {
+                    Outcome = result == null ? VideoMatchOutcomes.NoStoredResult : result.Outcome,
+                    From = result == null || result.BestConfidence == null ? (int?)null
+                        : result.BestConfidence >= 0.95 ? 95
+                        : result.BestConfidence >= 0.80 ? 80
+                        : result.BestConfidence >= 0.50 ? 50
+                        : 0,
+                })
+            .GroupBy(item => new { item.Outcome, item.From })
+            .Select(group => new { group.Key.Outcome, group.Key.From, Count = group.Count() })
+            .ToListAsync(ct);
+        return counts.Select(item => new ResearchBinDto { Outcome = item.Outcome, FromPercent = item.From, Count = item.Count }).ToList();
+    }
+
     private IQueryable<Video> ApplyFilters(IQueryable<Video> query, VideoFilter? filter, IReadOnlyList<int[]>? hierarchicalTagGroups = null, IReadOnlyList<int[]>? requiredTagGroups = null, IReadOnlyList<int[]>? hierarchicalStudioGroups = null, IReadOnlyList<int[]>? requiredStudioGroups = null, IReadOnlyList<int[]>? performerTagGroups = null)
     {
         if (filter == null) return query;
         var currentUserId = EngagementQueryHelpers.CurrentUserId(_db);
+            if (filter.ExtensionMatchIds is { } ids)
+                query = query.Where(video => ids.Contains(video.Id));
             if (filter.Ids?.Count > 0)
                 query = query.Where(s => filter.Ids.Contains(s.Id));
             if (!string.IsNullOrEmpty(filter.Title))
@@ -356,7 +435,9 @@ public class VideoRepository : IVideoRepository
             // Advanced criteria
             query = EngagementQueryHelpers.ApplyRatingCriterion(_db, query, currentUserId, RatingHostType.Video, filter.RatingCriterion);
             query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, currentUserId, AffinityHostType.Video, filter.FavoriteCriterion);
+            query = EngagementQueryHelpers.ApplySaveForLaterCriterion(_db, query, currentUserId, AffinityHostType.Video, filter.SaveForLaterCriterion);
             query = EngagementQueryHelpers.ApplyAffinityIntCriterion(_db, query, currentUserId, AffinityHostType.Video, nameof(UserEntityAffinity.LikeCount), filter.LikeCounterCriterion);
+            query = EngagementQueryHelpers.ApplyLikedAtCriterion(_db, query, InteractionHostType.Video, filter.LikedAtCriterion);
             query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, currentUserId, AffinityHostType.Video, filter.FavoriteCriterion);
             query = EngagementQueryHelpers.ApplyAffinityIntCriterion(_db, query, currentUserId, AffinityHostType.Video, nameof(UserEntityAffinity.ViewCount), filter.PlayCountCriterion);
 
@@ -496,9 +577,27 @@ public class VideoRepository : IVideoRepository
             if (!string.IsNullOrWhiteSpace(filter.ResearchOutcomeCriterion?.Value))
             {
                 var outcome = filter.ResearchOutcomeCriterion.Value;
-                query = filter.ResearchOutcomeCriterion.Modifier == CriterionModifier.NotEquals
-                    ? query.Where(video => !_db.VideoMatchResults.Any(result => result.VideoId == video.Id && result.Outcome == outcome))
-                    : query.Where(video => _db.VideoMatchResults.Any(result => result.VideoId == video.Id && result.Outcome == outcome));
+                var matching = outcome == VideoMatchOutcomes.NoStoredResult
+                    ? _db.VideoMatchResults
+                    : _db.VideoMatchResults.Where(result => result.Outcome == outcome);
+                // Without a stored result is the one value that is true when no row matches.
+                query = (filter.ResearchOutcomeCriterion.Modifier == CriterionModifier.NotEquals) == (outcome == VideoMatchOutcomes.NoStoredResult)
+                    ? query.Where(video => matching.Any(result => result.VideoId == video.Id))
+                    : query.Where(video => !matching.Any(result => result.VideoId == video.Id));
+            }
+            if (filter.ResearchWaitingCriterion != null)
+            {
+                var isWaiting = filter.ResearchWaitingCriterion.Value;
+                query = query.Where(video => _db.VideoMatchResults.Any(result => result.VideoId == video.Id
+                    && (result.Outcome == VideoMatchOutcomes.BelowThreshold || result.Outcome == VideoMatchOutcomes.WouldApply)) == isWaiting);
+            }
+            if (filter.ResearchConfidenceCriterion != null)
+            {
+                // Asked of the video through its one result, so a video without a result has no confidence.
+                query = FilterHelpers.ApplyShownPercent(
+                    query,
+                    filter.ResearchConfidenceCriterion,
+                    video => _db.VideoMatchResults.Where(result => result.VideoId == video.Id).Select(result => result.BestConfidence).FirstOrDefault());
             }
 
         return query;
@@ -790,16 +889,13 @@ public class VideoRepository : IVideoRepository
             : ordered.ThenBy(age).ThenBy(s => s.Id);
     }
 
-    private static IQueryable<Video> ApplyPathCriterion(IQueryable<Video> query, StringCriterion? criterion)
+    private IQueryable<Video> ApplyPathCriterion(IQueryable<Video> query, StringCriterion? criterion)
     {
         if (criterion == null) return query;
 
         var value = NormalizePathValue(criterion.Value);
         var pattern = $"%{value}%";
         var exactPattern = $"%\n{value}\n%";
-        var folder = NormalizeFolderPathValue(criterion.Value);
-        var folderExactNeedle = $"\n{folder}\n";
-        var folderDescendantNeedle = $"\n{folder}{(folder.EndsWith('/') ? "" : "/")}";
 
         return criterion.Modifier switch
         {
@@ -809,18 +905,77 @@ public class VideoRepository : IVideoRepository
             CriterionModifier.Excludes => query.Where(s => s.FileSearchText == null || !EF.Functions.ILike(s.FileSearchText, pattern)),
             CriterionModifier.MatchesRegex => query.Where(s => s.FileSearchText != null && Regex.IsMatch(s.FileSearchText.Trim('\n'), value, RegexOptions.IgnoreCase | RegexOptions.Multiline)),
             CriterionModifier.NotMatchesRegex => query.Where(s => s.FileSearchText == null || !Regex.IsMatch(s.FileSearchText.Trim('\n'), value, RegexOptions.IgnoreCase | RegexOptions.Multiline)),
-            CriterionModifier.UnderPath when FilesystemPaths.PathComparison == StringComparison.OrdinalIgnoreCase => query.Where(s => s.FileSearchText != null
-                && (s.FileSearchText.ToLower().Contains(folderExactNeedle.ToLower()) || s.FileSearchText.ToLower().Contains(folderDescendantNeedle.ToLower()))),
-            CriterionModifier.NotUnderPath when FilesystemPaths.PathComparison == StringComparison.OrdinalIgnoreCase => query.Where(s => s.FileSearchText == null
-                || (!s.FileSearchText.ToLower().Contains(folderExactNeedle.ToLower()) && !s.FileSearchText.ToLower().Contains(folderDescendantNeedle.ToLower()))),
-            CriterionModifier.UnderPath => query.Where(s => s.FileSearchText != null
-                && (s.FileSearchText.Contains(folderExactNeedle) || s.FileSearchText.Contains(folderDescendantNeedle))),
-            CriterionModifier.NotUnderPath => query.Where(s => s.FileSearchText == null
-                || (!s.FileSearchText.Contains(folderExactNeedle) && !s.FileSearchText.Contains(folderDescendantNeedle))),
+            // Under and not under a folder are applied by the caller, which finds the matching folders first.
+            CriterionModifier.UnderPath or CriterionModifier.NotUnderPath => query,
             CriterionModifier.IsNull => query.Where(s => s.FileCount == 0 || s.FileSearchText == null || s.FileSearchText == ""),
             CriterionModifier.NotNull => query.Where(s => s.FileCount > 0 && s.FileSearchText != null && s.FileSearchText != ""),
             _ => query,
         };
+    }
+
+    /// <summary>
+    /// Keeps the videos with no file in <paramref name="folder"/> or below it, by FileSearchText. This tests only the
+    /// video row, so a branch of an "any of" group can share one read of the videos with its other branches. It reads
+    /// the wide video rows and matches text on each, so elsewhere <see cref="WhereNotUnderFoldersAsync"/> is faster.
+    /// </summary>
+    private static IQueryable<Video> WhereNotUnderFolderText(IQueryable<Video> query, string folder)
+    {
+        var exactNeedle = $"\n{folder}\n";
+        var descendantNeedle = $"\n{folder}{(folder.EndsWith('/') ? "" : "/")}";
+        if (FilesystemPaths.PathComparison == StringComparison.OrdinalIgnoreCase)
+        {
+            exactNeedle = exactNeedle.ToLowerInvariant();
+            descendantNeedle = descendantNeedle.ToLowerInvariant();
+            return query.Where(video => video.FileSearchText == null
+                || (!video.FileSearchText.ToLower().Contains(exactNeedle) && !video.FileSearchText.ToLower().Contains(descendantNeedle)));
+        }
+        return query.Where(video => video.FileSearchText == null
+            || (!video.FileSearchText.Contains(exactNeedle) && !video.FileSearchText.Contains(descendantNeedle)));
+    }
+
+    /// <summary>
+    /// Keeps the videos with a file in one of <paramref name="folders"/> or below it, and the clips cut from them,
+    /// whose FileSearchText comes from their source video's files. Like FileSearchText, it ignores a clip's own files.
+    /// </summary>
+    private async Task<IQueryable<Video>> WhereUnderFoldersAsync(IQueryable<Video> query, IReadOnlyCollection<string> folders, CancellationToken ct)
+    {
+        var sources = await SourcesUnderFoldersAsync(folders, ct);
+        return query.Where(video => sources.Contains(video.ParentVideoId ?? video.Id));
+    }
+
+    /// <summary>
+    /// Leaves out the videos that <see cref="WhereUnderFoldersAsync"/> would keep for any of <paramref name="folders"/>.
+    /// It must stay NOT EXISTS: PostgreSQL cannot turn NOT IN into an anti-join, and runs it once for every video when
+    /// the excluded ids outgrow work_mem.
+    /// </summary>
+    private async Task<IQueryable<Video>> WhereNotUnderFoldersAsync(IQueryable<Video> query, IReadOnlyCollection<string> folders, CancellationToken ct)
+    {
+        if (folders.Count == 0)
+            return query;
+        var sources = await SourcesUnderFoldersAsync(folders, ct);
+        return query.Where(video => !sources.Any(id => id == (video.ParentVideoId ?? video.Id)));
+    }
+
+    /// <summary>Ids of the videos with a file of their own in one of <paramref name="folders"/> or below it.</summary>
+    private async Task<IQueryable<int>> SourcesUnderFoldersAsync(IReadOnlyCollection<string> folders, CancellationToken ct)
+    {
+        var folderFiles = await FolderFiles.FindAsync(_db, folders, ct, _folderSubqueryThreshold);
+        return folderFiles.Among(_db.VideoFiles.Where(file => file.VideoId != null)).Select(file => file.VideoId!.Value);
+    }
+
+    private static readonly string EmptyVideoFilterJson = JsonSerializer.Serialize(new VideoFilter());
+
+    /// <summary>The folder of a condition that is "path under a folder" and nothing else; otherwise null.</summary>
+    private static string? OnlyUnderFolder(VideoFilter leaf)
+    {
+        // Extension and custom-field criteria can hold JSON values that do not serialize; they are never empty anyway.
+        if (leaf.PathCriterion is not { Modifier: CriterionModifier.UnderPath } path
+            || leaf.ExtensionCriteria is { Count: > 0 }
+            || leaf.CustomFieldCriteria is { Count: > 0 })
+            return null;
+        var rest = JsonSerializer.Deserialize<VideoFilter>(JsonSerializer.Serialize(leaf))!;
+        rest.PathCriterion = null;
+        return JsonSerializer.Serialize(rest) == EmptyVideoFilterJson ? NormalizeFolderPathValue(path.Value) : null;
     }
 
     private static IQueryable<Video> ApplyFingerprintCriterion(IQueryable<Video> query, StringCriterion? criterion, string fingerprintType)

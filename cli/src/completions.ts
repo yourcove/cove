@@ -77,10 +77,10 @@ function completionModel(root: Command): CompletionModel {
     }
 
     const children = help.visibleCommands(command);
-    const candidates: CompletionCandidate[] = children.map(child => ({
-      value: child.name(),
-      description: oneLine(child.description()) || `Use ${child.name()}`,
-    }));
+    const candidates: CompletionCandidate[] = children.flatMap(child => [
+      { value: child.name(), description: oneLine(child.description()) || `Use ${child.name()}` },
+      ...child.aliases().map(alias => ({ value: alias, description: `Alias for ${child.name()}` })),
+    ]);
     for (const option of options) {
       for (const flag of [option.short, option.long].filter((value): value is string => !!value)) {
         candidates.push({ value: flag, description: option.description });
@@ -137,7 +137,7 @@ function oneLine(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
 
-function shellQuote(value: string): string {
+export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 

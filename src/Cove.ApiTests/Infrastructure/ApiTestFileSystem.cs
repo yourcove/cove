@@ -215,6 +215,63 @@ public sealed class ApiTestFileSystem
     }
 
     /// <summary>
+    /// Creates a two-second video with a chapter, an English and a French subtitle track, in the container its
+    /// name gives. In MP4 the chapter becomes a text track of its own, which ffprobe can take for subtitles.
+    /// </summary>
+    public async Task<string> CreateSubtitledVideoAsync(string ffmpegPath, string fileName, CancellationToken cancellationToken = default)
+    {
+        var path = Path.Combine(LibraryPath, fileName);
+        var sources = Directory.CreateTempSubdirectory("cove-subtitles-");
+        try
+        {
+            var english = Path.Combine(sources.FullName, "english.srt");
+            var french = Path.Combine(sources.FullName, "french.srt");
+            var chapters = Path.Combine(sources.FullName, "chapters.txt");
+            await File.WriteAllTextAsync(english, "1\n00:00:00,500 --> 00:00:01,500\nGood evening\n", cancellationToken);
+            await File.WriteAllTextAsync(french, "1\n00:00:00,500 --> 00:00:01,500\nBonsoir\n", cancellationToken);
+            await File.WriteAllTextAsync(chapters, ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=2000\ntitle=Opening\n", cancellationToken);
+            await RunMediaToolAsync(ffmpegPath, "the subtitled API-test video",
+            [
+                "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=blue:s=160x120:r=10:d=2",
+                "-i", english, "-i", french, "-i", chapters,
+                "-map", "0:v", "-map", "1:s", "-map", "2:s", "-map_metadata", "3", "-map_chapters", "3",
+                "-metadata:s:s:0", "language=eng", "-metadata:s:s:1", "language=fre",
+                "-threads", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-c:s", Path.GetExtension(fileName) == ".mp4" ? "mov_text" : "subrip",
+                path,
+            ], cancellationToken);
+        }
+        finally
+        {
+            sources.Delete(recursive: true);
+        }
+        RequireNonEmptyOutput(path, "the subtitled API-test video");
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-1));
+        return path;
+    }
+
+    /// <summary>Creates a two-second video with an English and a French audio track, in the container its name gives.</summary>
+    public async Task<string> CreateMultiAudioVideoAsync(string ffmpegPath, string fileName, CancellationToken cancellationToken = default)
+    {
+        var path = Path.Combine(LibraryPath, fileName);
+        await RunMediaToolAsync(ffmpegPath, "the multi-audio API-test video",
+        [
+            "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "color=c=blue:s=160x120:r=10:d=2",
+            "-f", "lavfi", "-i", "sine=frequency=400:duration=2",
+            "-f", "lavfi", "-i", "sine=frequency=1000:duration=2",
+            "-map", "0:v", "-map", "1:a", "-map", "2:a",
+            "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=fre",
+            "-threads", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+            path,
+        ], cancellationToken);
+        RequireNonEmptyOutput(path, "the multi-audio API-test video");
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(-1));
+        return path;
+    }
+
+    /// <summary>
     /// Creates a synthetic video carrying a display-matrix rotation, the way a phone records portrait
     /// footage: the coded frame stays <paramref name="width"/>x<paramref name="height"/> and a matrix
     /// says to turn it. The rotation is applied by remuxing, because ffmpeg silently ignores

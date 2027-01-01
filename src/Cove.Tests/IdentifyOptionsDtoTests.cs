@@ -22,4 +22,15 @@ public class IdentifyOptionsDtoTests
         var options = JsonSerializer.Deserialize<IdentifyOptionsDto>("""{"skipMultipleMatches":false}""", Options)!;
         Assert.False(options.SkipMultipleMatches);
     }
+
+    [Theory]
+    [InlineData("{}", null)]
+    [InlineData("""{"markOrganized":false}""", false)]
+    [InlineData("""{"markOrganized":true}""", true)]
+    public void MarkOrganized_KeepsWhetherTheCallerSetIt(string json, bool? choice)
+    {
+        var options = JsonSerializer.Deserialize<IdentifyOptionsDto>(json, Options)!;
+        Assert.Equal(choice, options.MarkOrganizedChoice);
+        Assert.Equal(choice ?? false, options.MarkOrganized);
+    }
 }

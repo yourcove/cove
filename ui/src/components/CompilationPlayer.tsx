@@ -602,6 +602,9 @@ export function CompilationPlayer({
             format={currentFile.format}
             videoCodec={currentFile.videoCodec}
             audioCodec={currentFile.audioCodec}
+            audioTracks={currentFile.probe?.audioTracks}
+            subtitleTracks={currentFile.probe?.subtitleTracks}
+            sourceDetails={currentFile}
             duration={currentFile.duration}
             resumeTime={videoItemStart}
             videoId={currentVideoId}
@@ -884,12 +887,14 @@ export function CompilationPlayer({
                           </span>
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-medium">
+                          <span className="block truncate text-sm font-medium" title={getItemTitle(manifestItem)}>
                             {index + 1}. {getItemTitle(manifestItem)}
                           </span>
                           <span className="sr-only">{getItemTypeLabel(manifestItem)}</span>
                           {subtitle ? (
-                            <span className="mt-0.5 block truncate text-xs text-muted">{subtitle}</span>
+                            <span className="mt-0.5 block truncate text-xs text-muted" title={subtitle}>
+                              {subtitle}
+                            </span>
                           ) : null}
                         </span>
                       </button>

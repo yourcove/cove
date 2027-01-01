@@ -14,8 +14,8 @@ public class FingerprintMatchingTests
 {
     /// <summary>
     /// Validates that oshash formatting matches the standard format (zero-padded 16-char hex).
-    /// Go uses: fmt.Sprintf("%016x", result) â†’ always 16 characters, zero-padded
-    /// C# must use: ToString("x16") â†’ 16-char zero-padded
+    /// Go uses: fmt.Sprintf("%016x", result) → always 16 characters, zero-padded
+    /// C# must use: ToString("x16") → 16-char zero-padded
     /// </summary>
     [Theory]
     [InlineData(0x123456789abcdef0UL, "123456789abcdef0")]
@@ -94,6 +94,17 @@ public class FingerprintMatchingTests
 
         Assert.Equal("144 - Two Dragon Cumshots For Boosette", result[0]);
         Assert.Contains("Two Dragon Cumshots For Boosette", result);
+    }
+
+    [Theory]
+    [InlineData("01 - Example title")]
+    [InlineData("01 \u2013 Example title")] // en dash
+    [InlineData("01 \u2014 Example title")] // em dash
+    public void VideoSearchTerms_StripLeadingNumberBeforeAnyDash(string term)
+    {
+        var result = InvokeVideoSearchTerms(term);
+
+        Assert.Equal([term, "Example title"], result);
     }
 
     [Fact]

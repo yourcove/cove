@@ -1,3 +1,4 @@
+import { splitFilterExpression } from "../utils/filterExpressionTree";
 import type { VideoMergeAssessment, VideoMergeFileHandling, VideoMergeMetadata } from "./types";
 import type {
   AlignmentState,
@@ -118,13 +119,17 @@ import type {
   FaceDeleteImpact,
   FaceImageSources,
   FaceMergedFace,
+  FaceAppearanceGroup,
+  FaceAppearanceGroupItem,
   FaceMoveAppearancesRequest,
   FaceMoveAppearancesResult,
+  SimilarAppearances,
+  SuspiciousAppearancePage,
+  SuspiciousFace,
   FaceNotPresentResult,
   FaceSimilar,
   FaceReviewCandidate,
   FaceReviewCategory,
-  AssignmentEvidence,
   HeldFaceReviewRow,
   FaceSplitResult,
   FaceSuggestion,
@@ -138,6 +143,7 @@ import type {
   PaginatedResponse,
   RelatedFilterCriterion,
   Stats,
+  StatsFileTotals,
   SystemStatus,
   HttpsStatus,
   CoveConfig,
@@ -159,7 +165,10 @@ import type {
   MetadataServerPerformerMatch,
   MetadataServerVideoImportRequest,
   MetadataServerVideoMatch,
+  ResearchBin,
   VideoMatchResult,
+  VideoResearchScope,
+  VideoResearchScopeRequest,
   VideoResearchPreview,
   MetadataServerTagBatchTagRequest,
   MetadataServerTagImportRequest,
@@ -262,12 +271,23 @@ import type {
 
 const API_BASE = "/api";
 const LONG_API_REQUEST_TIMEOUT_MS = 2 * 60_000;
+/** The first read after a restart or a change reviews the linked faces, which takes longer in a large library. */
+const REVIEW_REQUEST = { timeoutMs: LONG_API_REQUEST_TIMEOUT_MS };
 const UPLOAD_REQUEST_TIMEOUT_MS = 5 * 60_000;
+// The file totals scan every file. The server stops that query after five minutes and answers with its own
+// timeout, so the client waits a little longer to receive that answer.
+const STATS_FILE_TOTALS_TIMEOUT_MS = 5 * 60_000 + 15_000;
 
 // ===== Auth-aware fetch =====
 // Lazy import to avoid circular deps; the auth module has no client.ts deps.
 import { authStore } from "../auth/authStore";
-import { serverAwareFetch, type ServerAwareFetchOptions } from "../state/serverAvailability";
+import {
+  API_REQUEST_TIMEOUT_MS,
+  requestTimeoutAtLeast,
+  serverAwareFetch,
+  setRequestTimeoutSeconds,
+  type ServerAwareFetchOptions,
+} from "../state/serverAvailability";
 import { serializeSortClauses } from "../utils/sortClauses";
 import { mediaCacheRevision } from "./mediaCacheRevisions";
 
@@ -318,6 +338,8 @@ async function refreshIfCurrent(rejectedAccessToken: string): Promise<boolean> {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refreshToken: refresh }),
+      // Every page waits for this request, and it does not depend on the size of the library.
+      timeoutMs: API_REQUEST_TIMEOUT_MS,
     });
     if (res.status === 409) {
       const body = (await res.json().catch(() => null)) as { code?: string } | null;
@@ -469,13 +491,20 @@ const CRITERION_MODIFIER_MAP: Record<string, string> = {
   NOT_UNDER_PATH: "notUnderPath",
 };
 
+/** Lets the request timeout setting raise the longer limits of Cove's own slow requests. */
+function withConfiguredTimeout(options?: ServerAwareFetchOptions): ServerAwareFetchOptions | undefined {
+  return typeof options?.timeoutMs === "number"
+    ? { ...options, timeoutMs: requestTimeoutAtLeast(options.timeoutMs) }
+    : options;
+}
+
 async function request<T>(path: string, options?: ServerAwareFetchOptions): Promise<T> {
   const headers = new Headers(options?.headers);
   if (!(options?.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
   const res = await authedFetch(`${API_BASE}${path}`, {
-    ...options,
+    ...withConfiguredTimeout(options),
     headers,
   });
   if (!res.ok) {
@@ -497,7 +526,7 @@ function normalizeApiPath(path: string): string {
 
 async function requestOptional<T>(path: string, options?: ServerAwareFetchOptions): Promise<T | null> {
   const res = await authedFetch(`${API_BASE}${path}`, {
-    ...options,
+    ...withConfiguredTimeout(options),
     headers: {
       "Content-Type": "application/json",
       ...options?.headers,
@@ -565,6 +594,10 @@ function buildAiDataQuery(selector?: AiDataSelector): string {
   if (selector.kinds && selector.kinds.length > 0) params.set("kinds", selector.kinds.join(","));
   const query = params.toString();
   return query ? `?${query}` : "";
+}
+
+function listRequest<T extends object>(req: FilteredQueryRequest<T>) {
+  return normalizeCriterionPayload(req.objectFilter ? { ...req, ...splitFilterExpression(req.objectFilter) } : req);
 }
 
 export function normalizeCriterionPayload<T>(value: T): T {
@@ -731,6 +764,30 @@ export const videos = {
   },
   /** What the last Research run found for the video; undefined when it has never been researched. */
   getMatchResult: (id: number) => request<VideoMatchResult | undefined>(`/videos/${id}/match-result`),
+  /** The stored results of these videos; a video without one is absent. Asks no metadata server. */
+  getMatchResults: async (videoIds: number[]) => {
+    const results: VideoMatchResult[] = [];
+    for (let start = 0; start < videoIds.length; start += 1000)
+      results.push(
+        ...(await request<VideoMatchResult[]>("/videos/match-results", {
+          method: "POST",
+          body: JSON.stringify({ videoIds: videoIds.slice(start, start + 1000) }),
+        })),
+      );
+    return results;
+  },
+  /** How many matching videos have each kind of stored result; the request's own research criteria do not count. */
+  matchResultBins: (req: VideoFilteredQueryRequest) =>
+    request<ResearchBin[]>("/videos/match-results/bins", {
+      method: "POST",
+      body: JSON.stringify(normalizeCriterionPayload(req)),
+    }),
+  /** The matching videos a run would take, apart by whether a server it asks is already linked. */
+  researchScope: (req: VideoResearchScopeRequest) =>
+    request<VideoResearchScope>("/videos/research-scope", {
+      method: "POST",
+      body: JSON.stringify(normalizeCriterionPayload(req)),
+    }),
   /** Records that a candidate is not this video, so no run applies it. */
   rejectMatch: (id: number, endpoint: string, remoteId: string) =>
     request<void>(`/videos/${id}/match-rejections`, { method: "POST", body: JSON.stringify({ endpoint, remoteId }) }),
@@ -793,13 +850,16 @@ export const videos = {
   previewStatusUrl: (id: number) => buildMediaUrl(`/stream/video/${id}/preview/status`),
   captionUrl: (videoId: number, captionId: number, format?: "vtt") =>
     buildMediaUrl(`/stream/video/${videoId}/caption/${captionId}`, undefined, undefined, { format }),
-  transcodeUrl: (id: number, resolution?: string, start?: number, fileId?: number) =>
-    buildMediaUrl(`/stream/video/${id}/transcode`, undefined, undefined, { resolution, start, fileId }),
+  subtitleTrackUrl: (videoId: number, track: number, fileId?: number) =>
+    buildMediaUrl(`/stream/video/${videoId}/subtitles/${track}`, undefined, undefined, { fileId }),
+  transcodeUrl: (id: number, resolution?: string, start?: number, fileId?: number, audioTrack?: number) =>
+    buildMediaUrl(`/stream/video/${id}/transcode`, undefined, undefined, { resolution, start, fileId, audioTrack }),
   hlsMasterUrl: (id: number) => buildMediaUrl(`/stream/video/${id}/hls/master.m3u8`),
-  hlsPlaylistUrl: (id: number, profile: string, start?: number, fileId?: number) =>
+  hlsPlaylistUrl: (id: number, profile: string, start?: number, fileId?: number, audioTrack?: number) =>
     buildMediaUrl(`/stream/video/${id}/hls/${encodeURIComponent(profile)}.m3u8`, undefined, undefined, {
       start,
       fileId,
+      audioTrack,
     }),
   getResolutions: (id: number, fileId?: number) =>
     request<string[]>(`/stream/video/${id}/resolutions${fileId == null ? "" : `?fileId=${fileId}`}`),
@@ -1041,6 +1101,7 @@ type FaceListOptions = {
   pathModifier?: string;
   hasCover?: boolean;
   hasSuggestion?: boolean;
+  suspicious?: boolean;
   detectionCount?: number;
   detectionCount2?: number;
   detectionCountModifier?: string;
@@ -1074,6 +1135,7 @@ type FaceListOptions = {
 };
 
 export const faces: {
+  findFiltered: (req: FilteredQueryRequest) => Promise<PaginatedResponse<Face>>;
   list: (opts?: FaceListOptions) => Promise<PaginatedResponse<Face>>;
   get: (id: number) => Promise<Face>;
   /** The given faces, as the faces list shows them; merged-away and missing ids are left out. */
@@ -1082,6 +1144,13 @@ export const faces: {
     id: number,
     opts?: { q?: string; sort?: string; direction?: "asc" | "desc"; seed?: number; page?: number; perPage?: number },
   ) => Promise<PaginatedResponse<FaceAppearance>>;
+  /** What the face appears in, with its images gathered by gallery. */
+  appearanceGroups: (
+    id: number,
+    opts?: { q?: string; sort?: string; direction?: "asc" | "desc"; seed?: number; page?: number; perPage?: number },
+  ) => Promise<PaginatedResponse<FaceAppearanceGroup>>;
+  /** Every image of the face that a gallery's entry stands for, under the search the entry was found with. */
+  appearanceGroupImages: (id: number, galleryId: number, q?: string) => Promise<FaceAppearanceGroupItem[]>;
   videoFaces: (videoId: number) => Promise<FaceHostFace[]>;
   imageFaces: (imageId: number) => Promise<FaceHostFace[]>;
   performerFaces: (performerId: number) => Promise<Face[]>;
@@ -1112,14 +1181,17 @@ export const faces: {
     performerId: number | undefined,
     page: number,
     perPage: number,
-  ) => Promise<PaginatedResponse<AssignmentEvidence>>;
-  keepAssignment: (performerId: number, findingId: number) => Promise<void>;
-  moveAssignment: (
-    faceId: number,
-    findingId: number,
-    unlink: boolean,
-    selection?: number[],
-  ) => Promise<FaceMoveAppearancesResult>;
+  ) => Promise<PaginatedResponse<SuspiciousFace>>;
+  suspiciousAppearances: (
+    id: number,
+    opts: { includeLess: boolean; page: number; perPage: number },
+  ) => Promise<SuspiciousAppearancePage>;
+  similarAppearances: (id: number, appearanceIds: number[]) => Promise<SimilarAppearances>;
+  /** Marks suspicious appearances as correct for this user: the named ones, or all the face has now. */
+  keepSuspiciousAppearances: (
+    id: number,
+    data: { appearanceIds: number[] } | { all: true; expectedCount: number },
+  ) => Promise<{ keptCount: number }>;
   review: (
     performerId: number,
     opts: {
@@ -1132,6 +1204,7 @@ export const faces: {
       path?: string;
       pathModifier?: string;
     },
+    requestOptions?: Pick<ServerAwareFetchOptions, "signal">,
   ) => Promise<PaginatedResponse<FaceReviewCandidate>>;
   similar: (
     id: number,
@@ -1194,6 +1267,7 @@ export const faces: {
           pathModifier: opts?.pathModifier,
           hasCover: opts?.hasCover,
           hasSuggestion: opts?.hasSuggestion,
+          suspicious: opts?.suspicious,
           detectionCount: opts?.detectionCount,
           detectionCount2: opts?.detectionCount2,
           detectionCountModifier: opts?.detectionCountModifier,
@@ -1232,6 +1306,8 @@ export const faces: {
         },
       )}`,
     ),
+  findFiltered: (req: FilteredQueryRequest<Record<string, unknown>>) =>
+    request<PaginatedResponse<Face>>("/faces/find", { method: "POST", body: JSON.stringify(listRequest(req)) }),
   get: (id: number) => request<Face>(`/faces/${id}`),
   findByIds: (ids: number[]) =>
     request<PaginatedResponse<Face>>("/faces/find", {
@@ -1244,6 +1320,17 @@ export const faces: {
   ) =>
     request<PaginatedResponse<FaceAppearance>>(
       `/faces/${id}/appearances${buildQuery({ page: opts?.page, perPage: opts?.perPage, q: opts?.q, seed: opts?.seed }, { sort: opts?.sort, direction: opts?.direction })}`,
+    ),
+  appearanceGroups: (
+    id: number,
+    opts?: { q?: string; sort?: string; direction?: "asc" | "desc"; seed?: number; page?: number; perPage?: number },
+  ) =>
+    request<PaginatedResponse<FaceAppearanceGroup>>(
+      `/faces/${id}/appearance-groups${buildQuery({ page: opts?.page, perPage: opts?.perPage, q: opts?.q, seed: opts?.seed }, { sort: opts?.sort, direction: opts?.direction })}`,
+    ),
+  appearanceGroupImages: (id: number, galleryId: number, q?: string) =>
+    request<FaceAppearanceGroupItem[]>(
+      `/faces/${id}/appearance-groups/gallery/${galleryId}${buildQuery(undefined, { q })}`,
     ),
   videoFaces: (videoId: number) => request<FaceHostFace[]>(`/videos/${videoId}/faces`),
   imageFaces: (imageId: number) => request<FaceHostFace[]>(`/images/${imageId}/faces`),
@@ -1343,24 +1430,34 @@ export const faces: {
       timeoutMs: LONG_API_REQUEST_TIMEOUT_MS,
     }),
   assignments: (performerId, page, perPage) =>
-    request<PaginatedResponse<AssignmentEvidence>>(
+    request<PaginatedResponse<SuspiciousFace>>(
       `/faces/review/assignments${buildQuery({ page, perPage }, { performerId })}`,
+      REVIEW_REQUEST,
     ),
-  keepAssignment: (performerId, findingId) =>
-    request<void>(`/faces/review/performer/${performerId}/assignments/${findingId}/keep`, { method: "POST" }),
-  moveAssignment: (faceId, findingId, unlink, selection = []) =>
-    request<FaceMoveAppearancesResult>(
-      `/faces/${faceId}/assignments/${findingId}/move?unlink=${unlink}${selection.map((id) => "&appearanceIds=" + id).join("")}`,
-      {
-        method: "POST",
-        timeoutMs: LONG_API_REQUEST_TIMEOUT_MS,
-      },
+  suspiciousAppearances: (id, { includeLess, page, perPage }) =>
+    request<SuspiciousAppearancePage>(
+      `/faces/${id}/suspicious-appearances${buildQuery({ page, perPage }, { includeLess })}`,
+      REVIEW_REQUEST,
     ),
-  review: async (performerId, opts) => {
+  similarAppearances: (id, appearanceIds) =>
+    request<SimilarAppearances>(`/faces/${id}/similar-appearances`, {
+      method: "POST",
+      body: JSON.stringify({ appearanceIds }),
+      ...REVIEW_REQUEST,
+    }),
+  keepSuspiciousAppearances: (id, data) =>
+    request<{ keptCount: number }>(`/faces/${id}/suspicious-appearances/keep`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+  review: async (performerId, opts, requestOptions) => {
     const { page, perPage, q, ...filters } = opts;
     const result = await request<
       PaginatedResponse<{ face: Face; distance?: number; support?: FaceReviewCandidate["support"] }>
-    >(`/faces/review/performer/${performerId}${buildQuery({ page, perPage, q }, filters)}`);
+    >(`/faces/review/performer/${performerId}${buildQuery({ page, perPage, q }, filters)}`, {
+      ...REVIEW_REQUEST,
+      signal: requestOptions?.signal,
+    });
     return {
       ...result,
       items: result.items.map(({ face, distance, support }) => ({
@@ -1574,10 +1671,10 @@ export const tags = {
   findFiltered: (req: FilteredQueryRequest<TagFilterCriteria>) =>
     request<PaginatedResponse<Tag>>("/tags/find", {
       method: "POST",
-      body: JSON.stringify(normalizeCriterionPayload(req)),
+      body: JSON.stringify(listRequest(req)),
     }),
   graph: (req: FilteredQueryRequest<TagFilterCriteria>) =>
-    request<TagGraphResponse>("/tags/graph", { method: "POST", body: JSON.stringify(normalizeCriterionPayload(req)) }),
+    request<TagGraphResponse>("/tags/graph", { method: "POST", body: JSON.stringify(listRequest(req)) }),
   get: (id: number, depth?: number) => request<TagDetail>(`/tags/${id}${buildQuery(undefined, { depth })}`),
   segments: (id: number, count = 100) =>
     request<TagSegmentWall[]>(`/tags/${id}/segments${buildQuery(undefined, { count })}`),
@@ -1636,7 +1733,11 @@ export const tagApplications = {
     request<TagApplication[]>(`/tagapplications${buildQuery(undefined, params)}`),
   create: (data: TagApplicationCreate) =>
     request<TagApplication>("/tagapplications", { method: "POST", body: JSON.stringify(data) }),
-  delete: (id: number) => request<void>(`/tagapplications/${id}`, { method: "DELETE" }),
+  // Saving an item without a tag also removes it from the performers' occurrences there, so an application that
+  // the same edit removes can already be gone.
+  delete: async (id: number): Promise<void> => {
+    await requestOptional<void>(`/tagapplications/${id}`, { method: "DELETE" });
+  },
   // "Report incorrect detection": drop the AI's host-level applications for one (host, tag) so a
   // wrongly-derived tag falls off this host. Does not touch the tag's global threshold or segments.
   reportIncorrect: (hostType: string, hostId: number, tagId: number) =>
@@ -1732,7 +1833,7 @@ export const studios = {
   findFiltered: (req: FilteredQueryRequest<StudioFilterCriteria>) =>
     request<PaginatedResponse<Studio>>("/studios/find", {
       method: "POST",
-      body: JSON.stringify(normalizeCriterionPayload(req)),
+      body: JSON.stringify(listRequest(req)),
     }),
   get: (id: number, depth?: number) => request<Studio>(`/studios/${id}${buildQuery(undefined, { depth })}`),
   create: (data: StudioCreate) => request<Studio>("/studios", { method: "POST", body: JSON.stringify(data) }),
@@ -1786,9 +1887,10 @@ export const studios = {
 export const galleries = {
   find: (filter?: FindFilter, extra?: Record<string, string | number | boolean | undefined>) =>
     request<PaginatedResponse<Gallery>>(`/galleries${buildQuery(filter, extra)}`),
-  findFiltered: (req: FilteredQueryRequest<GalleryFilterCriteria>) =>
+  findFiltered: (req: FilteredQueryRequest<GalleryFilterCriteria>, signal?: AbortSignal) =>
     request<PaginatedResponse<Gallery>>("/galleries/find", {
       method: "POST",
+      signal,
       body: JSON.stringify(normalizeCriterionPayload(req)),
     }),
   aggregate: (req: FilteredQueryRequest<GalleryFilterCriteria>) =>
@@ -1844,9 +1946,10 @@ export const galleries = {
 export const images = {
   find: (filter?: FindFilter, extra?: Record<string, string | number | boolean | undefined>) =>
     request<PaginatedResponse<Image>>(`/images${buildQuery(filter, extra)}`),
-  findFiltered: (req: FilteredQueryRequest<ImageFilterCriteria>) =>
+  findFiltered: (req: FilteredQueryRequest<ImageFilterCriteria>, signal?: AbortSignal) =>
     request<PaginatedResponse<Image>>("/images/find", {
       method: "POST",
+      signal,
       body: JSON.stringify(normalizeCriterionPayload(req)),
     }),
   /** The ids of every image a /find request matches, in its order. */
@@ -1968,12 +2071,12 @@ export const texts = {
   findFiltered: (req: FilteredQueryRequest<TextFilterCriteria>) =>
     request<PaginatedResponse<TextDocument>>("/texts/find", {
       method: "POST",
-      body: JSON.stringify(normalizeCriterionPayload(req)),
+      body: JSON.stringify(listRequest(req)),
     }),
   aggregate: (req: FilteredQueryRequest<TextFilterCriteria>) =>
     request<TextAggregate>("/texts/aggregate", {
       method: "POST",
-      body: JSON.stringify(normalizeCriterionPayload(req)),
+      body: JSON.stringify(listRequest(req)),
     }),
   get: (id: number) => request<TextDocument>(`/texts/${id}`),
   content: (id: number) => request<TextContent>(`/texts/${id}/content`),
@@ -2016,7 +2119,7 @@ export const groups = {
   findFiltered: (req: FilteredQueryRequest<GroupFilterCriteria>) =>
     request<PaginatedResponse<Group>>("/groups/find", {
       method: "POST",
-      body: JSON.stringify(normalizeCriterionPayload(req)),
+      body: JSON.stringify(listRequest(req)),
     }),
   get: (id: number) => request<Group>(`/groups/${id}`),
   create: (data: GroupCreate) => request<Group>("/groups", { method: "POST", body: JSON.stringify(data) }),
@@ -2122,7 +2225,7 @@ async function uploadImage(path: string, file: File): Promise<{ blobId: string }
   const res = await authedFetch(`${API_BASE}${path}`, {
     method: "POST",
     body: formData,
-    timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS,
+    timeoutMs: requestTimeoutAtLeast(UPLOAD_REQUEST_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`Upload failed: ${res.status}`);
   return res.json();
@@ -2198,10 +2301,17 @@ export const entityImages = {
 
 // ===== System =====
 export const system = {
-  status: () => request<SystemStatus>("/system/status"),
+  status: async () => {
+    const status = await request<SystemStatus>("/system/status");
+    setRequestTimeoutSeconds(status.requestTimeoutSeconds);
+    return status;
+  },
   httpsStatus: () => request<HttpsStatus>("/https"),
   shutdown: () => request<{ message: string }>("/system/shutdown", { method: "POST" }),
-  stats: () => request<Stats>("/system/stats"),
+  stats: (signal?: AbortSignal) => request<Stats>("/system/stats?includeFileTotals=false", { signal }),
+  // A refetch, such as after a job, aborts the request it replaces, which stops that scan on the server.
+  statsFileTotals: (signal?: AbortSignal) =>
+    request<StatsFileTotals>("/system/stats/files", { timeoutMs: STATS_FILE_TOTALS_TIMEOUT_MS, signal }),
   getConfig: () => request<CoveConfig>("/system/config"),
   saveConfig: (config: CoveConfig) =>
     request<CoveConfig>("/system/config", { method: "PUT", body: JSON.stringify(config) }),
@@ -2216,7 +2326,7 @@ export const system = {
     const res = await authedFetch(`${API_BASE}/system/ui/favicon`, {
       method: "POST",
       body: form,
-      timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS,
+      timeoutMs: requestTimeoutAtLeast(UPLOAD_REQUEST_TIMEOUT_MS),
     });
     if (!res.ok) {
       const text = await res.text();
@@ -2230,7 +2340,7 @@ export const system = {
     const res = await authedFetch(`${API_BASE}/system/ui/logo`, {
       method: "POST",
       body: form,
-      timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS,
+      timeoutMs: requestTimeoutAtLeast(UPLOAD_REQUEST_TIMEOUT_MS),
     });
     if (!res.ok) {
       const text = await res.text();
@@ -2245,7 +2355,7 @@ export const system = {
     const res = await authedFetch(`${API_BASE}/system/ui/background`, {
       method: "POST",
       body: form,
-      timeoutMs: UPLOAD_REQUEST_TIMEOUT_MS,
+      timeoutMs: requestTimeoutAtLeast(UPLOAD_REQUEST_TIMEOUT_MS),
     });
     if (!res.ok) {
       const text = await res.text();
@@ -2629,6 +2739,8 @@ export const metadata = {
     performerGenders?: string[];
     /** Percent; the configured default applies when omitted. */
     minConfidence?: number;
+    /** Stores what the run would apply and applies nothing. */
+    dryRun?: boolean;
   }) =>
     request<{ jobId: string; runId: string }>("/metadata/identify", {
       method: "POST",

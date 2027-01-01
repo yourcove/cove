@@ -525,6 +525,8 @@ function ResolvedSpanPlayerCard({
               streamUrl={videos.streamUrl(detail.videoId)}
               posterUrl={videos.screenshotUrl(detail.videoId)}
               format={currentFile.format}
+              audioTracks={currentFile.probe?.audioTracks}
+              subtitleTracks={currentFile.probe?.subtitleTracks}
               duration={currentFile.duration}
               resumeTime={resumeTime}
               videoId={detail.videoId}

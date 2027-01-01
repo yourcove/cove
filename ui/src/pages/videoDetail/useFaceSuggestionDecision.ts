@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { faces } from "../../api/client";
 import { readReferenceLinkInfo } from "../../components/FaceCompareDialog";
 import { hasConflictingMatch } from "../../utils/faceSuggestions";
+import { markPerformerListsStale } from "../../components/performerListInvalidation";
 
 export type FaceSuggestionChoice = "accept" | "reject";
 
@@ -40,6 +41,7 @@ export function useFaceSuggestionDecision(videoId: number, onNavigate: (route: a
       }
       queryClient.invalidateQueries({ queryKey: ["face", faceId] });
       queryClient.invalidateQueries({ queryKey: ["faces"] });
+      markPerformerListsStale(queryClient);
       queryClient.invalidateQueries({ queryKey: ["video", videoId] });
     },
   });

@@ -649,6 +649,8 @@ export function DuplicateFinderPage({ onNavigate }: Props) {
   useEffect(() => {
     if (reviewGroupId == null) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      // Escape in a menu or a text input is for that control. Closing here would lose what was typed.
+      if (event.defaultPrevented || (event.target instanceof Element && event.target.matches(TEXT_ENTRY))) return;
       if (event.key === "Escape" && !resolveMutation.isPending) setReviewGroupId(null);
     };
     window.addEventListener("keydown", onKeyDown);
@@ -1173,6 +1175,8 @@ export function DuplicateFinderPage({ onNavigate }: Props) {
     </div>
   );
 }
+
+const TEXT_ENTRY = "textarea, select, input:not([type=radio], [type=checkbox])";
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "The request failed.";

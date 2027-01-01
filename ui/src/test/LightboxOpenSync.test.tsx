@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -21,6 +21,7 @@ vi.mock("../utils/interactionTracking", () => ({
   trackInteraction: vi.fn(),
 }));
 
+import { images as imageApi } from "../api/client";
 import { Lightbox, type LightboxProps } from "../components/Lightbox";
 
 const images = [
@@ -48,6 +49,24 @@ function renderLightbox(props: Partial<LightboxProps> = {}) {
 }
 
 describe("Lightbox open and index sync", () => {
+  it("likes only the current image when permitted", async () => {
+    const { rerender } = renderLightbox({ initialIndex: 1, canEngage: false });
+    const viewer = screen.getByRole("dialog", { name: "Image viewer" });
+    fireEvent.keyDown(viewer, { key: "l" });
+    rerender({ initialIndex: 1, canEngage: true });
+    fireEvent.keyDown(viewer, { key: "l" });
+    await waitFor(() => expect(imageApi.incrementLike).toHaveBeenCalledWith(2));
+    expect(imageApi.incrementLike).toHaveBeenCalledOnce();
+  });
+  it("focuses the viewer and zooms and pans without changing slides", () => {
+    renderLightbox();
+    const viewer = screen.getByRole("dialog", { name: "Image viewer" });
+    expect(viewer).toHaveFocus();
+    fireEvent.keyDown(viewer, { key: "+" });
+    fireEvent.keyDown(viewer, { key: "ArrowRight", shiftKey: true });
+    expect(viewer.querySelector("img")?.style.transform).toContain("scale(1.5) translate(-");
+    expect(screen.getByText("1 / 3")).toBeInTheDocument();
+  });
   it("starts the slideshow when mounted open with autoplay", () => {
     renderLightbox({ autoPlay: true });
 

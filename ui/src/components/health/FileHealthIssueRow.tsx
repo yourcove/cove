@@ -80,11 +80,15 @@ export function FileHealthIssueRow({
               }}
               className="inline-flex min-w-0 items-center gap-1 truncate text-sm font-medium text-foreground hover:text-accent"
             >
-              <span className="truncate">{title}</span>
+              <span className="truncate" title={title}>
+                {title}
+              </span>
               <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
             </a>
           ) : (
-            <span className="truncate text-sm font-medium text-foreground">{title}</span>
+            <span className="truncate text-sm font-medium text-foreground" title={title}>
+              {title}
+            </span>
           )}
           <span className="rounded-full border border-border px-2 py-0.5 text-[11px] text-secondary">
             {describeCode(issue.code)}

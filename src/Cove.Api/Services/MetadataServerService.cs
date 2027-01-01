@@ -33,7 +33,7 @@ public enum VideoMetadataSearchStrategy
 
 public partial class MetadataServerService : IMetadataServerService
 {
-    private static readonly Regex LeadingVideoIndexRegex = new(@"^\s*(?:video\s+)?(?:\[\s*\d+\s*\]|\(\s*\d+\s*\)|\d+)\s*(?:[-â€“â€”:._)\]]\s*)+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex LeadingVideoIndexRegex = new(@"^\s*(?:video\s+)?(?:\[\s*\d+\s*\]|\(\s*\d+\s*\)|\d+)\s*(?:[-\u2013\u2014:._)\]]\s*)+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex WhitespaceRegex = new(@"\s+", RegexOptions.Compiled);
     // Scene production dates arrived in stash-box at the end of 2024; an older or stash-box-like server rejects the
     // whole query over the unknown field. Endpoints that did so are queried without it from then on.
@@ -47,6 +47,8 @@ public partial class MetadataServerService : IMetadataServerService
     /// for the same content, typically differing by 1-4 bits.
     /// </summary>
     private const int PhashMatchThreshold = 8;
+
+    private const string RequestBlockedPrefix = "Request blocked";
 
     private const string PerformerFragment = """
 fragment PerformerFields on Performer {
@@ -371,7 +373,7 @@ query Me {
         }
 
         ApplyRemotePerformer(performer, box.Endpoint, remote, importConfig);
-        await DownloadPerformerImageAsync(performer, remote, GetMetadataFieldStrategy(importConfig?.FieldStrategies, "image", MetadataFieldStrategy.Merge), ct, importConfig?.ImageUrl);
+        await DownloadPerformerImageAsync(performer, remote, box.Endpoint, GetMetadataFieldStrategy(importConfig?.FieldStrategies, "image", MetadataFieldStrategy.Merge), ct, importConfig?.ImageUrl);
         var fieldProvenance = BuildPerformerMetadataFieldProvenance(remote, importConfig, box.Endpoint);
         if (fieldProvenance.Count > 0 && _fieldProvenanceService != null)
             await _fieldProvenanceService.RecordManyAsync(AffinityHostType.Performer, performer.Id, fieldProvenance, BuildMetadataSourceKey(box.Endpoint), sourceRunId: box.Endpoint, cancellationToken: ct);
@@ -477,7 +479,7 @@ query Me {
         // Default keeps an existing cover and only fills when missing; "replace"/"overwrite" replaces it.
         var studioImageMode = GetImportStrategy(fieldStrategies, "image", defaultStrategy: "merge");
         if (!IsIgnoredImportStrategy(studioImageMode))
-            await DownloadStudioImageAsync(studio, remote, ct, overwrite: IsReplaceImportStrategy(studioImageMode));
+            await DownloadStudioImageAsync(studio, remote, box.Endpoint, ct, overwrite: IsReplaceImportStrategy(studioImageMode));
 
         // Resolve parent studio
         if (createParentStudios && !IsIgnoredImportStrategy(parentMode) && (remote.Parent != null || IsReplaceImportStrategy(parentMode)))
@@ -1177,9 +1179,11 @@ query Me {
     );
 
     /// <summary>The candidates Research considers for a video, and the servers that could not be asked.</summary>
+    /// <param name="AnsweredEndpoints">The servers that answered everything they were asked.</param>
     public sealed record ResearchCandidates(
         IReadOnlyList<MetadataServerVideoMatchDto> Candidates,
-        IReadOnlyList<MatchSourceErrorDto> SourceErrors);
+        IReadOnlyList<MatchSourceErrorDto> SourceErrors,
+        IReadOnlyList<string> AnsweredEndpoints);
 
     /// <summary>The configured servers' endpoints, in their configured order.</summary>
     public IReadOnlyList<string> ConfiguredEndpoints => _config.Scraping.MetadataServers
@@ -1216,8 +1220,10 @@ query Me {
         var asked = (endpoints is { Count: > 0 } ? endpoints : ConfiguredEndpoints)
             .Select(endpoint => (Endpoint: endpoint, Fetch: FetchAsync(endpoint)))
             .ToList();
+        var answered = new List<string>();
         foreach (var (endpoint, fetch) in asked)
         {
+            var failed = false;
             try
             {
                 candidates.AddRange(await SearchVideosCoreAsync(video, manual ? term : null, endpoint, strategy, textTerms, ct, Failed, fetch));
@@ -1226,9 +1232,12 @@ query Me {
             {
                 Failed(ex);
             }
+            if (!failed)
+                answered.Add(endpoint);
 
             void Failed(Exception ex)
             {
+                failed = true;
                 _logger.LogWarning(ex, "Research query to {Endpoint} failed for video {VideoId}", endpoint, video.Id);
                 var name = _config.Scraping.MetadataServers.FirstOrDefault(server => EndpointsMatch(server.Endpoint, endpoint))?.Name;
                 errors.Add(new MatchSourceErrorDto { Source = string.IsNullOrWhiteSpace(name) ? endpoint : name, Message = ex.Message });
@@ -1242,7 +1251,7 @@ query Me {
             return await FetchRemoteVideosAsync(video, ResolveBox(endpoint), strategy, searchTerms, textTerms != null, keepEarlierTextResults: true, ct);
         }
 
-        return new ResearchCandidates(candidates, errors);
+        return new ResearchCandidates(candidates, errors, answered);
     }
 
     /// <summary>Adds the same scene's records on other servers after the first record was applied and saved.</summary>
@@ -1464,6 +1473,9 @@ query Me {
         var remote = await GetRemoteVideoAsync(box, videoId, ct);
         if (remote == null)
             return new VideoMetadataMergeResult(false, []);
+        // This is the record that is saved, so it is the one to compare with what was reviewed. By the id that was
+        // asked for: a server can answer with the record that one was merged into.
+        ReviewedRecordChangedException.ThrowIfChanged(importConfig?.Reviewed, box.Endpoint, videoId, remote.Title, remote.Studio?.Name, remote.Date);
 
         var warnings = await ApplyRemoteVideoAsync(video, box.Endpoint, remote, importConfig, ct);
         return new VideoMetadataMergeResult(true, warnings);
@@ -1541,8 +1553,9 @@ query Me {
         if (setTags && tagsStrategy != MetadataFieldStrategy.Ignore)
         {
             var previousTagIds = video.VideoTags.Select(link => link.TagId).Where(id => id > 0).ToArray();
-            if (tagsStrategy == MetadataFieldStrategy.Overwrite)
-                video.VideoTags.Clear();
+            int[] keptTagIds = tagsStrategy == MetadataFieldStrategy.Overwrite
+                ? await PerformerOccurrenceTags.ClearReplacedLinksAsync(_db, AffinityHostType.Video, video.Id, video.VideoTags, link => link.TagId, ct)
+                : [];
 
             var appliedTagNames = new List<string>();
             var appliedTagIds = new HashSet<int>();
@@ -1583,7 +1596,7 @@ query Me {
             if (tagsStrategy == MetadataFieldStrategy.Overwrite)
             {
                 await _tagProvenanceService.RemoveHostSourceApplicationsExceptAsync(AffinityHostType.Video, video.Id, sourceKey, appliedTagIds, ct);
-                await ReplacedTagLinks.ForgetDroppedAsync(_tagProvenanceService, AffinityHostType.Video, video.Id, previousTagIds, appliedTagIds, ct);
+                await ReplacedTagLinks.ForgetDroppedAsync(_tagProvenanceService, AffinityHostType.Video, video.Id, previousTagIds, appliedTagIds.Union(keptTagIds), ct);
             }
 
             if (appliedTagNames.Count > 0)
@@ -1638,6 +1651,7 @@ query Me {
         }
 
         await VideoRelationshipEdits.ApplyAsync(_db, video, importConfig?.AddedTagIds, importConfig?.RemovedTagIds, importConfig?.AddedPerformerIds, importConfig?.RemovedPerformerIds, _tagProvenanceService, ct);
+        await VideoReviewEdits.ApplyAsync(_db, video, importConfig?.Edits, ct);
 
         // Download video cover image. An auto-generated frame cover (ImageBlobId == null) is always
         // replaceable; an explicitly set cover is preserved unless the caller opted to overwrite it.
@@ -2282,7 +2296,16 @@ query Me {
         return !string.IsNullOrEmpty(requested) && urls.Contains(requested, StringComparer.Ordinal) ? requested : urls[0];
     }
 
-    private async Task DownloadPerformerImageAsync(Performer performer, MetadataServerRemotePerformer remote, MetadataFieldStrategy imageStrategy, CancellationToken ct, string? requestedImageUrl = null)
+    /// <summary>Fetches an image a metadata server listed, with the User-Agent that server's requests carry.</summary>
+    private async Task<HttpResponseMessage> GetImageAsync(string imageUrl, string endpoint, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, imageUrl);
+        MetadataServerRequestPolicy.SetUserAgent(
+            request, _config.Scraping.MetadataServers.FirstOrDefault(box => EndpointsMatch(box.Endpoint, endpoint))?.UserAgent);
+        return await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+    }
+
+    private async Task DownloadPerformerImageAsync(Performer performer, MetadataServerRemotePerformer remote, string endpoint, MetadataFieldStrategy imageStrategy, CancellationToken ct, string? requestedImageUrl = null)
     {
         if (imageStrategy == MetadataFieldStrategy.Ignore || remote.Images.Count == 0)
             return;
@@ -2300,7 +2323,7 @@ query Me {
             }
             else
             {
-                _logger.LogWarning("Performer {Name} has ImageBlobId {BlobId} but file is missing â€” re-downloading", performer.Name, performer.ImageBlobId);
+                _logger.LogWarning("Performer {Name} has ImageBlobId {BlobId} but file is missing — re-downloading", performer.Name, performer.ImageBlobId);
             }
             performer.ImageBlobId = null;
         }
@@ -2309,7 +2332,7 @@ query Me {
         {
             var imageUrl = ResolvePerformerImageUrl(remote.Images.Select(image => image.Url), requestedImageUrl);
             if (imageUrl == null) return;
-            using var response = await _httpClient.GetAsync(imageUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+            using var response = await GetImageAsync(imageUrl, endpoint, ct);
             if (!response.IsSuccessStatusCode) return;
 
             var contentType = response.Content.Headers.ContentType?.MediaType ?? "image/jpeg";
@@ -2322,7 +2345,7 @@ query Me {
         }
     }
 
-    private async Task DownloadStudioImageAsync(Studio studio, MetadataServerRemoteStudio remote, CancellationToken ct, bool overwrite = false)
+    private async Task DownloadStudioImageAsync(Studio studio, MetadataServerRemoteStudio remote, string endpoint, CancellationToken ct, bool overwrite = false)
     {
         if (remote.Images.Count == 0)
             return;
@@ -2340,8 +2363,8 @@ query Me {
             }
             else
             {
-                // Blob ID set but file missing on disk â€” clear it and re-download
-                _logger.LogWarning("Studio {Name} has ImageBlobId {BlobId} but file is missing â€” re-downloading", studio.Name, studio.ImageBlobId);
+                // Blob ID set but file missing on disk — clear it and re-download
+                _logger.LogWarning("Studio {Name} has ImageBlobId {BlobId} but file is missing — re-downloading", studio.Name, studio.ImageBlobId);
             }
             studio.ImageBlobId = null;
         }
@@ -2349,7 +2372,7 @@ query Me {
         try
         {
             var imageUrl = remote.Images[0].Url;
-            using var response = await _httpClient.GetAsync(imageUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+            using var response = await GetImageAsync(imageUrl, endpoint, ct);
             if (!response.IsSuccessStatusCode) return;
 
             // Read into memory so we can sniff the real content type
@@ -2511,7 +2534,7 @@ query Me {
         _db.Performers.Add(performer);
 
         ApplyRemotePerformer(performer, endpoint, remote);
-        await DownloadPerformerImageAsync(performer, remote, MetadataFieldStrategy.Merge, ct);
+        await DownloadPerformerImageAsync(performer, remote, endpoint, MetadataFieldStrategy.Merge, ct);
         return performer;
     }
 
@@ -2567,7 +2590,7 @@ query Me {
         UpsertRemoteId(studio.RemoteIds, endpoint, remote.Id, id => id.Endpoint, id => id.RemoteId, (id, value) => id.RemoteId = value, value => new StudioRemoteId { Endpoint = endpoint, RemoteId = value });
 
         // Download studio image
-        await DownloadStudioImageAsync(studio, remote, ct);
+        await DownloadStudioImageAsync(studio, remote, endpoint, ct);
 
         // Resolve parent studio
         if (remote.Parent != null && studio.ParentId == null)
@@ -2591,7 +2614,7 @@ query Me {
                     var box = ResolveBox(endpoint);
                     var parentRemote = await GetRemoteStudioAsync(box, studioId: remote.Parent.Id, studioName: null, ct);
                     if (parentRemote != null)
-                        await DownloadStudioImageAsync(parent, parentRemote, ct);
+                        await DownloadStudioImageAsync(parent, parentRemote, endpoint, ct);
                 }
                 catch (Exception ex)
                 {
@@ -3310,6 +3333,7 @@ query Me {
         using var request = new HttpRequestMessage(HttpMethod.Post, box.Endpoint);
         if (!string.IsNullOrWhiteSpace(box.ApiKey))
             request.Headers.TryAddWithoutValidation("ApiKey", box.ApiKey);
+        MetadataServerRequestPolicy.SetUserAgent(request, box.UserAgent);
 
         var graphQlRequest = new MetadataServerGraphQlRequest(query, variables);
         if (image == null)
@@ -3339,7 +3363,11 @@ query Me {
         var transient = MetadataServerRequestPolicy.IsTransient(response.StatusCode);
 
         // A busy server's error page is HTML too (Cloudflare's rate limit is one), and is retried like any
-        // other busy answer; HTML in any other answer means the endpoint is not a GraphQL server.
+        // other busy answer. With a 403 it is a firewall's block page, which says nothing about the endpoint;
+        // HTML in any other answer means the endpoint is not a GraphQL server.
+        if (isHtml && response.StatusCode == System.Net.HttpStatusCode.Forbidden)
+            throw new InvalidOperationException(
+                $"{RequestBlockedPrefix}: {box.Endpoint} refused the request with an HTML page (HTTP 403 {response.ReasonPhrase}). A firewall in front of the server may be blocking Cove; try a different User agent for this server in Settings");
         if (isHtml && !(transient && !response.IsSuccessStatusCode))
             throw new InvalidOperationException(
                 $"Invalid endpoint: {box.Endpoint} returned an HTML page (HTTP {(int)response.StatusCode} {response.ReasonPhrase}) instead of a GraphQL response");
@@ -3388,6 +3416,7 @@ query Me {
         ApiKey = dto.ApiKey?.Trim() ?? string.Empty,
         Name = dto.Name?.Trim() ?? string.Empty,
         MaxRequestsPerMinute = dto.MaxRequestsPerMinute > 0 ? dto.MaxRequestsPerMinute : 240,
+        UserAgent = dto.UserAgent?.Trim() ?? string.Empty,
     };
 
     private static MetadataServerPerformerMatchDto ToMatchDto(MetadataServerInstance box, MetadataServerRemotePerformer performer)
@@ -3902,6 +3931,7 @@ query Me {
         return message switch
         {
             _ when message.StartsWith("invalid endpoint", StringComparison.Ordinal) => ex.Message,
+            _ when ex.Message.StartsWith(RequestBlockedPrefix, StringComparison.Ordinal) => ex.Message,
             _ when message.Contains("doctype") || message.Contains("<html") => "Invalid endpoint",
             _ when message.Contains("connection refused") || message.Contains("no such host") || message.Contains("name or service not known") => "No response from server",
             _ when message.Contains("signature is invalid") || message.Contains("unauthorized") || message.Contains("forbidden") => "Invalid or expired API key.",

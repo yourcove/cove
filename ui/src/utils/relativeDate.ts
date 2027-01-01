@@ -69,6 +69,22 @@ export function parseDateFilterValue(value: string | undefined, reference: Date,
   return result.getTime();
 }
 
+/**
+ * Resolves a date filter value to the first and last day it covers: a year or a year and month covers its whole
+ * period, as on the server, and any other value covers one day.
+ */
+export function parseDateFilterPeriod(value: string | undefined, reference: Date): { start: number; end: number } {
+  const trimmed = value?.trim();
+  const start = parseDateFilterValue(trimmed, reference, true);
+  const partial = /^(\d{4})(?:-(\d{2}))?$/.exec(trimmed ?? "");
+  if (!partial || !Number.isFinite(start)) return { start, end: start };
+
+  const end = new Date(start);
+  if (partial[2]) end.setUTCMonth(end.getUTCMonth() + 1, 0);
+  else end.setUTCMonth(11, 31);
+  return { start, end: end.getTime() };
+}
+
 function addUtcCalendarUnits(value: Date, amount: number, years: boolean) {
   const originalDay = value.getUTCDate();
   value.setUTCDate(1);

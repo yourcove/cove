@@ -5,12 +5,28 @@ import { valuesEqual } from "./changedUpdateFields";
 // has not touched (still equal to the baseline the form was filled from) take the new values, and touched
 // fields keep the user's input. The caller then adopts the refetched entity as its new baseline.
 
-/** The fields of `next` that should replace `current`: untouched since `baseline`, and changed on the server. */
+// The server takes a saved tag list as the item's whole set, and removing a tag from an item also removes it from
+// the performers there. A touched tag list is therefore rebased tag by tag, so that it does not drop tags added since.
+const TAG_ID_FIELDS: ReadonlySet<PropertyKey> = new Set(["selectedTagIds"]);
+
+function rebaseIds(current: number[], baseline: number[], next: number[]): number[] {
+  const removed = new Set(baseline.filter((id) => !current.includes(id)));
+  const added = current.filter((id) => !baseline.includes(id) && !next.includes(id));
+  return [...next.filter((id) => !removed.has(id)), ...added];
+}
+
+/** The fields of `next` that should replace `current`: untouched since `baseline`, and changed on the server. Lists in TAG_ID_FIELDS are merged. */
 export function untouchedFieldUpdates<T extends object>(current: T, baseline: T, next: T): Partial<T> {
   const updates: Partial<T> = {};
   for (const key of Object.keys(next) as (keyof T)[]) {
     if (valuesEqual(current[key], baseline[key]) && !valuesEqual(current[key], next[key])) {
       updates[key] = next[key];
+    } else if (TAG_ID_FIELDS.has(key) && !valuesEqual(baseline[key], next[key])) {
+      updates[key] = rebaseIds(
+        current[key] as number[],
+        baseline[key] as number[],
+        next[key] as number[],
+      ) as T[keyof T];
     }
   }
   return updates;

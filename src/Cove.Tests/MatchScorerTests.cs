@@ -376,6 +376,21 @@ public sealed class MatchScorerTests
     }
 
     [Fact]
+    public void SecondServer_LeavesTheReviewsTypedValuesAlone()
+    {
+        var edits = new VideoReviewEditsDto { Details = "", StudioId = 7, ClearFields = ["date"] };
+        var request = VideoHandEdits.Protect(new MetadataServerVideoImportRequestDto { Edits = edits }, VideoReviewEdits.FieldsOf(edits));
+
+        var second = ResearchPlanner.BuildSecondaryImportConfig(request, Candidate("scene"), IdentifyMultipleServerModes.Merge);
+
+        Assert.Null(second.Edits);
+        Assert.Equal("ignore", second.FieldStrategies!["details"]);
+        Assert.Equal("ignore", second.FieldStrategies!["date"]);
+        Assert.Equal("ignore", second.FieldStrategies!["studio"]);
+        Assert.Equal("merge", second.FieldStrategies!["title"]);
+    }
+
+    [Fact]
     public void SecondServer_Merge_AddsToLists_ButStillNeverASecondStudio()
     {
         var primary = Candidate("scene", studio: "Studio One") with { TagNames = ["Outdoor"], PerformerNames = ["Someone"], Urls = ["https://site.example/v/1"] };

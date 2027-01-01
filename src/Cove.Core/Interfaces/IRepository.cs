@@ -108,6 +108,24 @@ public interface IGalleryRepository : IRepository<Gallery>
 {
     Task<(IReadOnlyList<Gallery> Items, int TotalCount)> FindAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct = default);
     Task<GalleryAggregate> AggregateAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct = default);
+
+    // The overloads that take an expression are separate members with an implementation, so that an extension
+    // compiled against the shorter ones still finds them and its own implementation of this interface still loads.
+    /// <summary>
+    /// Finds as <see cref="FindAsync(GalleryFilter?, FindFilter?, CancellationToken)"/> does, keeping only the matches of
+    /// <paramref name="expression"/>. An implementation without support for expressions refuses one that has conditions.
+    /// </summary>
+    Task<(IReadOnlyList<Gallery> Items, int TotalCount)> FindAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct, FilterExpression<GalleryFilter>? expression)
+        => expression is { Children.Count: > 0 }
+            ? throw new NotSupportedException("This repository does not support filter expressions.")
+            : FindAsync(filter, findFilter, ct);
+
+    /// <summary>Totals over the matches of the filter and <paramref name="expression"/>.</summary>
+    Task<GalleryAggregate> AggregateAsync(GalleryFilter? filter, FindFilter? findFilter, CancellationToken ct, FilterExpression<GalleryFilter>? expression)
+        => expression is { Children.Count: > 0 }
+            ? throw new NotSupportedException("This repository does not support filter expressions.")
+            : AggregateAsync(filter, findFilter, ct);
+
     Task<Gallery?> GetByIdWithRelationsAsync(int id, CancellationToken ct = default);
 }
 
@@ -118,15 +136,41 @@ public interface IImageRepository : IRepository<Image>
     Task<(IReadOnlyList<Image> Items, int TotalCount)> FindAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default);
     Task<ImageAggregate> AggregateAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default);
 
+    // The overloads that take an expression are separate members with an implementation, so that an extension
+    // compiled against the shorter ones still finds them and its own implementation of this interface still loads.
+    /// <summary>
+    /// Finds as <see cref="FindAsync(ImageFilter?, FindFilter?, CancellationToken)"/> does, keeping only the matches of
+    /// <paramref name="expression"/>. An implementation without support for expressions refuses one that has conditions.
+    /// </summary>
+    Task<(IReadOnlyList<Image> Items, int TotalCount)> FindAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct, FilterExpression<ImageFilter>? expression)
+        => expression is { Children.Count: > 0 }
+            ? throw new NotSupportedException("This repository does not support filter expressions.")
+            : FindAsync(filter, findFilter, ct);
+
+    /// <summary>Totals over the matches of the filter and <paramref name="expression"/>.</summary>
+    Task<ImageAggregate> AggregateAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct, FilterExpression<ImageFilter>? expression)
+        => expression is { Children.Count: > 0 }
+            ? throw new NotSupportedException("This repository does not support filter expressions.")
+            : AggregateAsync(filter, findFilter, ct);
+
     /// <summary>
     /// Ids of every matching image in sort order, without loading entities or paging: the whole match is
     /// one projection query. Used where only membership matters, such as selecting every match of a
-    /// filter. The default implementation falls back to <see cref="FindAsync"/> and is for extensions'
+    /// filter. The default implementation falls back to <see cref="FindAsync(ImageFilter?, FindFilter?, CancellationToken)"/> and is for extensions'
     /// own implementations compiled before this member existed.
     /// </summary>
     async Task<IReadOnlyList<int>> FindIdsAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct = default)
     {
         var (items, _) = await FindAsync(filter, findFilter, ct);
+        return items.Select(image => image.Id).ToList();
+    }
+
+    /// <summary>Ids of every image that matches the filter and <paramref name="expression"/>, in sort order.</summary>
+    async Task<IReadOnlyList<int>> FindIdsAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct, FilterExpression<ImageFilter>? expression)
+    {
+        if (expression is not { Children.Count: > 0 })
+            return await FindIdsAsync(filter, findFilter, ct);
+        var (items, _) = await FindAsync(filter, findFilter, ct, expression);
         return items.Select(image => image.Id).ToList();
     }
 
@@ -204,9 +248,9 @@ public class FindFilter
 
     /// <summary>
     /// Returns a page without counting every match. Counting reads all matching rows, so a caller that
-    /// already has the total (the video list takes it from the aggregate request) can skip it. Only the
-    /// video list honors this, and it may still count (count-only requests, extension criteria), so the
-    /// total is either <see cref="UncountedTotal"/> or a real count. Other lists ignore it.
+    /// already has the total (the video and image lists take it from the aggregate request) can skip it.
+    /// Only those two lists honor this, and they may still count (count-only requests, extension
+    /// criteria), so the total is either <see cref="UncountedTotal"/> or a real count. Other lists ignore it.
     /// </summary>
     public bool SkipCount { get; set; }
 
@@ -356,6 +400,10 @@ public class FilterExpressionNode<TFilter> where TFilter : class
 
 public class VideoFilter
 {
+    public VideoFilter ShallowCopy() => (VideoFilter)MemberwiseClone();
+
+    /// <summary>List search scoped to this filter, independent of the page search.</summary>
+    public string? SearchText { get; set; }
     public List<int>? Ids { get; set; }
     public string? Title { get; set; }
     public string? Code { get; set; }
@@ -371,7 +419,10 @@ public class VideoFilter
     // Advanced criteria
     public IntCriterion? RatingCriterion { get; set; }
     public IntCriterion? LikeCounterCriterion { get; set; }
+    public TimestampCriterion? LikedAtCriterion { get; set; }
     public BoolCriterion? FavoriteCriterion { get; set; }
+    /// <summary>Whether the current user has saved the item for later.</summary>
+    public BoolCriterion? SaveForLaterCriterion { get; set; }
     public IntCriterion? DurationCriterion { get; set; }
     public IntCriterion? ResolutionCriterion { get; set; }
     public IntCriterion? PlayCountCriterion { get; set; }
@@ -421,6 +472,16 @@ public class VideoFilter
     public StringCriterion? OrientationCriterion { get; set; }
     /// <summary>The outcome the last Research run stored for the video, one of VideoMatchOutcomes.</summary>
     public StringCriterion? ResearchOutcomeCriterion { get; set; }
+    /// <summary>
+    /// The confidence of the best candidate the last Research run stored for the video, in whole percent as
+    /// shown beside it: 94.9% is 94, so 80 to 94 and 95 to 100 do not overlap and leave nothing out.
+    /// </summary>
+    public IntCriterion? ResearchConfidenceCriterion { get; set; }
+    /// <summary>
+    /// Whether the last Research run left the video a match for a person to decide on: one below its threshold,
+    /// or one a dry run would have applied.
+    /// </summary>
+    public BoolCriterion? ResearchWaitingCriterion { get; set; }
     public StringCriterion? TitleCriterion { get; set; }
     public StringCriterion? CodeCriterion { get; set; }
     public StringCriterion? DetailsCriterion { get; set; }
@@ -439,11 +500,14 @@ public class VideoFilter
     public CustomFieldCriterion? CustomFieldCriterion { get; set; }
     public List<CustomFieldCriterion> CustomFieldCriteria { get; set; } = [];
     /// <summary>Namespaced predicates contributed and executed by enabled extensions.</summary>
+    [JsonIgnore] public int[]? ExtensionMatchIds { get; set; }
     public List<ExtensionFilterCriterion> ExtensionCriteria { get; set; } = [];
 }
 
 public class PerformerFilter
 {
+    /// <summary>List search scoped to this filter, independent of the page search.</summary>
+    public string? SearchText { get; set; }
     public string? Name { get; set; }
     /// <summary>The outcome the last Research run stored for the performer, one of VideoMatchOutcomes.</summary>
     public StringCriterion? ResearchOutcomeCriterion { get; set; }
@@ -459,6 +523,8 @@ public class PerformerFilter
     public StringCriterion? EthnicityCriterion { get; set; }
     public CountryCriterion? CountryCriterion { get; set; }
     public BoolCriterion? FavoriteCriterion { get; set; }
+    /// <summary>Whether the current user has saved the item for later.</summary>
+    public BoolCriterion? SaveForLaterCriterion { get; set; }
     public MultiIdCriterion? TagsCriterion { get; set; }
     public MultiIdCriterion? StudiosCriterion { get; set; }
     public IntCriterion? VideoCountCriterion { get; set; }
@@ -467,6 +533,8 @@ public class PerformerFilter
     public IntCriterion? StudioCountCriterion { get; set; }
     public IntCriterion? ImageCountCriterion { get; set; }
     public IntCriterion? GalleryCountCriterion { get; set; }
+    /// <summary>Number of faces linked to the performer, without faces that were merged into another.</summary>
+    public IntCriterion? FaceCountCriterion { get; set; }
     public DateCriterion? BirthdateCriterion { get; set; }
     public TimestampCriterion? CreatedAtCriterion { get; set; }
     public TimestampCriterion? UpdatedAtCriterion { get; set; }
@@ -497,6 +565,7 @@ public class PerformerFilter
     public DateCriterion? DeathDateCriterion { get; set; }
     public IntCriterion? PlayCountCriterion { get; set; }
     public IntCriterion? LikeCounterCriterion { get; set; }
+    public TimestampCriterion? LikedAtCriterion { get; set; }
     public MultiIdCriterion? GroupsCriterion { get; set; }
     public IntCriterion? TagCountCriterion { get; set; }
     public RelatedFilterCriterion<VideoFilter>? VideoFilterCriterion { get; set; }
@@ -507,6 +576,9 @@ public class PerformerFilter
 
 public class TagFilter
 {
+    public string? SearchText { get; set; }
+    [JsonIgnore] public FilterExpression<TagFilter>? Expression { get; set; }
+
     public string? Name { get; set; }
     /// <summary>The outcome the last Research run stored for the tag, one of VideoMatchOutcomes.</summary>
     public StringCriterion? ResearchOutcomeCriterion { get; set; }
@@ -514,6 +586,8 @@ public class TagFilter
     public int? Rating { get; set; }
     // Advanced criteria
     public BoolCriterion? FavoriteCriterion { get; set; }
+    /// <summary>Whether the current user has saved the item for later.</summary>
+    public BoolCriterion? SaveForLaterCriterion { get; set; }
     public IntCriterion? RatingCriterion { get; set; }
     public IntCriterion? VideoCountCriterion { get; set; }
     public bool VideoCountIncludesChildren { get; set; }
@@ -523,6 +597,8 @@ public class TagFilter
     public MultiIdCriterion? ChildrenCriterion { get; set; }
     public MultiIdCriterion? TagGroupsCriterion { get; set; }
     public BoolCriterion? IsMissingCriterion { get; set; }
+    /// <summary>Whether the tag has a stored image or an image override.</summary>
+    public BoolCriterion? HasImageCriterion { get; set; }
     public TimestampCriterion? CreatedAtCriterion { get; set; }
     public TimestampCriterion? UpdatedAtCriterion { get; set; }
     public StringCriterion? NameCriterion { get; set; }
@@ -545,6 +621,7 @@ public class TagFilter
     public CustomFieldCriterion? CustomFieldCriterion { get; set; }
     public List<CustomFieldCriterion> CustomFieldCriteria { get; set; } = [];
     /// <summary>Namespaced predicates contributed and executed by enabled extensions.</summary>
+    [JsonIgnore] public int[]? ExtensionMatchIds { get; set; }
     public List<ExtensionFilterCriterion> ExtensionCriteria { get; set; } = [];
 }
 
@@ -558,6 +635,9 @@ public sealed class ExtensionFilterCriterion
 
 public class StudioFilter
 {
+    public string? SearchText { get; set; }
+    [JsonIgnore] public FilterExpression<StudioFilter>? Expression { get; set; }
+
     public string? Name { get; set; }
     /// <summary>The outcome the last Research run stored for the studio, one of VideoMatchOutcomes.</summary>
     public StringCriterion? ResearchOutcomeCriterion { get; set; }
@@ -567,6 +647,8 @@ public class StudioFilter
     // Advanced criteria
     public IntCriterion? RatingCriterion { get; set; }
     public BoolCriterion? FavoriteCriterion { get; set; }
+    /// <summary>Whether the current user has saved the item for later.</summary>
+    public BoolCriterion? SaveForLaterCriterion { get; set; }
     public MultiIdCriterion? TagsCriterion { get; set; }
     public IntCriterion? VideoCountCriterion { get; set; }
     public IntCriterion? GalleryCountCriterion { get; set; }
@@ -576,6 +658,8 @@ public class StudioFilter
     public StringCriterion? RemoteIdValueCriterion { get; set; }
     public IntCriterion? RemoteIdCountCriterion { get; set; }
     public BoolCriterion? IsMissingCriterion { get; set; }
+    /// <summary>Whether the studio has a stored image or an image override.</summary>
+    public BoolCriterion? HasImageCriterion { get; set; }
     public TimestampCriterion? CreatedAtCriterion { get; set; }
     public TimestampCriterion? UpdatedAtCriterion { get; set; }
     public StringCriterion? NameCriterion { get; set; }
@@ -593,6 +677,8 @@ public class StudioFilter
 
 public class GalleryFilter
 {
+    /// <summary>List search scoped to this filter, independent of the page search.</summary>
+    public string? SearchText { get; set; }
     public List<int>? Ids { get; set; }
     public string? Title { get; set; }
     public int? Rating { get; set; }
@@ -609,7 +695,10 @@ public class GalleryFilter
     public MultiIdCriterion? StudiosCriterion { get; set; }
     public IntCriterion? ImageCountCriterion { get; set; }
     public IntCriterion? LikeCounterCriterion { get; set; }
+    public TimestampCriterion? LikedAtCriterion { get; set; }
     public BoolCriterion? FavoriteCriterion { get; set; }
+    /// <summary>Whether the current user has saved the item for later.</summary>
+    public BoolCriterion? SaveForLaterCriterion { get; set; }
     public TimestampCriterion? LastLikedAtCriterion { get; set; }
     public StringCriterion? TitleCriterion { get; set; }
     public DateCriterion? DateCriterion { get; set; }
@@ -638,6 +727,8 @@ public class GalleryFilter
 
 public class ImageFilter
 {
+    /// <summary>List search scoped to this filter, independent of the page search.</summary>
+    public string? SearchText { get; set; }
     public List<int>? Ids { get; set; }
     public string? Title { get; set; }
     public int? Rating { get; set; }
@@ -655,7 +746,10 @@ public class ImageFilter
     public MultiIdCriterion? GalleriesCriterion { get; set; }
     public StringCriterion? TitleCriterion { get; set; }
     public IntCriterion? LikeCounterCriterion { get; set; }
+    public TimestampCriterion? LikedAtCriterion { get; set; }
     public BoolCriterion? FavoriteCriterion { get; set; }
+    /// <summary>Whether the current user has saved the item for later.</summary>
+    public BoolCriterion? SaveForLaterCriterion { get; set; }
     public IntCriterion? ResolutionCriterion { get; set; }
     public StringCriterion? PathCriterion { get; set; }
     public FingerprintCriterion? FingerprintCriterion { get; set; }
@@ -674,19 +768,27 @@ public class ImageFilter
     public LongCriterion? FileSizeCriterion { get; set; }
     public IntCriterion? TagCountCriterion { get; set; }
     public IntCriterion? PerformerCountCriterion { get; set; }
+    /// <summary>Number of different faces found in the image, without faces that were merged into another.</summary>
+    public IntCriterion? FaceCountCriterion { get; set; }
     public IntCriterion? PerformerAgeCriterion { get; set; }
     public StringCriterion? OrientationCriterion { get; set; }
     public AiAnalysisCriterion? AiAnalysisCriterion { get; set; }
     public MultiIdCriterion? PerformerTagsCriterion { get; set; }
     public RelatedFilterCriterion<PerformerFilter>? PerformerFilterCriterion { get; set; }
+    /// <summary>Matches by the galleries that contain the image, reading the gallery filter as the gallery list does.</summary>
+    public RelatedFilterCriterion<GalleryFilter>? GalleryFilterCriterion { get; set; }
     public CustomFieldCriterion? CustomFieldCriterion { get; set; }
     public List<CustomFieldCriterion> CustomFieldCriteria { get; set; } = [];
 }
 
 public class AudioFilter
 {
+    /// <summary>List search scoped to this filter, independent of the page search.</summary>
+    public string? SearchText { get; set; }
     public IntCriterion? RatingCriterion { get; set; }
     public BoolCriterion? FavoriteCriterion { get; set; }
+    /// <summary>Whether the current user has saved the item for later.</summary>
+    public BoolCriterion? SaveForLaterCriterion { get; set; }
     public StringCriterion? TitleCriterion { get; set; }
     public StringCriterion? CodeCriterion { get; set; }
     public StringCriterion? DetailsCriterion { get; set; }
@@ -709,6 +811,7 @@ public class AudioFilter
     public IntCriterion? ChannelsCriterion { get; set; }
     public IntCriterion? PlayCountCriterion { get; set; }
     public IntCriterion? LikeCounterCriterion { get; set; }
+    public TimestampCriterion? LikedAtCriterion { get; set; }
     public IntCriterion? PlayDurationCriterion { get; set; }
     public TimestampCriterion? LastPlayedAtCriterion { get; set; }
     public IntCriterion? TagCountCriterion { get; set; }
@@ -727,8 +830,12 @@ public class AudioFilter
 
 public class TextDocumentFilter
 {
+    public string? SearchText { get; set; }
+
     public IntCriterion? RatingCriterion { get; set; }
     public BoolCriterion? FavoriteCriterion { get; set; }
+    /// <summary>Whether the current user has saved the item for later.</summary>
+    public BoolCriterion? SaveForLaterCriterion { get; set; }
     public StringCriterion? TitleCriterion { get; set; }
     public StringCriterion? CodeCriterion { get; set; }
     public StringCriterion? DetailsCriterion { get; set; }
@@ -746,6 +853,7 @@ public class TextDocumentFilter
     public IntCriterion? FileCountCriterion { get; set; }
     public IntCriterion? PlayCountCriterion { get; set; }
     public IntCriterion? LikeCounterCriterion { get; set; }
+    public TimestampCriterion? LikedAtCriterion { get; set; }
     public IntCriterion? PlayDurationCriterion { get; set; }
     public TimestampCriterion? LastReadAtCriterion { get; set; }
     public IntCriterion? TagCountCriterion { get; set; }
@@ -764,6 +872,9 @@ public class TextDocumentFilter
 
 public class GroupFilter
 {
+    public string? SearchText { get; set; }
+    [JsonIgnore] public FilterExpression<GroupFilter>? Expression { get; set; }
+
     public string? Name { get; set; }
     public int? Rating { get; set; }
     public int? StudioId { get; set; }
@@ -771,6 +882,8 @@ public class GroupFilter
     // Advanced criteria
     public IntCriterion? RatingCriterion { get; set; }
     public BoolCriterion? FavoriteCriterion { get; set; }
+    /// <summary>Whether the current user has saved the item for later.</summary>
+    public BoolCriterion? SaveForLaterCriterion { get; set; }
     public IntCriterion? DurationCriterion { get; set; }
     public StringCriterion? NameCriterion { get; set; }
     public MultiIdCriterion? StudiosCriterion { get; set; }
@@ -780,6 +893,8 @@ public class GroupFilter
     public TimestampCriterion? CreatedAtCriterion { get; set; }
     public TimestampCriterion? UpdatedAtCriterion { get; set; }
     public BoolCriterion? IsMissingCriterion { get; set; }
+    /// <summary>Whether the group has its own front image. A picture borrowed from one of its items does not count.</summary>
+    public BoolCriterion? HasImageCriterion { get; set; }
     public StringCriterion? DirectorCriterion { get; set; }
     public StringCriterion? SynopsisCriterion { get; set; }
     public StringCriterion? KindCriterion { get; set; }

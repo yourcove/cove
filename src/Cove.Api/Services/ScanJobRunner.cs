@@ -111,6 +111,14 @@ internal sealed class ScanJobRunner(
             var corruptContentPaths = new ConcurrentDictionary<string, byte>(FilesystemPaths.PathComparer);
             var relinkedEntities = new ConcurrentBag<(string Kind, int EntityId)>();
             var knownRejectedCount = 0;
+            var processedCount = 0;
+            var progressLock = new object();
+
+            void ReportFileStatus(string message)
+            {
+                lock (progressLock)
+                    progress.Report(0.15 + 0.70 * processedCount / files.Count, message);
+            }
 
             if (files.Count > 0)
             {
@@ -139,7 +147,6 @@ internal sealed class ScanJobRunner(
                     eventBus.Publish(new EntityEvent(eventType, entityType, entityId));
                 }
 
-                var processedCount = 0;
                 var skippedUnchangedCount = 0;
                 var changedOrNewCount = 0;
                 var newFileCount = 0;
@@ -150,7 +157,6 @@ internal sealed class ScanJobRunner(
                 var typeMismatchCount = 0;
                 var processStopwatch = Stopwatch.StartNew();
                 var lastProcessProgressAt = DateTime.MinValue;
-                var progressLock = new object();
 
                 // Called from multiple workers, so it is fully guarded.
                 void ReportProcessingProgress(bool force, string? path = null)
@@ -162,18 +168,18 @@ internal sealed class ScanJobRunner(
                             return;
 
                         lastProcessProgressAt = now;
-                        var ratio = files.Count == 0 ? 1d : (double)processedCount / files.Count;
                         var message = $"Checking media files ({processedCount:N0}/{files.Count:N0}; {skippedUnchangedCount:N0} unchanged, {changedOrNewCount:N0} changed/new)";
                         if (knownRejectedCount > 0)
                             message = message[..^1] + $", {knownRejectedCount:N0} still unusable)";
                         if (!string.IsNullOrWhiteSpace(path))
                             message += $": {Path.GetFileName(path)}";
-                        progress.Report(0.15 + (0.70 * ratio), message);
+                        ReportFileStatus(message);
                     }
                 }
 
                 // Phase 2a: classify every discovered file against the in-memory index.
-                // This is cheap (no I/O, no DB) so it stays single-threaded; it skips
+                // This is cheap (no DB, and no I/O except box headers of files remembered
+                // as truncated MP4) so it stays single-threaded; it skips
                 // unchanged files and collects only the ones that actually need work.
                 using var filesToProcess = new ScanDiskCollection<ScanWorkItem>(
                     db,
@@ -196,7 +202,7 @@ internal sealed class ScanJobRunner(
                             .ToArray(),
                         canonicalFolders,
                         ct);
-                    var existingFiles = await ScanExistingFileIndex.LoadAsync(db, filePage, videoExts, imageExts, galleryExts, audioExts, textExts, progress, logger, ct);
+                    var existingFiles = await ScanExistingFileIndex.LoadAsync(db, filePage, videoExts, imageExts, galleryExts, audioExts, textExts, logger, ct);
                     foreach (var file in filePage)
                     {
                         ct.ThrowIfCancellationRequested();
@@ -216,11 +222,19 @@ internal sealed class ScanJobRunner(
                         // not invalidate fingerprints or generated assets.
                         var contentChanged = false;
                         var forceMetadataProbe = false;
+                        var probeVersionRefresh = false;
                         var isKnownFile = existingFiles.TryGetValue(file.StoredPath, out var existingFile);
-                        var unchangedRejection = rejectedFiles.IsUnchangedRejection(file);
+                        var unchangedRejection = await rejectedFiles.IsUnchangedRejectionAsync(file, ct);
                         if (isKnownFile)
                         {
                             var changeReason = ScanExistingFileIndex.GetChangeReason(existingFile!, file, options.Rescan);
+                            var onlyProbeVersionOutdated = changeReason == ScanFileChangeReason.MetadataProbe && existingFile!.OnlyProbeVersionOutdated;
+                            // A file that is only due for a newer probe, such as an incomplete download, was already refused in this very state. It keeps
+                            // the metadata it was imported with and counts as unchanged. Its probe version stays outdated, so it is still
+                            // re-probed once it changes or its rejection no longer stands.
+                            // The same goes for every such file when the library is set not to update details after an upgrade.
+                            if (onlyProbeVersionOutdated && (unchangedRejection || !directoryScanContext.UpdateOutdatedVideos))
+                                changeReason = ScanFileChangeReason.Unchanged;
                             // An imported file that was rejected in another state and is now back as the library knows it, for
                             // example restored from a backup with its original time: nothing says the restored bytes are good, and
                             // skipping it would leave the rejection and its File Health issue standing. Validate it once.
@@ -246,6 +260,7 @@ internal sealed class ScanJobRunner(
                             {
                                 case ScanFileChangeReason.MetadataProbe:
                                     metadataProbeCount++;
+                                    probeVersionRefresh = onlyProbeVersionOutdated;
                                     break;
                                 case ScanFileChangeReason.SizeChanged:
                                     sizeChangedCount++;
@@ -305,7 +320,7 @@ internal sealed class ScanJobRunner(
 
                         directoryScanContext.MarkRequiresConfirmation(file.Path);
                         changedOrNewCount++;
-                        filesToProcess.Add(new ScanWorkItem(file, isKnownFile, contentChanged, forceMetadataProbe));
+                        filesToProcess.Add(new ScanWorkItem(file, isKnownFile, contentChanged, forceMetadataProbe, probeVersionRefresh));
                     }
 
                 }
@@ -344,10 +359,13 @@ internal sealed class ScanJobRunner(
                     foreach (var pair in resolved) directoryIds.Add(new ResolvedScanFolder(pair.Key, pair.Value));
                     db.ChangeTracker.Clear();
                 }
-                foreach (var workPage in filesToProcess.Chunk(256))
+                const int workPageSize = 256;
+                var maxParallelism = Math.Clamp(ResolveMaxParallelism(), 1, workPageSize);
+                if (filesToProcess.Count > 0)
+                    ReportFileStatus($"Processing {filesToProcess.Count:N0} changed/new file(s) using up to {Math.Min(maxParallelism, filesToProcess.Count)} worker(s)...");
+
+                foreach (var workPage in filesToProcess.Chunk(workPageSize))
                 {
-
-
                     // Phase 2b: process the changed/new files across a fixed pool of workers.
                     // Concurrency is capped at the configured maximum so the UI and other jobs
                     // are not starved (a value of 1 reproduces the original sequential path).
@@ -355,13 +373,11 @@ internal sealed class ScanJobRunner(
                     // shared state is updated via thread-safe primitives. Workers commit in batches
                     // (ScanSaveBatchSize) to amortise Postgres commit overhead; a failed batch is
                     // retried one file at a time so a single bad file can never abort its neighbours.
-                    var maxParallelism = Math.Max(1, ResolveMaxParallelism());
                     if (workPage.Length > 0)
                     {
                         // Never spin up more workers (each opens its own DB connection) than there
                         // is work for, but otherwise honour the configured concurrency ceiling.
                         var workerCount = Math.Min(maxParallelism, workPage.Length);
-                        progress.Report(0.15, $"Processing {filesToProcess.Count:N0} changed/new file(s) using up to {workerCount} worker(s)...");
 
                         var workQueue = new ConcurrentQueue<ScanWorkItem>(workPage);
 
@@ -399,16 +415,24 @@ internal sealed class ScanJobRunner(
                                     file.ObservedModTime,
                                     ScanExistingFileIndex.ToMediaKind(kind),
                                     ct);
-                                if (!RecordValidationOutcome(file, ScanExistingFileIndex.ToMediaKind(kind), validation, isKnownFile))
+                                if (!RecordValidationOutcome(file, ScanExistingFileIndex.ToMediaKind(kind), validation, isKnownFile, work.ProbeVersionRefresh))
                                     return false;
 
                                 if (videoExts.Contains(file.Extension))
                                 {
-                                    if (!isKnownFile || contentChanged || work.ForceMetadataProbe)
-                                        processedVideoPaths.TryAdd(file.Path);
                                     var (videoFile, relinked, moved) = await videoProcessor.ProcessAsync(workerDb, file.Path, null, ct, file.Stat, null, syncCaptions: true, knownNew: !isKnownFile, captionFilesByDir: captionFilesByDir, parentFolderId: folderId, contentChanged: contentChanged, forceMetadataProbe: work.ForceMetadataProbe, scanOptions: options, moveIndex: moveIndex, videoProbeJson: validation.ProbeJson);
+                                    // A re-probe that changed nothing but the probe version is not an update of the video. Replacing
+                                    // only the owned probe document leaves the file row itself unchanged.
+                                    var onlyProbeVersionRefreshed = work.ProbeVersionRefresh
+                                        && workerDb.Entry(videoFile).State == EntityState.Unchanged
+                                        && !workerDb.ChangeTracker.Entries<VideoCaption>()
+                                            .Any(caption => caption.State != EntityState.Unchanged && caption.Entity.FileId == videoFile.Id);
                                     events.Add(() =>
                                     {
+                                        if (!isKnownFile || contentChanged || work.ForceMetadataProbe
+                                            || (work.ProbeVersionRefresh && options.IncludeUnchangedFilesInAssetGeneration))
+                                            processedVideoPaths.TryAdd(file.Path);
+                                        if (onlyProbeVersionRefreshed) return;
                                         RecordPersistedFile(isKnownFile || moved);
                                         if (!videoFile.VideoId.HasValue) return;
                                         PublishScanEntityEvent("Video", videoFile.VideoId.Value, isKnownFile || relinked);
@@ -419,8 +443,6 @@ internal sealed class ScanJobRunner(
                                 }
                                 else if (imageExts.Contains(file.Extension))
                                 {
-                                    if (!isKnownFile || contentChanged || work.ForceMetadataProbe)
-                                        processedImagePaths.TryAdd(file.Path);
                                     var (image, relinked, moved) = await imageProcessor.ProcessAsync(
                                         workerDb,
                                         file.Path,
@@ -437,6 +459,8 @@ internal sealed class ScanJobRunner(
                                         validatedHeight: validation.Height);
                                     events.Add(() =>
                                     {
+                                        if (!isKnownFile || contentChanged || work.ForceMetadataProbe)
+                                            processedImagePaths.TryAdd(file.Path);
                                         RecordPersistedFile(isKnownFile || moved);
                                         PublishScanEntityEvent("Image", image.Id, isKnownFile || relinked);
                                         if (moved) relinkedEntities.Add((HealthEntityKinds.Image, image.Id));
@@ -444,11 +468,11 @@ internal sealed class ScanJobRunner(
                                 }
                                 else if (audioExts.Contains(file.Extension))
                                 {
-                                    if (!isKnownFile || contentChanged || work.ForceMetadataProbe)
-                                        processedAudioPaths.TryAdd(file.Path);
                                     var (audio, relinked, moved) = await audioProcessor.ProcessAsync(workerDb, file.Path, null, ct, file.Stat, null, knownNew: !isKnownFile, parentFolderId: folderId, contentChanged: contentChanged, scanOptions: options, moveIndex: moveIndex, mediaProbeJson: validation.ProbeJson);
                                     events.Add(() =>
                                     {
+                                        if (!isKnownFile || contentChanged || work.ForceMetadataProbe)
+                                            processedAudioPaths.TryAdd(file.Path);
                                         RecordPersistedFile(isKnownFile || moved);
                                         PublishScanEntityEvent("Audio", audio.Id, isKnownFile || relinked);
                                         if (moved) relinkedEntities.Add((HealthEntityKinds.Audio, audio.Id));
@@ -456,11 +480,11 @@ internal sealed class ScanJobRunner(
                                 }
                                 else if (textExts.Contains(file.Extension))
                                 {
-                                    if (!isKnownFile || contentChanged || work.ForceMetadataProbe)
-                                        processedTextPaths.TryAdd(file.Path);
                                     var (textDocument, relinked, moved) = await textProcessor.ProcessAsync(workerDb, file.Path, null, ct, file.Stat, null, knownNew: !isKnownFile, parentFolderId: folderId, contentChanged: contentChanged, scanOptions: options, moveIndex: moveIndex);
                                     events.Add(() =>
                                     {
+                                        if (!isKnownFile || contentChanged || work.ForceMetadataProbe)
+                                            processedTextPaths.TryAdd(file.Path);
                                         RecordPersistedFile(isKnownFile || moved);
                                         PublishScanEntityEvent("Text", textDocument.Id, isKnownFile || relinked);
                                         if (moved) relinkedEntities.Add((HealthEntityKinds.Text, textDocument.Id));
@@ -765,7 +789,7 @@ internal sealed class ScanJobRunner(
                     Interlocked.Increment(ref importedCount);
             }
 
-            bool RecordValidationOutcome(DiscoveredFile file, ScanMediaKind mediaKind, ScanFileValidationResult validation, bool isKnownFile = false)
+            bool RecordValidationOutcome(DiscoveredFile file, ScanMediaKind mediaKind, ScanFileValidationResult validation, bool isKnownFile = false, bool probeVersionRefresh = false)
             {
                 switch (validation.Status)
                 {
@@ -789,11 +813,13 @@ internal sealed class ScanJobRunner(
                                 : "Deferring unsettled scan file; it will be retried on the next scan. Path={Path}, Reason={Reason}",
                             file.Path,
                             validation.Reason);
-                        progress.Report(0.85, $"Deferred unsettled file {Path.GetFileName(file.Path)}: {validation.Reason}");
+                        ReportFileStatus($"Deferred unsettled file {Path.GetFileName(file.Path)}: {validation.Reason}");
                         return false;
                     case ScanFileValidationStatus.Invalid:
                         directoryScanContext.MarkRequiresConfirmation(file.Path);
-                        var remembered = validation.ContentConfirmed;
+                        // An unchanged imported file that is only due for a newer probe would otherwise be probed on every scan
+                        // when ffprobe always reports the same errors in it, where before it was skipped.
+                        var remembered = validation.ContentConfirmed || (probeVersionRefresh && validation.ProbeCompletedWithErrors);
                         if (remembered)
                             rejectedFiles.Reject(file, validation.Reason);
                         else
@@ -806,7 +832,7 @@ internal sealed class ScanJobRunner(
                                 : "Skipping media file whose rejection may not be about its content; it will be retried on the next scan. Path={Path}, Reason={Reason}",
                             file.Path,
                             validation.Reason);
-                        progress.Report(0.85, $"Skipped invalid media file {Path.GetFileName(file.Path)}: {validation.Reason}");
+                        ReportFileStatus($"Skipped invalid media file {Path.GetFileName(file.Path)}: {validation.Reason}");
                         return false;
                     default:
                         directoryScanContext.MarkRequiresConfirmation(file.Path);
@@ -816,7 +842,7 @@ internal sealed class ScanJobRunner(
                         unreadableFiles.Add((file.StoredPath, mediaKind, validation));
                         Interlocked.Increment(ref failedCount);
                         logger.LogError("Unable to validate scan file. Path={Path}, Reason={Reason}", file.Path, validation.Reason);
-                        progress.Report(0.85, $"Failed to validate {Path.GetFileName(file.Path)}: {validation.Reason}");
+                        ReportFileStatus($"Failed to validate {Path.GetFileName(file.Path)}: {validation.Reason}");
                         return false;
                 }
             }
@@ -912,7 +938,9 @@ internal sealed class ScanJobRunner(
         DiscoveredFile File,
         bool IsKnownFile,
         bool ContentChanged,
-        bool ForceMetadataProbe);
+        bool ForceMetadataProbe,
+        // True when an outdated probe version is the only reason to process the file.
+        bool ProbeVersionRefresh = false);
 
     private sealed class ScopedProgress(Cove.Core.Interfaces.IJobProgress parent, double rangeStart, double rangeEnd) : ExtJobProgress
     {

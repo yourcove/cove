@@ -72,6 +72,33 @@ describe("the video timeline on a segment's page", () => {
     expect(screen.getByText("Faces")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Alice" })).toBeInTheDocument();
   });
+
+  it("draws only suggested faces when the filter asks for them, even while faces are hidden", () => {
+    localStorage.setItem("cove.timeline.facesEnabled", "false");
+    const suggestion = { performerId: 8, performerName: "Bella", confidence: 0.7 };
+    renderTimeline({
+      rawSegments: [],
+      spans: [],
+      detections: [31, 32, 33].map((refId, index) => ({
+        id: refId,
+        observedAtSec: 20 * index,
+        class: "face",
+        score: 0.9,
+        refKind: "face",
+        refId,
+      })),
+      facesById: new Map([
+        [31, { id: 31, performerId: 7, performerName: "Alice", ignored: false } as Face],
+        [32, { id: 32, topSuggestion: suggestion, ignored: false } as Face],
+        [33, { id: 33, ignored: false } as Face],
+      ]),
+      filter: { ...EMPTY_SEGMENT_FILTER, faceLinks: ["suggested"] },
+    });
+    localStorage.clear();
+    expect(screen.getByRole("button", { name: /Bella/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Alice" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Unnamed face" })).not.toBeInTheDocument();
+  });
 });
 
 describe("the video timeline's detections", () => {

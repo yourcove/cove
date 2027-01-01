@@ -5,8 +5,7 @@ COPY ui/package.json ui/package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY ui/ ./
 RUN mkdir -p /build/src/Cove.Api/wwwroot
-# Changelog lives at repo root and is imported by the UI build (src/data/changelog.ts).
-COPY CHANGELOG.md /build/CHANGELOG.md
+COPY docs/releases/ /build/docs/releases/
 # Shared feature guides are consumed by both the UI manual and documentation site.
 COPY docs/feature-guides/ /build/docs/feature-guides/
 RUN npm run build
@@ -168,6 +167,12 @@ ENV COVE_HOME=/config \
     COVE__CachePath=/cache \
     COVE__BackupPath=/backups \
     COVE__Postgres__Managed=false
+
+# glibc raises these two limits when a large block is freed, up to 32 MB and 64 MB. After that it keeps
+# almost all memory that image processing frees, separately in each of up to 8 arenas per CPU core,
+# which can add up to many gigabytes. Setting them, here to their initial values, keeps them fixed.
+ENV MALLOC_MMAP_THRESHOLD_=131072 \
+    MALLOC_TRIM_THRESHOLD_=131072
 
 # Tells Cove it runs in a container: it shows the update notice with `docker compose pull`
 # instructions and never tries to replace its own files.

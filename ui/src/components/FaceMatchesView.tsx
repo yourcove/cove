@@ -167,7 +167,9 @@ export function FaceMatchesView({
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium text-accent">{title}</div>
+                    <div className="truncate font-medium text-accent" title={title}>
+                      {title}
+                    </div>
                     <div className="mt-0.5 wrap-anywhere text-xs text-muted">
                       <MatchEvidence face={face} />
                       {face.appearanceCount} appearances
@@ -176,6 +178,7 @@ export function FaceMatchesView({
                   {face.performerId ? (
                     <span
                       className={`max-w-[35%] truncate text-xs ${canReadPerformers ? "text-accent" : "text-muted"}`}
+                      title={face.performerName || `Performer #${face.performerId}`}
                     >
                       {face.performerName || `Performer #${face.performerId}`}
                     </span>

@@ -1,3 +1,4 @@
+import { useResultEscape } from "../hooks/useResultEscape";
 import {
   ArrowDown,
   ArrowUp,
@@ -43,6 +44,7 @@ import {
 } from "../utils/relevanceSort";
 import { PaginationControls } from "./PaginationControls";
 import { WallSizeControl } from "./WallSizeControl";
+import { ExtensionSlot, useHasExtensionSlot } from "../router/RouteRegistry";
 import { useOptionalAppConfig } from "../state/AppConfigContext";
 
 export type DetailListDisplayMode = "grid" | "list" | "wall" | "tagger" | "graph" | "byGroup" | "feed" | "vertical";
@@ -108,6 +110,7 @@ export interface DetailListToolbarProps {
   paginationAriaLabel?: string;
   // When set (e.g. "videos"), shows the saved-filter menu so embedded lists inside detail pages
   // (a performer's videos, a studio's galleries, …) can save, apply and default-pin filters too.
+  // Also names the list's extension slots, so a list without it, such as a picker in a dialog, has none.
   filterMode?: string;
   /**
    * Entity this list holds, which decides whether a text query can sort by relevance. Defaults to
@@ -236,9 +239,11 @@ export function DetailListToolbar({
   const start = totalCount > 0 ? (infinitePageSize ? 1 : (clampedPage - 1) * effectivePerPage + 1) : 0;
   const end = infinitePageSize ? totalCount : Math.min(clampedPage * effectivePerPage, totalCount);
   // Sort displaced by a relevance search, restored when the query is cleared.
+  const searchFormRef = useRef<HTMLFormElement>(null);
   const previousSearchSortRef = useRef<PreviousSearchSort | null>(null);
+  useResultEscape(selectedCount && (displayMode == null || displayMode === "grid") ? onSelectNone : undefined);
   const switchToRelevance = useOptionalAppConfig()?.config?.ui.sortSearchesByRelevance ?? true;
-  const { activeObjectFilter, filterButton, filterChips, filterDialog } = useObjectFilterControls({
+  const { activeObjectFilter, composition, filterButton, filterChips, filterDialog } = useObjectFilterControls({
     criteriaDefinitions,
     objectFilter,
     onObjectFilterChange: onObjectFilterChange
@@ -354,10 +359,16 @@ export function DetailListToolbar({
     },
   );
 
+  const toolbarEndSlot = `${filterMode}-detail-list-toolbar-end`;
+  const rowSlot = `${filterMode}-detail-list-row`;
+  const hasToolbarEndSlot = useHasExtensionSlot(toolbarEndSlot);
+  const hasRowSlot = useHasExtensionSlot(rowSlot);
+  const slotContext = { listKey: filterMode, filter, onFilterChange, totalCount };
+
   return (
     <>
-      {/* From lg this mirrors ListPage's toolbar: the count section and an empty trailing section share
-          the spare width equally, so the controls sit centered instead of being pushed to the right edge.
+      {/* From lg this mirrors ListPage's toolbar: the count section and the trailing section share the
+          spare width equally, so the controls sit centered instead of being pushed to the right edge.
           Below lg the controls wrapper is display: contents and the row wraps as before. */}
       <div className="mx-auto mb-2 flex w-full flex-wrap items-center gap-2 rounded-xl border border-border bg-surface/90 px-3 py-3 text-sm shadow-sm shadow-black/20 sm:px-2.5 sm:py-2 lg:flex-nowrap">
         <div className="mr-auto flex min-w-0 flex-wrap items-center gap-2 pr-2 lg:mr-0 lg:min-w-[10rem] lg:flex-1 lg:basis-0">
@@ -373,6 +384,7 @@ export function DetailListToolbar({
           {vrListSource && onNavigate ? <ViewInVrButton source={vrListSource} onNavigate={onNavigate} /> : null}
           {showSearch && (
             <ListSearchControl
+              ref={searchFormRef}
               query={filter.q}
               onQueryChange={handleSearchChange}
               placeholder="Search…"
@@ -446,11 +458,13 @@ export function DetailListToolbar({
 
           {filterMode ? (
             <SavedFilterMenu
+              onBeginSave={() => searchFormRef.current?.requestSubmit()}
               mode={filterMode}
               defaultFilterKey={filterDefaultKey}
               criteria={criteriaDefinitions}
               currentFilter={filter}
               currentObjectFilter={activeObjectFilter}
+              composition={composition}
               currentUIOptions={{ displayMode, zoomLevel: effectiveZoomLevel }}
               onApplyFilter={(nextFilter) => onFilterChange(withSeededRandomSort(filter, { ...nextFilter, page: 1 }))}
               onApplyObjectFilter={onObjectFilterChange}
@@ -521,10 +535,22 @@ export function DetailListToolbar({
           </div>
         </div>
 
-        <div aria-hidden="true" className="hidden lg:block lg:flex-1 lg:basis-0" />
+        {hasToolbarEndSlot ? (
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2 lg:ml-0 lg:min-w-fit lg:flex-1 lg:basis-0">
+            <ExtensionSlot slot={toolbarEndSlot} context={slotContext} />
+          </div>
+        ) : (
+          <div aria-hidden="true" className="hidden lg:block lg:flex-1 lg:basis-0" />
+        )}
       </div>
 
       {filterChips}
+
+      {hasRowSlot && (
+        <div className="mb-2">
+          <ExtensionSlot slot={rowSlot} context={slotContext} />
+        </div>
+      )}
 
       {selectedCount !== undefined && selectedCount > 0 && (
         <div className="mx-auto mb-2 flex max-w-7xl flex-wrap items-center gap-3 rounded-lg border border-border bg-card/80 px-3 py-1.5">

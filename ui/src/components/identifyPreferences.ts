@@ -1,3 +1,4 @@
+import { loadFieldsToBringIn } from "./fieldsToBringIn";
 import { PERFORMER_GENDER_OPTIONS, normalizeGenderKey } from "../utils/performerGenders";
 
 // The Research dialog's last-used sources and options, kept per browser so it reopens the way it was last
@@ -20,23 +21,23 @@ const FIELD_STRATEGIES: readonly FieldStrategy[] = ["ignore", "merge", "overwrit
 export interface IdentifyPreferences {
   // In the user's order. Sources missing from this list were added after the last run.
   sources: { id: string; enabled: boolean }[];
-  setCoverImage: boolean;
-  markOrganized: boolean;
   skipSingleNamePerformers: boolean;
+  // Unset opens the dialog on the choice that applies nothing, so a run cannot write to the library unasked.
+  applyByDefault?: boolean;
   // Percent. Unset until the user changes it, so the configured default applies until then.
   minConfidence?: number;
   // Unset until a run has been made, so the server's Research Defaults apply until then.
+  markOrganized?: boolean;
   createTags?: boolean;
   createPerformers?: boolean;
   createStudios?: boolean;
+  // What a run does to a value the video has. Which fields it touches at all is in `fieldsToBringIn`.
   fieldStrategies: Record<string, FieldStrategy>;
   performerGenders: string[];
 }
 
 export const DEFAULT_IDENTIFY_PREFERENCES: IdentifyPreferences = {
   sources: [],
-  setCoverImage: true,
-  markOrganized: false,
   skipSingleNamePerformers: true,
   fieldStrategies: {},
   performerGenders: [...PERFORMER_GENDER_OPTIONS],
@@ -85,12 +86,13 @@ export function loadIdentifyPreferences(): IdentifyPreferences {
 
     return {
       sources,
-      setCoverImage: bool(stored.setCoverImage, DEFAULT_IDENTIFY_PREFERENCES.setCoverImage),
-      markOrganized: bool(stored.markOrganized, DEFAULT_IDENTIFY_PREFERENCES.markOrganized),
+      // Earlier versions saved false here before any run. Only a run saves createTags.
+      markOrganized: stored.createTags === undefined ? undefined : optionalBool(stored.markOrganized),
       skipSingleNamePerformers: bool(
         stored.skipSingleNamePerformers,
         DEFAULT_IDENTIFY_PREFERENCES.skipSingleNamePerformers,
       ),
+      applyByDefault: optionalBool(stored.applyByDefault),
       minConfidence: optionalPercent(stored.minConfidence),
       createTags: optionalBool(stored.createTags),
       createPerformers: optionalBool(stored.createPerformers),
@@ -104,6 +106,8 @@ export function loadIdentifyPreferences(): IdentifyPreferences {
 }
 
 export function saveIdentifyPreferences(preferences: IdentifyPreferences) {
+  // The shared list of fields is read once from the settings this replaces, so it is stored first.
+  loadFieldsToBringIn();
   try {
     localStorage.setItem(IDENTIFY_PREFERENCES_STORAGE_KEY, JSON.stringify(preferences));
   } catch {

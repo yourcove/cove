@@ -78,6 +78,7 @@ public static class DataServiceExtensions
         services.AddScoped<DbContext>(sp => sp.GetRequiredService<CoveContext>());
 
         services.AddScoped<IVideoRepository, VideoRepository>();
+        services.AddScoped<IVideoResearchBins, VideoRepository>();
         services.AddScoped<IPerformerRepository, PerformerRepository>();
         services.AddScoped<ITagRepository, TagRepository>();
         services.AddScoped<IStudioRepository, StudioRepository>();
@@ -134,6 +135,8 @@ services.AddScoped<ITextEncoderRegistry>(sp => sp.GetRequiredService<EmbeddingSe
         services.AddScoped<IAuthorizationService, AuthorizationService>();
         services.AddScoped<TokenService>();
         services.AddScoped<ITokenService>(provider => provider.GetRequiredService<TokenService>());
+        services.AddScoped<PasswordResetGuard>();
+        services.AddScoped<RoleGrantGuard>();
         services.AddScoped<IExistingUserPrincipalResolver>(provider => provider.GetRequiredService<TokenService>());
         services.AddScoped<ExternalIdentityService>();
         services.AddScoped<IExternalIdentityService>(provider => provider.GetRequiredService<ExternalIdentityService>());

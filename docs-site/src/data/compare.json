@@ -601,7 +601,7 @@
      "label": "Watch later and watch history lists",
      "cove": {
       "level": "full",
-      "summary": "Save for Later and Watch History (plus Continue Watching) are built-in, protected per-user dynamic groups; a bookmark button on cards and detail pages adds to Save for Later."
+      "summary": "Save for Later and Watch History (plus Continue Watching) are built-in, protected per-user dynamic groups; a Save for Later button on cards and detail pages adds items."
      },
      "stash": {
       "level": "none",
@@ -863,7 +863,7 @@
      "label": "Favourites",
      "cove": {
       "level": "full",
-      "summary": "Per-user favourites on entities, plus bookmarks (watch later)."
+      "summary": "Per-user favourites on entities, plus Save for Later."
      },
      "stash": {
       "level": "basic",
@@ -1420,7 +1420,7 @@
      "label": "Resolve duplicates in one step",
      "cove": {
       "level": "full",
-      "summary": "Resolving a group merges the other copies into the keeper in one step, carrying metadata, ratings, play history and bookmarks, with choices to delete the other files or attach them to the kept video."
+      "summary": "Resolving a group merges the other copies into the keeper in one step, carrying metadata, ratings, play history and Save for Later items, with choices to delete the other files or attach them to the kept video."
      },
      "stash": {
       "level": "basic",
