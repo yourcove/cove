@@ -8,7 +8,7 @@ import {
   FieldProvenanceHover,
   resolveTagProvenance,
 } from "../components/shared";
-import { EntityRefBadge, PerformerTile, StudioHeaderImage } from "../components/EntityCards";
+import { EntityRefBadge, PerformerTile, StudioHeaderImage, SuggestedNameMarker } from "../components/EntityCards";
 import {
   Check,
   Clapperboard,
@@ -57,6 +57,8 @@ import { canDeleteEntity, canReadEntity, canWriteEntity } from "../auth/visibili
 import { useEntityEngagement } from "../hooks/useEntityEngagement";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import type { FaceHostFace } from "../api/types";
+import { faceStoredName } from "../utils/faceDisplay";
+import { formatShownTitle } from "./segments/segmentDisplayUtils";
 import { createPlaybackSessionId, trackInteraction } from "../utils/interactionTracking";
 import { ImageVisualSimilarityPanel, useImageVisualSimilarityAvailable } from "../components/VisualSimilarityPanel";
 import { PerformerContextTagList, getPerformerContextTags } from "../components/PerformerContextTags";
@@ -161,6 +163,7 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
   } = useQuery({
     queryKey: ["image", id, "faces"],
     queryFn: () => faces.imageFaces(id),
+    staleTime: 0,
     enabled: canReadFaces,
   });
   const [xrayEnabled, toggleXray] = useImageXray();
@@ -678,7 +681,10 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
         imageFaces.length > 0 ? (
           <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
             {imageFaces.map((face) => {
-              const title = face.performerName?.trim() || face.label?.trim() || `Face #${face.id}`;
+              const suggestion = face.suggestedPerformerName?.trim();
+              const name = faceStoredName(face)?.trim();
+              const separateSuggestion = suggestion && name && name.toLowerCase() !== suggestion.toLowerCase();
+              const title = name || suggestion || `Face #${face.id}`;
               const linkProps = createRouteLinkProps<HTMLAnchorElement>({ page: "face", id: face.id }, () =>
                 onNavigate({ page: "face", id: face.id }),
               );
@@ -690,7 +696,10 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
                     {...linkProps}
                     className="flex w-full items-center gap-2 rounded-lg border border-border bg-surface/35 px-2 py-2 transition-colors hover:border-accent"
                   >
-                    <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-md bg-surface text-[10px] text-muted">
+                    <div
+                      aria-hidden="true"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-md bg-surface text-[10px] text-muted"
+                    >
                       {face.coverImageUrl ? (
                         <LoadedImage
                           src={face.coverImageUrl}
@@ -703,8 +712,20 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
                       )}
                     </div>
                     <div className="min-w-0">
-                      <div className="truncate text-sm text-foreground" title={title}>
-                        {title}
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm text-foreground">
+                        <span className="break-words">{title}</span>
+                        {separateSuggestion ? (
+                          <span className="break-words text-secondary">
+                            {" · "}
+                            {suggestion}
+                          </span>
+                        ) : null}
+                        {suggestion ? (
+                          <>
+                            <SuggestedNameMarker />
+                            <span className="sr-only">{" (suggested)"}</span>
+                          </>
+                        ) : null}
                       </div>
                       <div className="text-[11px] text-secondary">{formatImageFaceSummary(face)}</div>
                     </div>
@@ -736,7 +757,7 @@ export function ImageDetailPage({ id, onNavigate }: Props) {
                             await askConfirmation({
                               title: "Correct face match",
                               confirmLabel: "Mark not present",
-                              message: `Mark "${title}" as NOT present in this image?\n\nIts occurrence here (and other media that matches it) will be split off into the correct face.`,
+                              message: `Mark "${formatShownTitle(title, !!suggestion && !separateSuggestion)}" as NOT present in this image?\n\nIts occurrence here (and other media that matches it) will be split off into the correct face.`,
                             })
                           ) {
                             markFaceNotPresentMut.mutate(face.id);
