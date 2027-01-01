@@ -177,6 +177,10 @@ describe("ImageDetailPage", () => {
         videoCount: 1,
         imageCount: 1,
       },
+      { id: 34, label: "Studio", suggestedPerformerName: "Taylor" },
+      { id: 35, performerId: 7, performerName: "Casey" },
+      { id: 36, label: "Sam", suggestedPerformerName: "Sam" },
+      { id: 37, label: "face-37", primarySourceKey: "face-37", suggestedPerformerName: "Robin", topConfidence: 0.89 },
     ]);
 
     renderPage();
@@ -190,6 +194,16 @@ describe("ImageDetailPage", () => {
     fireEvent.click(within(tabs).getByRole("tab", { name: /faces/i }));
     await waitFor(() => expect(mockFaces.imageFaces).toHaveBeenCalledWith(12));
     await waitFor(() => expect(screen.getByText("Beach Face")).toBeInTheDocument());
+    const suggested = screen.getByRole("link", { name: /Studio\s*· Taylor\s*\(suggested\)/ });
+    expect(within(suggested).getByTitle("Suggested match, not linked yet")).toHaveTextContent("suggested");
+    expect(screen.getAllByText("suggested")).toHaveLength(3);
+    expect(screen.getByText("Sam")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Sam\s*\(suggested\)/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Robin\s*\(suggested\) 89%/ })).toBeInTheDocument();
+    expect(screen.queryByText("face-37")).toBeNull();
+    expect(screen.getByText("89%")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Casey AI face" })).toBeInTheDocument();
+    expect(screen.queryByText(/^(un)?linked\b/i)).toBeNull();
 
     fireEvent.click(within(tabs).getByRole("tab", { name: /details/i }));
     expect(await screen.findByText("Alex")).toBeInTheDocument();

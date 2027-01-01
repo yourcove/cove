@@ -2449,6 +2449,9 @@ public partial class FacesController(
             .ToListAsync(cancellationToken);
 
         var computedCounts = await LoadComputedCountsAsync(appearances.Select(appearance => appearance.FaceId).Distinct().ToArray(), cancellationToken);
+        var suggestions = await LoadShownTopSuggestionsAsync(
+            appearances.Select(a => a.Face!).Where(f => !f.Ignored && f.PerformerId == null).DistinctBy(f => f.Id).ToArray(),
+            cancellationToken);
         return appearances
             .GroupBy(appearance => appearance.FaceId)
             .Select(group =>
@@ -2472,7 +2475,11 @@ public partial class FacesController(
                     MinOrNull(group.Select(appearance => appearance.FirstSeenAtSec)),
                     MaxOrNull(group.Select(appearance => appearance.LastSeenAtSec)),
                     MaxFloatOrNull(group.Select(appearance => appearance.TopConfidence)),
-                    group.Count());
+                    group.Count())
+                {
+                    SuggestedPerformerName = suggestions.GetValueOrDefault(face.Id)?.PerformerName,
+                    PrimarySourceKey = face.PrimarySourceKey,
+                };
             })
             .OrderByDescending(face => face.TopConfidence ?? 0)
             .ThenBy(face => face.Id)

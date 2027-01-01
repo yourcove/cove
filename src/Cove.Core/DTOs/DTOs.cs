@@ -1404,7 +1404,11 @@ public record FaceHostFaceDto(
     // How many separate appearances (tracked face runs) this face has on THIS host, as opposed to the
     // library-wide AppearanceCount above. More than one means the face was detected as several distinct
     // runs here, which is what makes a within-host split meaningful.
-    int HostTrackCount = 1);
+    int HostTrackCount = 1)
+{
+    public string? SuggestedPerformerName { get; init; }
+    public string? PrimarySourceKey { get; init; }
+}
 
 /// <summary>
 /// One tracked appearance of a face on a single host, as reported by an <c>IFaceOccurrenceEditor</c>.

@@ -1855,6 +1855,8 @@ export interface FaceAppearancesResponse {
 }
 
 export interface FaceHostFace {
+  primarySourceKey?: string;
+  suggestedPerformerName?: string;
   id: number;
   label?: string;
   performerId?: number;
