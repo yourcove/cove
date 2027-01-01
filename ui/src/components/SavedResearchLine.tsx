@@ -1,7 +1,7 @@
 import type { VideoMatchResult } from "../api/types";
 import { formatDateTime } from "../utils/dateFormat";
 import { isUnlikelyMatch } from "./EntityResearchShared";
-import { matchesLeft, onlyLinkedLeft, savedReviewReason, type SavedMatch } from "./savedResearch";
+import { isLinkQuestioned, matchesLeft, onlyLinkedLeft, savedReviewReason, type SavedMatch } from "./savedResearch";
 
 const OUTCOMES: Record<string, string> = {
   WouldApply: "Would apply",
@@ -16,6 +16,7 @@ function statusLabel(result: VideoMatchResult, matches: SavedMatch[], selected?:
   if (matches.length > 0 && left.length === 0) return "All suggestions rejected";
   if (onlyLinkedLeft(matches)) return "Nothing left to review";
   if (left.length < matches.length && left.every(isUnlikelyMatch)) return "Only unlikely matches left";
+  if (result.outcome !== "Failed" && isLinkQuestioned(result, matches)) return OUTCOMES.LinkQuestioned;
   if (result.outcome === "BelowThreshold" && selected && !selected.rejected) {
     const confidence = selected.confidence ?? 0;
     if (confidence < result.threshold)
@@ -64,7 +65,7 @@ export function SavedResearchNotes({
   matches: SavedMatch[];
   selected?: SavedMatch;
 }) {
-  const reason = savedReviewReason(result, matches);
+  const reason = savedReviewReason(result, matches, selected);
   const noneLeft = matches.length > 0 && matches.every((match) => match.rejected);
   // A failed video says so itself; here an earlier result stands although the latest run had trouble.
   const trouble = result.outcome === "Failed" ? undefined : result.error;

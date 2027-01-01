@@ -139,8 +139,11 @@ import { SavedMatchActions } from "./SavedMatchActions";
 import { SavedResearchNotes, SavedResearchStatus } from "./SavedResearchLine";
 import {
   chooseSavedMatch,
+  isLinkQuestioned,
   savedFingerprintNote,
   reviewedForImport,
+  onlyLinkedLeft,
+  replacesQuestionedLink,
   savedReviewReason,
   savedRowState,
   withSameScene,
@@ -281,7 +284,7 @@ interface VideoSearchState {
   opened?: OpenedMatches;
   /** How many changes to what is ruled out are being saved. Apply all leaves the row alone until then. */
   rejecting?: number;
-  /** The stored matches that None of these ruled out together. */
+  /** The stored matches that None of these or Keep the link ruled out together. */
   ruledOut?: SavedMatch[];
   /** The person chose the row's match, so the Apply all threshold no longer chooses it. */
   picked?: boolean;
@@ -757,9 +760,14 @@ function getVideoFieldStrategies(
 
 // Default cover decision: an auto-generated frame cover (no explicit imagePath) is treated as "not set",
 // so it defaults to Replace; an explicitly set cover, or an unticked Cover in the settings, defaults to Keep.
-function defaultVideoImageStrategy(video: Video, taggerConfig: TaggerConfig): VideoFieldStrategy {
+// A match that replaces a questioned link is another scene, so the cover that is set is not this one's.
+function defaultVideoImageStrategy(
+  video: Video,
+  result: UnifiedVideoMatch,
+  taggerConfig: TaggerConfig,
+): VideoFieldStrategy {
   if (!taggerConfig.fields.image) return "ignore";
-  return video.imagePath ? "ignore" : "overwrite";
+  return video.imagePath && !replacesQuestionedLink(result) ? "ignore" : "overwrite";
 }
 
 // Whether the scraped cover should replace the video's current cover. The per-result "image" decision
@@ -772,7 +780,7 @@ function getVideoImageReplace(
 ) {
   return (
     (getVideoFieldStrategies(video, result, state, taggerConfig).image ??
-      defaultVideoImageStrategy(video, taggerConfig)) === "overwrite"
+      defaultVideoImageStrategy(video, result, taggerConfig)) === "overwrite"
   );
 }
 
@@ -809,10 +817,12 @@ function buildDefaultVideoCollectionModes(
   result: UnifiedVideoMatch,
   taggerConfig: TaggerConfig,
 ): Record<string, CollectionMode> {
+  // What a questioned link put on the video is another scene's. Tags stay, as the person may have added some.
+  const incoming = replacesQuestionedLink(result) ? "replace" : "merge";
   return {
-    urls: taggerConfig.fields.urls && result.urls.length > 0 ? "merge" : "skip",
+    urls: taggerConfig.fields.urls && result.urls.length > 0 ? incoming : "skip",
     tags: taggerConfig.fields.tags && result.tagNames.length > 0 ? "merge" : "skip",
-    performers: taggerConfig.fields.performers && result.performerNames.length > 0 ? "merge" : "skip",
+    performers: taggerConfig.fields.performers && result.performerNames.length > 0 ? incoming : "skip",
     // A studio the person set is kept unless they choose otherwise, as the single-value fields are.
     studio: taggerConfig.fields.studio && result.studioName && !isHandEdited(video, "studio") ? "replace" : "skip",
   };
@@ -2473,14 +2483,19 @@ function TaggerVideoRow({
   // Nothing is left to decide on these, so they take one line until the person asks for the match.
   const wasApplied = savedResult?.outcome === "Applied" && state?.saved === true;
   const applied = wasApplied ? appliedMatch(savedResult, (state?.results ?? []) as SavedMatch[]) : undefined;
+  const chosenMatch = state?.results?.[state.selectedIndex ?? 0];
+  const linkQuestioned = savedResult != null && isLinkQuestioned(savedResult, (state?.results ?? []) as SavedMatch[]);
+  // Only a new search can tell which of a questioned video's links the match replaces.
+  const linkNeedsSearch = linkQuestioned && !replacesQuestionedLink(chosenMatch);
   const showSearch =
     !savedMode ||
     !savedResult ||
     (!state?.saved &&
       (state?.opened?.search ||
-        savedResult.outcome === "LinkQuestioned" ||
-        savedResult.outcome === "Failed" ||
-        !state?.results?.some((result) => !result.rejected && !isUnlikelyMatch(result))));
+        (linkQuestioned
+          ? linkNeedsSearch && !onlyLinkedLeft((state?.results ?? []) as SavedMatch[])
+          : savedResult.outcome === "Failed" ||
+            !state?.results?.some((result) => !result.rejected && !isUnlikelyMatch(result)))));
   const matchContext = useContext(MatchConfidenceContext);
   const handleRefreshFromRemote = async (endpoint: string, remoteId: string) => {
     setRefreshBusyEndpoint(endpoint);
@@ -3165,6 +3180,7 @@ function TaggerVideoRow({
           {savedResult && !state?.saved && matchContext && (state?.results?.length ?? 0) > 0 && (
             <SavedMatchActions
               matches={state!.results as SavedMatch[]}
+              linkQuestioned={linkQuestioned}
               ruledOut={state?.ruledOut}
               locked={applyLocked || importMut.isPending}
               onSetRejected={(matches, rejected) => matchContext.setRejected(video.id, matches, rejected)}
@@ -3226,11 +3242,8 @@ function TaggerVideoRow({
                       },
                 )
               }
-              // Only a new search can tell which of a questioned video's links the match replaces.
               onSave={
-                savedResult && (savedResult.outcome === "LinkQuestioned" || selectedResult?.rejected)
-                  ? undefined
-                  : () => importMut.mutate()
+                savedResult && (linkNeedsSearch || selectedResult?.rejected) ? undefined : () => importMut.mutate()
               }
               // A failure is on the match already.
               onLoadSaved={(match) => void onLoadSaved?.(match).catch(() => undefined)}
@@ -3816,7 +3829,8 @@ function TaggerResultRow({
     sourceName,
     metadataServers,
     fieldStrategies,
-    imageReplace: (fieldStrategies.image ?? defaultVideoImageStrategy(video, taggerConfig)) === "overwrite",
+    imageReplace: (fieldStrategies.image ?? defaultVideoImageStrategy(video, result, taggerConfig)) === "overwrite",
+    replacesScene: replacesQuestionedLink(result),
     coverComparison,
     collectionModes,
     // A metadata server's search already placed its performers; only its unmatched tags, and a studio it

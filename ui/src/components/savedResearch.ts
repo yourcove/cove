@@ -46,14 +46,31 @@ export function onlyLinkedLeft(matches: SavedMatch[]) {
   );
 }
 
+/** The stored match takes the place of the links its run questioned, so it can be applied without a new search. */
+export const replacesQuestionedLink = (match?: Pick<SavedMatch, "saved" | "replacesLinks" | "rejected">) =>
+  Boolean(match?.saved && !match.rejected && match.replacesLinks?.length);
+
+/**
+ * A link of the video is in question. The outcome alone does not say so: a row loaded after the match was
+ * ruled out keeps its outcome when the person takes that back.
+ */
+export const isLinkQuestioned = (result: VideoMatchResult, matches: SavedMatch[]) =>
+  (result.runOutcome ?? result.outcome) === "LinkQuestioned" || matches.some(replacesQuestionedLink);
+
 /**
  * Why Apply all leaves the video's stored result alone; undefined when the choice at any threshold is
  * clear. The person can still open the row and decide.
  */
-export function savedReviewReason(result: VideoMatchResult, matches: SavedMatch[]): string | undefined {
+export function savedReviewReason(
+  result: VideoMatchResult,
+  matches: SavedMatch[],
+  selected?: SavedMatch,
+): string | undefined {
   if (onlyLinkedLeft(matches)) return undefined;
-  if (result.outcome === "LinkQuestioned")
-    return "Research doubts a link this video already has. Search again to compare both scenes and replace the link.";
+  if (isLinkQuestioned(result, matches))
+    return replacesQuestionedLink(selected)
+      ? "Research doubts a link this video already has. Apply this match to replace the link, or keep the link. Old tags stay unless you adjust them."
+      : "Research doubts a link this video already has. Search again to compare both scenes and replace the link.";
   const live = matches.filter((match) => !match.rejected);
   if (live.length === 0) return undefined;
   if (result.records?.length === 0)
@@ -111,10 +128,21 @@ export function appliedMatch(result: VideoMatchResult, matches: SavedMatch[]): S
   return matches.find((match) => recordKey(match.endpoint, match.id) === key);
 }
 
+/**
+ * The records of the scene the run chose. A run chooses none while it questions a link, but there the matches
+ * that replace the link are the one scene it found. Those of another run were not compared with them.
+ */
+function recordsOfScene(result: VideoMatchResult, matches: SavedMatch[], chosen: SavedMatch): MatchServerRecord[] {
+  if (!replacesQuestionedLink(chosen)) return result.records ?? [];
+  return matches
+    .filter((match) => replacesQuestionedLink(match) && match.saved?.foundAt === chosen.saved?.foundAt)
+    .map(({ endpoint, serverName, id, confidence }) => ({ endpoint, serverName, remoteId: id, confidence }));
+}
+
 /** The chosen scene's records on other servers that the same threshold lets in. */
 function sameSceneOn(result: VideoMatchResult, matches: SavedMatch[], chosen: SavedMatch, minPercent: number) {
   const key = recordKey(chosen.endpoint, chosen.id);
-  const records = result.records ?? [];
+  const records = recordsOfScene(result, matches, chosen);
   if (!records.some((record) => recordKey(record.endpoint, record.remoteId) === key)) return undefined;
   // A match applied by hand below the threshold brings the records that are at least as sure as it is.
   const floor = Math.min(minPercent / 100, chosen.confidence ?? 0);
@@ -150,6 +178,7 @@ export function savedRowState(result: VideoMatchResult, minPercent: number) {
       confidence: candidate.confidence,
       signals: candidate.signals,
       rejected: candidate.rejected,
+      replacesLinks: candidate.replacesLinks,
       performerNames: [],
       tagNames: [],
       urls: [],
@@ -222,6 +251,7 @@ export function withServerRecord(match: SavedMatch, record: MetadataServerVideoM
     signals: match.signals,
     rejected: match.rejected,
     alsoOn: match.alsoOn,
+    replacesLinks: match.replacesLinks,
     saved: {
       ...saved,
       loaded: true,

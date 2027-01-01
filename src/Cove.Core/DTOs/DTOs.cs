@@ -2469,6 +2469,8 @@ public record VideoMatchResultDto
     public string RunId { get; init; } = string.Empty;
     public DateTime EvaluatedAt { get; init; }
     public string Outcome { get; init; } = string.Empty;
+    /// <summary>The original outcome when rejections changed the displayed outcome.</summary>
+    public string? RunOutcome { get; init; }
     public double? BestConfidence { get; init; }
     /// <summary>The confidence a candidate had to reach in that run, 0 to 1.</summary>
     public double Threshold { get; init; }
@@ -2559,6 +2561,11 @@ public record VideoMatchResultCandidateDto
     public bool Rejected { get; init; }
     /// <summary>The video is linked to this record now. Not stored with it.</summary>
     public bool Linked { get; init; }
+    /// <summary>
+    /// The questioned links this candidate is meant to take the place of. Given only while applying it would
+    /// remove no other link; null for a result stored before runs kept it.
+    /// </summary>
+    public List<MatchServerRecordDto>? ReplacesLinks { get; init; }
 }
 
 public record VideoMatchRejectionDto

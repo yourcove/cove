@@ -134,6 +134,7 @@ public sealed class VideoResearchResultTests
         var result = await evidence.GetResultAsync(1, Ct);
         // Only what is on the video is left, so nothing waits for a person.
         Assert.Equal(VideoMatchOutcomes.NoCandidates, result!.Outcome);
+        Assert.Equal(VideoMatchOutcomes.LinkQuestioned, result.RunOutcome);
         Assert.True(result.Candidates.Single(candidate => candidate.Id == "linked").Linked);
         Assert.Equal(VideoMatchOutcomes.Applied, (await evidence.GetResultAsync(2, Ct))!.Outcome);
     }
@@ -195,6 +196,70 @@ public sealed class VideoResearchResultTests
 
     [Fact]
     [RequiresPostgres]
+    public async Task TheLinksAMatchReplaces_AreGivenOnlyWhileApplyingItRemovesNoOther()
+    {
+        const string third = "https://third.example/graphql";
+        await using var database = await CovePostgresDatabase.CreateAsync(Ct);
+        await using var context = new CoveContext(database.CreateOptions());
+        var video = new Video { Id = 1, Title = "Video" };
+        video.RemoteIds.Add(new VideoRemoteId { Endpoint = First, RemoteId = "linked" });
+        video.RemoteIds.Add(new VideoRemoteId { Endpoint = third, RemoteId = "not-checked" });
+        context.Videos.Add(video);
+        await context.SaveChangesAsync(Ct);
+        var evidence = new MatchEvidenceService(context);
+        static ScoredMatch Scored(string endpoint, string id, double confidence, params MatchServerRecordDto[] replaces) => new(
+            new MetadataServerVideoMatchDto(endpoint, "Server", id, id, null, null, null, null, null, null, null, [], [], [], [], 0, [], null, [], [])
+            {
+                ReplacesLinks = replaces.Length > 0 ? [.. replaces] : null,
+            },
+            confidence,
+            []);
+        var linked = new MatchServerRecordDto { Endpoint = First, RemoteId = "linked" };
+        await evidence.SaveResultAsync(1, "run", VideoMatchOutcomes.LinkQuestioned, 0.95,
+            [
+                Scored(First, "found", 0.97, linked),
+                Scored(Second, "found-too", 0.96, linked),
+                Scored(third, "found-as-well", 0.96, linked),
+                Scored(First, "linked", 0.004),
+            ],
+            null, null, null, null, (_, _) => false, Ct);
+        async Task<List<string>> ReplacingAsync()
+            => (await evidence.GetResultAsync(1, Ct))!.Candidates
+                .Where(candidate => candidate.ReplacesLinks?.Single().RemoteId == "linked")
+                .Select(candidate => candidate.Id)
+                .ToList();
+
+        // The third server's link was not questioned, and a match from that server would overwrite it.
+        Assert.Equal(["found", "found-too"], await ReplacingAsync());
+
+        var request = new MetadataServerVideoImportRequestDto
+        {
+            Endpoint = First,
+            VideoId = "found",
+            ReplacesLinks = [linked],
+            SameSceneOn = [new MatchServerRecordDto { Endpoint = Second, RemoteId = "found-too" }],
+            Reviewed = new ReviewedResearchDto { RunId = "run", Records = [
+                new ReviewedResearchRecordDto { Endpoint = First, RemoteId = "found" },
+                new ReviewedResearchRecordDto { Endpoint = Second, RemoteId = "found-too" },
+            ] },
+        };
+        Assert.Null(await evidence.FindReviewProblemAsync(1, request, Ct));
+
+        // Linked by hand to the same scene on another server: that link is no reason to replace itself.
+        video.RemoteIds.Add(new VideoRemoteId { Endpoint = Second, RemoteId = "found-too" });
+        await context.SaveChangesAsync(Ct);
+        Assert.Equal(["found"], await ReplacingAsync());
+        Assert.Contains("no longer be replaced", await evidence.FindReviewProblemAsync(1, request, Ct));
+        Assert.Null(await evidence.FindReviewProblemAsync(1, request with { SameSceneOn = null }, Ct));
+
+        // The questioned link has given way to another one, which the run did not know.
+        video.RemoteIds.Single(link => link.Endpoint == First).RemoteId = "chosen-since";
+        await context.SaveChangesAsync(Ct);
+        Assert.Empty(await ReplacingAsync());
+    }
+
+    [Fact]
+    [RequiresPostgres]
     public async Task AReviewedResult_IsRefusedOnceANewerRunOrARejectionCameIn()
     {
         await using var database = await CovePostgresDatabase.CreateAsync(Ct);
@@ -204,11 +269,12 @@ public sealed class VideoResearchResultTests
         await context.SaveChangesAsync(Ct);
         var evidence = new MatchEvidenceService(context);
         var reviewed = new ReviewedResearchDto { RunId = "run", Records = [new ReviewedResearchRecordDto { Endpoint = First, RemoteId = "a" }] };
+        var request = new MetadataServerVideoImportRequestDto { Reviewed = reviewed, Endpoint = First, VideoId = "a" };
 
-        Assert.Null(await evidence.FindReviewProblemAsync(1, reviewed, Ct));
-        Assert.Contains("newer Research run", await evidence.FindReviewProblemAsync(1, reviewed with { RunId = "earlier" }, Ct));
+        Assert.Null(await evidence.FindReviewProblemAsync(1, request, Ct));
+        Assert.Contains("newer Research run", await evidence.FindReviewProblemAsync(1, request with { Reviewed = reviewed with { RunId = "earlier" } }, Ct));
         await RejectAsync(context, evidence, First, "a");
-        Assert.Contains("not a match", await evidence.FindReviewProblemAsync(1, reviewed, Ct));
+        Assert.Contains("not a match", await evidence.FindReviewProblemAsync(1, request, Ct));
     }
 
     [Fact]

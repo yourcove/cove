@@ -255,7 +255,8 @@ public sealed class MatchEvidenceService(CoveContext db)
 
     /// <summary>
     /// The stored results of the videos that have one, each candidate marked with what has become of it since:
-    /// whether a person ruled it out and whether the video is linked to it.
+    /// whether a person ruled it out, whether the video is linked to it and whether it can still take the place
+    /// of the links the run questioned.
     /// </summary>
     public async Task<IReadOnlyList<VideoMatchResultDto>> GetResultsAsync(IReadOnlyCollection<int> videoIds, CancellationToken ct)
     {
@@ -273,8 +274,7 @@ public sealed class MatchEvidenceService(CoveContext db)
                 .Where(link => videoIds.Contains(link.VideoId))
                 .Select(link => new { link.VideoId, link.Endpoint, link.RemoteId })
                 .ToListAsync(ct))
-            .Select(link => (link.VideoId, MatchScorer.CandidateKey(link.Endpoint, link.RemoteId)))
-            .ToHashSet();
+            .ToLookup(link => link.VideoId, link => MatchScorer.CandidateKey(link.Endpoint, link.RemoteId));
 
         return results
             .Select(ToDto)
@@ -284,11 +284,25 @@ public sealed class MatchEvidenceService(CoveContext db)
                     .Select(candidate => candidate with
                     {
                         Rejected = rejected.Contains((result.VideoId, KeyOf(candidate))),
-                        Linked = linked.Contains((result.VideoId, KeyOf(candidate))),
+                        Linked = linked[result.VideoId].Contains(KeyOf(candidate)),
+                        ReplacesLinks = StillReplaces(candidate, linked[result.VideoId]) ? candidate.ReplacesLinks : null,
                     })
                     .ToList(),
             })
             .ToList();
+    }
+
+    /// <summary>
+    /// Whether the links the run questioned are all still on the video, and applying the candidate would not
+    /// overwrite another one: its own server's link always gives way to it.
+    /// </summary>
+    private static bool StillReplaces(VideoMatchResultCandidateDto candidate, IEnumerable<string> linkedKeys)
+    {
+        var replaced = (candidate.ReplacesLinks ?? []).Select(link => MatchScorer.CandidateKey(link.Endpoint, link.RemoteId)).ToHashSet();
+        var ownServer = MatchScorer.CandidateKey(candidate.Endpoint, "");
+        return replaced.Count > 0
+            && replaced.IsSubsetOf(linkedKeys)
+            && linkedKeys.All(key => replaced.Contains(key) || !key.StartsWith(ownServer, StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -334,13 +348,28 @@ public sealed class MatchEvidenceService(CoveContext db)
     /// <summary>
     /// Why the stored result a person reviewed can no longer be applied as they saw it; null when it can.
     /// </summary>
-    public async Task<string?> FindReviewProblemAsync(int videoId, ReviewedResearchDto reviewed, CancellationToken ct)
+    public async Task<string?> FindReviewProblemAsync(int videoId, MetadataServerVideoImportRequestDto request, CancellationToken ct)
     {
+        if (request.Reviewed is not { } reviewed)
+            return null;
         var result = await GetResultAsync(videoId, ct);
         if (result == null || !string.Equals(result.RunId, reviewed.RunId, StringComparison.Ordinal))
             return "A newer Research run has replaced this result. Review the new one before applying it.";
         if (result.Outcome == VideoMatchOutcomes.Applied)
             return "A match has already been applied to this video. Reload the list to see it.";
+
+        // GetResultAsync filters out replacements that are no longer safe, including on secondary servers.
+        if (result.Outcome == VideoMatchOutcomes.LinkQuestioned || request.ReplacesLinks is { Count: > 0 })
+        {
+            static string LinkKey(MatchServerRecordDto link) => MatchScorer.CandidateKey(link.Endpoint, link.RemoteId);
+            var expected = (request.ReplacesLinks ?? []).Select(LinkKey).ToHashSet();
+            bool StillMatches(string key) => result.Candidates.Any(candidate =>
+                KeyOf(candidate) == key && candidate.ReplacesLinks is { Count: > 0 } links && expected.SetEquals(links.Select(LinkKey)));
+
+            if (!StillMatches(MatchScorer.CandidateKey(request.Endpoint, request.VideoId))
+                || request.SameSceneOn?.Any(record => !StillMatches(LinkKey(record))) == true)
+                return "The reviewed links can no longer be replaced. Reload the result or search again.";
+        }
 
         var rejections = (await db.VideoMatchRejections.AsNoTracking()
                 .Where(rejection => rejection.VideoId == videoId)
@@ -361,6 +390,7 @@ public sealed class MatchEvidenceService(CoveContext db)
         RunId = result.RunId,
         EvaluatedAt = result.EvaluatedAt,
         Outcome = result.Outcome,
+        RunOutcome = result.RunOutcome,
         BestConfidence = result.BestConfidence,
         Threshold = result.Threshold,
         Candidates = JsonSerializer.Deserialize<List<VideoMatchResultCandidateDto>>(result.CandidatesJson, JsonOptions) ?? [],
@@ -380,5 +410,6 @@ public sealed class MatchEvidenceService(CoveContext db)
         Date = scored.Match.Date,
         Confidence = scored.Confidence,
         Signals = scored.Signals.ToList(),
+        ReplacesLinks = scored.Match.ReplacesLinks,
     };
 }

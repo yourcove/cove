@@ -77,6 +77,8 @@ export interface DiffField {
    * items, or it reads as one item flipped). Without it a click on what is already selected does nothing.
    */
   onModeSelect?: (mode: DiffListMode) => void;
+  /** The preset that ticking the list in the summary selects, when it is not Combine. */
+  tickedMode?: DiffListMode;
   /** A scalar whose incoming value names something the library does not have yet (a studio), created when chosen. */
   sourceIsNew?: boolean;
   /**

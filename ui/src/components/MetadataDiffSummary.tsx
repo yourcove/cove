@@ -136,7 +136,7 @@ export function MetadataDiffSummary({
           how={counts.join(" · ")}
           tick={
             tickable && setMode && items.some((item) => item.inSource)
-              ? tick(field, ticked, (checked) => setMode(checked ? "combined" : "target"))
+              ? tick(field, ticked, (checked) => setMode(checked ? (field.tickedMode ?? "combined") : "target"))
               : undefined
           }
         >

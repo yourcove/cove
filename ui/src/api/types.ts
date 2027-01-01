@@ -3555,6 +3555,8 @@ export interface VideoMatchResultCandidate {
   rejected?: boolean;
   /** The video is linked to this record now. */
   linked?: boolean;
+  /** The questioned links it takes the place of; absent when that is not known or would remove another link. */
+  replacesLinks?: MatchServerRecord[];
 }
 
 /** How many of a list's videos have a stored Research result of one kind. */
@@ -3588,6 +3590,7 @@ export interface VideoMatchResult {
   runId: string;
   evaluatedAt: string;
   outcome: string;
+  runOutcome?: string;
   bestConfidence?: number;
   threshold: number;
   appliedSource?: string;

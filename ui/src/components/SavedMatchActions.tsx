@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { Search, Undo2, X } from "lucide-react";
-import { matchesLeft, type SavedMatch } from "./savedResearch";
+import { Link2, Search, Undo2, X } from "lucide-react";
+import { matchesLeft, onlyLinkedLeft, type SavedMatch } from "./savedResearch";
 
 /** What a person can do with all of a row's stored matches at once: rule them out, or look further. */
 export function SavedMatchActions({
   matches,
+  linkQuestioned,
   ruledOut,
   locked,
   onSetRejected,
@@ -12,7 +13,9 @@ export function SavedMatchActions({
   onSearchAgain,
 }: {
   matches: SavedMatch[];
-  /** The matches that None of these ruled out, which its Undo takes back. */
+  /** The run doubts a link of the video, so ruling out the other matches settles that the link stays. */
+  linkQuestioned: boolean;
+  /** The matches that None of these or Keep the link ruled out, which their Undo takes back. */
   ruledOut?: SavedMatch[];
   locked: boolean;
   /** Rejects when the server refuses. */
@@ -31,14 +34,17 @@ export function SavedMatchActions({
   const canUndo = undoable.length > 0;
   // One match has its own button, and a link that is on the video is not settled by ruling it out.
   const canRuleOut = left.length > 1 && !left.some((match) => match.saved?.linked);
-  if (!canUndo && !canRuleOut && !onSearchAgain && !error) return null;
+  const others = left.filter((match) => !match.saved?.linked);
+  const canKeepLink = linkQuestioned && others.length > 0 && others.length < left.length && !onlyLinkedLeft(matches);
+  const toRuleOut = canKeepLink ? others : left;
+  if (!canUndo && !canRuleOut && !canKeepLink && !onSearchAgain && !error) return null;
 
   const setRejected = async (rejected: boolean) => {
     setBusy(true);
     setError(undefined);
-    if (rejected) onRuledOutChange([...undoable, ...left]);
+    if (rejected) onRuledOutChange([...undoable, ...toRuleOut]);
     try {
-      await onSetRejected(rejected ? left : undoable, rejected);
+      await onSetRejected(rejected ? toRuleOut : undoable, rejected);
       if (!rejected) onRuledOutChange(undefined);
     } catch (err) {
       setError(err instanceof Error ? err.message : "The change could not be saved.");
@@ -66,6 +72,22 @@ export function SavedMatchActions({
         >
           <X className="h-3 w-3" />
           None of these ({left.length})
+        </button>
+      ) : null}
+      {canKeepLink ? (
+        <button
+          type="button"
+          className={button}
+          disabled={busy || locked}
+          onClick={() => void setRejected(true)}
+          title={`The video keeps its link. ${
+            others.length === 1
+              ? "The other match is marked as not this video."
+              : `${others.length === 2 ? "Both" : `All ${others.length}`} other matches are marked as not this video, the hidden unlikely ones included.`
+          }`}
+        >
+          <Link2 className="h-3 w-3" />
+          Keep the link
         </button>
       ) : null}
       {onSearchAgain ? (
