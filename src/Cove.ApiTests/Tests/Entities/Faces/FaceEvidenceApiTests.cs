@@ -22,6 +22,8 @@ public sealed class FaceEvidenceApiTests(
         var image = await AsUser().CreateImageAsync($"Face evidence image {Guid.NewGuid():N}", TestContext.Current.CancellationToken);
         var evidenceFace = await AsUser().CreateFaceAsync(new FaceCreateDto("Evidence candidate", null, false, "detector.primary"), TestContext.Current.CancellationToken);
         var projectedFace = await AsUser().CreateFaceAsync(new FaceCreateDto("Host candidate", null, false, null), TestContext.Current.CancellationToken);
+        var performer = await AsUser().CreatePerformerAsync(new PerformerBuilder().Build(), TestContext.Current.CancellationToken);
+        await AsDbUser().MaterializeFaceTopSuggestionAsync(projectedFace.Id, performer.Id, performer.Name, 95f, TestContext.Current.CancellationToken);
         var videoDetection = await AsUser().CreateVideoFaceDetectionAsync(video, evidenceFace, TestContext.Current.CancellationToken);
         var imageDetection = await AsUser().CreateImageFaceDetectionAsync(image, evidenceFace, TestContext.Current.CancellationToken);
         await AsDbUser().CreateFaceAppearanceAsync(projectedFace.Id, FaceAppearanceHostType.Video, video.Id, sampleCount: 6, retainedSpatialSampleCount: 4, segmentCount: 2, firstSeenAtSec: 1.25, lastSeenAtSec: 8.5, topConfidence: 0.97f, cancellationToken: TestContext.Current.CancellationToken);
@@ -76,6 +78,7 @@ public sealed class FaceEvidenceApiTests(
 
         imageFaces.Should().ContainSingle();
         AssertHostProjection(imageFaces.Single(), projectedFace, appearanceCount: 2, frameSampleCount: 9);
+        imageFaces.Single().SuggestedPerformerName.Should().Be(performer.Name);
         imageFaces.Single().FirstSeenAtSec.Should().BeNull();
         imageFaces.Single().LastSeenAtSec.Should().BeNull();
         imageFaces.Single().TopConfidence.Should().Be(0.89f);
