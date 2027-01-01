@@ -878,7 +878,6 @@ public sealed partial class UserEngagementService(
             && mediaDuration > 0d
             && dto.CurrentPositionSec >= Math.Max(0d, mediaDuration - 0.05d);
         var wasCompleted = session.IsCompleted;
-        var wasCountsAsView = session.CountsAsView;
         var clipDuration = dto.ClipStartSec.HasValue && dto.ClipEndSec.HasValue && dto.ClipEndSec.Value > dto.ClipStartSec.Value
             ? dto.ClipEndSec.Value - dto.ClipStartSec.Value
             : (double?)null;
@@ -899,25 +898,22 @@ public sealed partial class UserEngagementService(
             session.EndedAt ??= now;
         }
 
-        var countsAsView = isFinalState && hostType switch
+        // Playable media counts as soon as enough of it was watched: players report "ended" only at the very end,
+        // and leaving the page or hiding the tab reports "paused". Images and texts are measured on leaving.
+        var countsAsView = hostType switch
         {
-            InteractionHostType.Image => session.TotalWatchedSec >= tracking.MinImageDetailViewSeconds,
-            InteractionHostType.Text => session.TotalWatchedSec >= tracking.MinImageDetailViewSeconds,
-            InteractionHostType.Video => session.TotalWatchedSec >= tracking.MinViewSeconds || completedByCoverage,
-            InteractionHostType.Audio => session.TotalWatchedSec >= tracking.MinViewSeconds || completedByCoverage,
-            InteractionHostType.Segment => session.TotalWatchedSec >= tracking.MinViewSeconds || completedByCoverage,
+            InteractionHostType.Image or InteractionHostType.Text
+                => isFinalState && session.TotalWatchedSec >= tracking.MinImageDetailViewSeconds,
+            InteractionHostType.Video or InteractionHostType.Audio or InteractionHostType.Segment
+                => session.TotalWatchedSec >= tracking.MinViewSeconds || completedByCoverage,
             _ => false,
         };
 
-        if (countsAsView)
-        {
-            session.CountsAsView = true;
-        }
-
         // Update affinity
+        UserEntityAffinity? affinity = null;
         if (TryMapAffinityHostType(hostType, out var affinityHostType))
         {
-            var affinity = await GetOrCreateAffinityAsync(affinityHostType, dto.HostId, cancellationToken);
+            affinity = await GetOrCreateAffinityAsync(affinityHostType, dto.HostId, cancellationToken);
             if (affinity != null)
             {
                 if (addedWatchedSeconds > 0d)
@@ -941,13 +937,12 @@ public sealed partial class UserEngagementService(
 
                 if (!wasCompleted && session.IsCompleted)
                     affinity.CompleteCount++;
-
-                if (!wasCountsAsView && session.CountsAsView)
-                    affinity.ViewCount++;
             }
         }
 
         await db.SaveChangesAsync(cancellationToken);
+        if (countsAsView && !session.CountsAsView && affinity != null)
+            await CountSessionViewOnceAsync(session, affinity, cancellationToken);
         TracePlaybackRecorded(
             hostType,
             dto.HostId,
@@ -960,6 +955,26 @@ public sealed partial class UserEngagementService(
             session.CountsAsView,
             session.IsCompleted);
         return true;
+    }
+
+    /// <summary>
+    /// Count the session as one view. Overlapping requests, such as from two tabs or devices, can each have read
+    /// the session before it was counted, so the database decides which of them adds the view.
+    /// </summary>
+    private async Task CountSessionViewOnceAsync(PlaybackSession session, UserEntityAffinity affinity, CancellationToken cancellationToken)
+    {
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            WITH counted AS (
+                UPDATE playback_sessions SET "CountsAsView" = TRUE
+                WHERE "Id" = {session.Id} AND NOT "CountsAsView"
+                RETURNING "Id"
+            )
+            UPDATE user_entity_affinities SET "ViewCount" = "ViewCount" + 1
+            WHERE "Id" = {affinity.Id} AND EXISTS (SELECT 1 FROM counted)
+            """, cancellationToken);
+
+        await db.Entry(session).ReloadAsync(cancellationToken);
+        await db.Entry(affinity).ReloadAsync(cancellationToken);
     }
 
     private static InteractionHostType? ParseOptionalHostType(string? value)

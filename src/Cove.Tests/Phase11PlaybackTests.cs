@@ -8,6 +8,8 @@ using Cove.Data.Services;
 using Cove.Tests.Postgres;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using System.Data.Common;
 using System.Text.Json;
 
 namespace Cove.Tests;
@@ -441,6 +443,118 @@ public sealed class Phase11PlaybackTests
         Assert.False(session.IsCompleted);
     }
 
+    [Theory]
+    [InlineData("video")]
+    [InlineData("audio")]
+    public async Task Playback_CountsOneViewOnceMinViewSecondsAreWatchedWithoutReachingTheEnd(string hostType)
+    {
+        await using var scope = await CreateContextAsync();
+        await AddUserAsync(scope, 30);
+        var hostId = await AddPlayableAsync(scope, hostType);
+        scope.PrincipalAccessor.Set(CreatePrincipal(30, Permissions.AudiosRead));
+        var controller = CreateController(scope.Context, scope.PrincipalAccessor);
+        var playerMount = Guid.NewGuid();
+
+        await RecordAsync(playerMount, "active", 0.0, 20.0);
+        await RecordAsync(playerMount, "paused", 20.0, 29.0);
+        Assert.Equal(0, (await ReadAffinityAsync()).ViewCount);
+
+        await RecordAsync(playerMount, "active", 29.0, 31.0);
+        Assert.Equal(1, (await ReadAffinityAsync()).ViewCount);
+
+        // Pausing, seeking, hiding the tab, reloading the page and finally reaching the end stay one view.
+        await RecordAsync(playerMount, "paused", 31.0, 40.0);
+        await RecordAsync(playerMount, "active", 500.0, 560.0);
+        await RecordAsync(playerMount, "active", 0.0, 60.0);
+        await RecordAsync(Guid.NewGuid(), "paused", 60.0, 120.0);
+        await RecordAsync(playerMount, "ended", 560.0, 600.0);
+
+        Assert.Equal(1, (await ReadAffinityAsync()).ViewCount);
+        Assert.True((await scope.Context.PlaybackSessions.IgnoreQueryFilters().AsNoTracking().SingleAsync(TestContext.Current.CancellationToken)).CountsAsView);
+
+        async Task RecordAsync(Guid sessionId, string state, double start, double end)
+            => Assert.IsType<NoContentResult>(await controller.RecordIntervals(new PlaybackIntervalsRequestDto(
+                hostType, hostId, sessionId, 600.0, end, state, [new PlaybackIntervalInputDto(start, end)]), CancellationToken.None));
+
+        Task<UserEntityAffinity> ReadAffinityAsync()
+            => scope.Context.UserEntityAffinities.IgnoreQueryFilters().AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task VideoPlayback_LeftAfterMinViewSeconds_CountsAViewButNotACompletion()
+    {
+        await using var scope = await CreateContextAsync();
+        await AddUserAsync(scope, 31);
+        var videoId = await AddPlayableAsync(scope, "video");
+        scope.PrincipalAccessor.Set(CreatePrincipal(31));
+        var controller = CreateController(scope.Context, scope.PrincipalAccessor);
+
+        // What the player sends when the page is left: everything watched so far, in state "paused".
+        Assert.IsType<NoContentResult>(await controller.RecordIntervals(new PlaybackIntervalsRequestDto(
+            "video", videoId, Guid.NewGuid(), 100.0, 60.0, "paused", [new PlaybackIntervalInputDto(0.0, 60.0)]), CancellationToken.None));
+
+        var affinity = await scope.Context.UserEntityAffinities.IgnoreQueryFilters().AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
+        var session = await scope.Context.PlaybackSessions.IgnoreQueryFilters().AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(1, affinity.ViewCount);
+        Assert.Equal(0, affinity.CompleteCount);
+        Assert.Equal(60.0, affinity.LastPositionSec);
+        Assert.False(session.IsCompleted);
+        Assert.Null(session.EndedAt);
+    }
+
+    [Fact]
+    public async Task VideoPlayback_AfterTheSessionIdleTimeout_CountsAnotherView()
+    {
+        await using var scope = await CreateContextAsync();
+        await AddUserAsync(scope, 32);
+        var videoId = await AddPlayableAsync(scope, "video");
+        scope.PrincipalAccessor.Set(CreatePrincipal(32));
+        var controller = CreateController(scope.Context, scope.PrincipalAccessor);
+
+        await RecordAsync(0.0, 35.0);
+        var userSession = await scope.Context.UserSessions.IgnoreQueryFilters().SingleAsync(TestContext.Current.CancellationToken);
+        userSession.StartedAt = DateTime.UtcNow.AddMinutes(-40);
+        userSession.LastSeenAt = DateTime.UtcNow.AddMinutes(-31);
+        await scope.Context.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        await RecordAsync(35.0, 50.0);
+        Assert.Equal(1, await ReadViewCountAsync());
+        await RecordAsync(50.0, 70.0);
+        Assert.Equal(2, await ReadViewCountAsync());
+
+        async Task RecordAsync(double start, double end)
+            => Assert.IsType<NoContentResult>(await controller.RecordIntervals(new PlaybackIntervalsRequestDto(
+                "video", videoId, Guid.NewGuid(), 600.0, end, "active", [new PlaybackIntervalInputDto(start, end)]), CancellationToken.None));
+
+        Task<int> ReadViewCountAsync()
+            => scope.Context.UserEntityAffinities.IgnoreQueryFilters().AsNoTracking().Select(row => row.ViewCount).SingleAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task VideoPlayback_OverlappingRequestsThatBothPassTheMinimum_CountOneView()
+    {
+        await using var scope = await CreateContextAsync();
+        await AddUserAsync(scope, 33);
+        var videoId = await AddPlayableAsync(scope, "video");
+        scope.PrincipalAccessor.Set(CreatePrincipal(33));
+        await RecordAsync(scope.Context, 0.0, 20.0);
+
+        // The second request runs to completion after the first has read the session as not yet counted.
+        await using var overlapping = new PlaybackTestContext(scope.Database.CreateOptions(), scope.PrincipalAccessor);
+        var interceptor = new AfterFirstSessionReadInterceptor(() => RecordAsync(overlapping, 20.0, 35.0));
+        await using var first = new PlaybackTestContext(
+            scope.Database.CreateOptions(builder => builder.AddInterceptors(interceptor)), scope.PrincipalAccessor);
+        await RecordAsync(first, 20.0, 36.0);
+
+        Assert.True(interceptor.Ran);
+        Assert.Equal(1, await scope.Context.UserEntityAffinities.IgnoreQueryFilters().AsNoTracking()
+            .Select(row => row.ViewCount).SingleAsync(TestContext.Current.CancellationToken));
+
+        async Task RecordAsync(CoveContext context, double start, double end)
+            => Assert.IsType<NoContentResult>(await CreateController(context, scope.PrincipalAccessor).RecordIntervals(new PlaybackIntervalsRequestDto(
+                "video", videoId, Guid.NewGuid(), 600.0, end, "active", [new PlaybackIntervalInputDto(start, end)]), CancellationToken.None));
+    }
+
     [Fact]
     public async Task CompletedMediaResetsResumeButClipAtMediaEndDoesNot()
     {
@@ -561,6 +675,14 @@ public sealed class Phase11PlaybackTests
         Assert.Equal(24, derivedLike.UserId);
     }
 
+    private static async Task<int> AddPlayableAsync(TestContextScope scope, string hostType)
+    {
+        BaseEntity entity = hostType == "audio" ? new Audio { Title = "Playable audio" } : new Video { Title = "Playable video" };
+        scope.Context.Add(entity);
+        await scope.Context.SaveChangesAsync(TestContext.Current.CancellationToken);
+        return entity.Id;
+    }
+
     private static PlaybackController CreateController(CoveContext context, CurrentPrincipalAccessor principalAccessor)
     {
         var engagementService = new UserEngagementService(context, principalAccessor);
@@ -619,6 +741,23 @@ public sealed class Phase11PlaybackTests
             await context.DisposeAsync();
             await database.DisposeAsync();
             throw;
+        }
+    }
+
+    private sealed class AfterFirstSessionReadInterceptor(Func<Task> action) : DbCommandInterceptor
+    {
+        public bool Ran { get; private set; }
+
+        public override async ValueTask<DbDataReader> ReaderExecutedAsync(
+            DbCommand command, CommandExecutedEventData eventData, DbDataReader result, CancellationToken cancellationToken = default)
+        {
+            if (!Ran && command.CommandText.Contains("FROM playback_sessions", StringComparison.Ordinal))
+            {
+                Ran = true;
+                await action();
+            }
+
+            return result;
         }
     }
 
