@@ -1,0 +1,356 @@
+{
+  "$schema": "./schema.json",
+  "schemaVersion": 1,
+  "id": "virtual-reality",
+  "title": "Watch videos in VR",
+  "description": "Connect a headset, browse your videos in it, and adjust how a VR video looks.",
+  "order": 37,
+  "sections": [
+    {
+      "id": "before-you-start",
+      "title": "Connect your headset",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Cove shows VR in your browser through WebXR, the browser's own VR support. You do not install a separate player. For a headset that is connected to a PC, use a browser such as Chrome on that PC."
+        },
+        {
+          "type": "steps",
+          "items": [
+            "Connect the headset to the PC.",
+            "Start the headset's software, such as SteamVR.",
+            "Open Cove in the browser.",
+            "Open Videos.",
+            "Look for View in VR in the toolbar."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "View in VR appears only when the browser finds a headset. If it does not appear, start the headset's software first, then reload the page."
+        },
+        {
+          "type": "heading",
+          "level": 3,
+          "text": "Use a headset without a PC"
+        },
+        {
+          "type": "paragraph",
+          "text": "A standalone headset opens Cove in its own browser. Browsers allow VR only on a secure address, so an address such as http://192.0.2.10:5073 does not work. Cove can also answer on an HTTPS address."
+        },
+        {
+          "type": "steps",
+          "items": [
+            "Set the environment variable Cove__HttpsPort to a free port, such as 5443.",
+            "In Docker, publish that port. Set Cove__HttpsHostNames__0 to the name or address of the host.",
+            "Restart Cove.",
+            "In the headset's browser, open Cove on that port, for example https://192.0.2.10:5443.",
+            "Accept the browser's warning about the certificate."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Cove makes the certificate itself, so the browser does not know it. To remove the warning, install the certificate authority from /api/https/ca.crt on the headset."
+        },
+        {
+          "type": "note",
+          "text": "A standalone headset decodes the video itself. If an 8K video stutters, try a copy with a lower resolution."
+        }
+      ]
+    },
+    {
+      "id": "watch-a-video",
+      "title": "Watch a video",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "For example, you have a VR video named Northern Lights. Mark it as VR once, and Cove shows it around you in the headset."
+        },
+        {
+          "type": "steps",
+          "items": [
+            "Open the video.",
+            "Select the Edit tab.",
+            "Select VR.",
+            "Save the video.",
+            "In the player, select Enter VR, the glasses icon.",
+            "Put on the headset."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "The video appears in front of you once your head is still. If it is off to one side, look where you want its center to be and hold the trigger."
+        },
+        {
+          "type": "table",
+          "columns": [
+            "Control",
+            "In a video",
+            "In the video list"
+          ],
+          "rows": [
+            [
+              "Trigger",
+              "Play or pause. On the panel, select what you point at.",
+              "Open the video or press the button you point at."
+            ],
+            [
+              "Hold the trigger",
+              "Put the center of the video where you look.",
+              "Put the list in front of you."
+            ],
+            [
+              "A or X",
+              "Show or hide the control panel. On the panel, select what you point at.",
+              "Open the selected video."
+            ],
+            [
+              "Thumbstick left or right",
+              "Move through the video. Hold it to move faster.",
+              "Select another video."
+            ],
+            [
+              "Thumbstick up or down",
+              "Make the scene closer or farther away.",
+              "Select another video."
+            ],
+            [
+              "B, Y or a click of the thumbstick",
+              "Go back to the list.",
+              "Leave VR."
+            ]
+          ]
+        },
+        {
+          "type": "note",
+          "text": "Some browsers do not report B on every controller. A click of the thumbstick always works on controllers that have one."
+        }
+      ]
+    },
+    {
+      "id": "browse-in-the-headset",
+      "title": "Browse in the headset",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Open any list of videos and select View in VR. The headset shows the same list with the same search and filters, so you can prepare it in the browser. This also works on the Videos tab of a performer, studio, tag, group or gallery."
+        },
+        {
+          "type": "paragraph",
+          "text": "For example, find a long VR video that you have not watched yet."
+        },
+        {
+          "type": "steps",
+          "items": [
+            "Point at Watched and pull the trigger until it shows no.",
+            "Select Length until it shows > 45 min.",
+            "Select Sort until it shows newest."
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "The title above the list shows how many videos match. Each button goes through its choices and then returns to any. The filters in the headset add to those in the browser. If both set the same filter, the headset's choice applies. Filters and sort start again each time you open the list in VR."
+        },
+        {
+          "type": "table",
+          "columns": [
+            "Button",
+            "What it does"
+          ],
+          "rows": [
+            [
+              "Showing",
+              "Shows only VR videos or all videos."
+            ],
+            [
+              "Sort",
+              "Uses the order in the browser, or newest, release date, rating, last played, longest or random."
+            ],
+            [
+              "Projection, Angle, Stereo",
+              "Finds videos by how their picture is stored."
+            ],
+            [
+              "Rating, Favorites, Watched, Length",
+              "Finds videos by your rating, favorites, viewing and duration. Watched: yes includes videos that you started."
+            ],
+            [
+              "Cards",
+              "Shows covers in 3D or 2D."
+            ],
+            [
+              "Card size, per page, Distance",
+              "Changes how large the cards are, how many there are, and how far away they are."
+            ],
+            [
+              "Hold to move",
+              "Moves the list. Hold the trigger on it, aim where the list should go, and let go."
+            ]
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "To see covers and previews in 3D, run Generate with VR 3D covers and previews selected."
+        }
+      ]
+    },
+    {
+      "id": "adjust-the-picture",
+      "title": "Adjust the picture",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "Press A or X to open the control panel. It has the timeline, your rating and favorite, the speed, and these picture settings. Cove keeps the picture settings for the next video."
+        },
+        {
+          "type": "table",
+          "columns": [
+            "Setting",
+            "Choices",
+            "When to change it"
+          ],
+          "rows": [
+            [
+              "Focus",
+              "full, close-ups, off",
+              "Reduces double vision by lining up what you look at for your eyes. Start with full. Try close-ups if distant parts of a video look flat or too wide."
+            ],
+            [
+              "Sharpness",
+              "off, auto, high, extra high",
+              "Brings out detail in videos with a lower resolution. It cannot add detail that the file does not have."
+            ],
+            [
+              "Smooth",
+              "on, off",
+              "Decodes the video ahead so that it moves evenly. Leave it on. It shows why when it cannot be used, for example with a converted stream."
+            ],
+            [
+              "Subtitles",
+              "Each track, off",
+              "Appears when the video has subtitles."
+            ],
+            [
+              "Zoom",
+              "reset",
+              "Appears after you move the scene with the thumbstick. Select it to return to the natural size."
+            ]
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "Beside Focus, the panel shows the distance that it measured, such as 50 cm. An ellipsis (…) means that it has no measurement yet. Focus needs a video that was filmed with two lenses."
+        }
+      ]
+    },
+    {
+      "id": "fix-the-layout",
+      "title": "Fix a warped or doubled picture",
+      "blocks": [
+        {
+          "type": "paragraph",
+          "text": "VR files store the picture in different ways. Cove finds the layout from the file name and the picture size. If a name gives no hint or a wrong one, the picture looks bent, or each eye sees the wrong part."
+        },
+        {
+          "type": "steps",
+          "items": [
+            "Leave VR.",
+            "Open the video's Edit tab.",
+            "Under VR layout, select Set manually.",
+            "Choose the Projection, Field of view and Stereo that the publisher gives.",
+            "Save the video.",
+            "Select Enter VR again."
+          ]
+        },
+        {
+          "type": "image",
+          "src": "assets/vr-layout-fields.png",
+          "alt": "VR layout set manually to MKX200, 200 degrees and side by side",
+          "caption": "The layout fields on a VR video's Edit tab."
+        },
+        {
+          "type": "table",
+          "columns": [
+            "Layout",
+            "Typical sign in the file name"
+          ],
+          "rows": [
+            [
+              "Equirectangular, 180°, side by side",
+              "180_LR or 180_SBS"
+            ],
+            [
+              "Equirectangular, 360°, top / bottom",
+              "360_TB"
+            ],
+            [
+              "Fisheye, 190°",
+              "FISHEYE190"
+            ],
+            [
+              "MKX200",
+              "MKX200"
+            ],
+            [
+              "Flat screen (3D film)",
+              "HSBS"
+            ]
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "To correct many videos together, filter the Videos list by VR Projection or VR Stereo, select the videos, and use Edit to set VR Layout."
+        }
+      ]
+    },
+    {
+      "id": "problems",
+      "title": "If something does not work",
+      "blocks": [
+        {
+          "type": "table",
+          "columns": [
+            "Problem",
+            "What to try"
+          ],
+          "rows": [
+            [
+              "View in VR or Enter VR does not appear",
+              "Start the headset's software, then reload the page. On a standalone headset, use the HTTPS address."
+            ],
+            [
+              "The glasses icon is dimmed",
+              "Select it. It opens the same page on Cove's HTTPS address."
+            ],
+            [
+              "The headset stays empty or the browser reports a WebGL error",
+              "Check that hardware acceleration is on in the browser. Close other VR apps and try again, or try another browser."
+            ],
+            [
+              "Movement is not smooth",
+              "Check that Smooth shows on. Close other programs that use the graphics card. Lower the resolution in the headset's software."
+            ],
+            [
+              "You see two copies of distant objects",
+              "Check the VR layout first. Then change Focus."
+            ]
+          ]
+        },
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "Videos",
+              "href": "/docs/user/library/media-types/videos/",
+              "topicId": "media-type-videos"
+            },
+            {
+              "label": "Use list pages",
+              "href": "/docs/user/library/list-pages/",
+              "topicId": "list-pages"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
