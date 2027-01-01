@@ -155,7 +155,20 @@ public sealed class SaveStoresCountsWithChangesTests(CovePostgresDatabase databa
     {
         var name = $"renamed-{isAsync}";
         var videoId = await SeedAsync(name, name + "-a.mp4", name + "-b.mp4");
-        await using var db = Create();
+        await using (var seed = database.CreateContext())
+        {
+            for (var i = 0; i < 10; i++)
+                seed.Videos.Add(new Video { Title = name, Files = [File($"{name}-{i}.mp4")] });
+            await seed.SaveChangesAsync(Ct);
+        }
+
+        var conflicts = new CountConflicts();
+        var reads = new RetryReads(conflicts);
+        await using var db = Create(conflicts, reads);
+        var siblings = await db.Videos.Include(video => video.Files)
+            .Where(video => video.Title == name && video.Id != videoId).ToListAsync(Ct);
+        foreach (var sibling in siblings)
+            sibling.Files.Single().Size = 99;
         var tracked = await db.Videos.Include(video => video.Files).SingleAsync(video => video.Id == videoId, Ct);
         var otherId = tracked.Files.Single(file => file.Id != tracked.PrimaryFileId).Id;
         await using (var other = database.CreateContext())
@@ -169,9 +182,13 @@ public sealed class SaveStoresCountsWithChangesTests(CovePostgresDatabase databa
         file.Size = 99;
         await SaveAsync(db, isAsync, Ct);
 
+        Assert.Equal(1, conflicts.Count);
+        // One batch reload plus the video and file queries for metric recomputation.
+        Assert.InRange(reads.Count, 1, 3);
         Assert.Equal(otherId, tracked.PrimaryFileId);
         await using var check = database.CreateContext();
         var stored = await check.Videos.Include(video => video.Files).SingleAsync(video => video.Id == videoId, Ct);
+        Assert.Equal(11, await check.Videos.CountAsync(video => video.Title == name && video.MaxFileSize == 99, Ct));
         Assert.Equal(otherId, stored.PrimaryFileId);
         Assert.Equal(99, stored.MaxFileSize);
         Assert.Equal(stored.Files.Min(row => row.Path), stored.MinPath);
@@ -343,6 +360,29 @@ public sealed class SaveStoresCountsWithChangesTests(CovePostgresDatabase databa
             if (HasFailed || !command.CommandText.Contains("SET \"PrimaryFileId\"", StringComparison.Ordinal)) return;
             HasFailed = true;
             throw failure;
+        }
+    }
+
+    private sealed class RetryReads(CountConflicts conflicts) : DbCommandInterceptor
+    {
+        public int Count { get; private set; }
+
+        private void Observe(DbCommand command)
+        {
+            if (conflicts.Count > 0 && command.CommandText.StartsWith("SELECT", StringComparison.Ordinal))
+                Count++;
+        }
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result)
+        {
+            Observe(command);
+            return result;
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            Observe(command);
+            return ValueTask.FromResult(result);
         }
     }
 

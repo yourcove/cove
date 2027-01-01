@@ -1506,8 +1506,12 @@ public partial class CoveContext : DbContext
             }
             catch (DbUpdateConcurrencyException) when (committed && attempt < MaxDerivedCountAttempts)
             {
-                foreach (var entry in ModifiedEntries())
-                    AcceptDatabaseValues(entry, entry.GetDatabaseValues());
+                foreach (var (entries, query) in DerivedCountReloadBatches())
+                {
+                    var stored = query.ToDictionary(row => row.Id);
+                    foreach (var entry in entries)
+                        AcceptDatabaseValues(entry, stored.GetValueOrDefault(((BaseEntity)entry.Entity).Id));
+                }
             }
         }
     }
@@ -1546,8 +1550,12 @@ public partial class CoveContext : DbContext
             }
             catch (DbUpdateConcurrencyException) when (committed && attempt < MaxDerivedCountAttempts)
             {
-                foreach (var entry in ModifiedEntries())
-                    AcceptDatabaseValues(entry, await entry.GetDatabaseValuesAsync(cancellationToken));
+                foreach (var (entries, query) in DerivedCountReloadBatches())
+                {
+                    var stored = await query.ToDictionaryAsync(row => row.Id, cancellationToken);
+                    foreach (var entry in entries)
+                        AcceptDatabaseValues(entry, stored.GetValueOrDefault(((BaseEntity)entry.Entity).Id));
+                }
             }
         }
     }
@@ -1555,11 +1563,33 @@ public partial class CoveContext : DbContext
     private EntityEntry<Video>[] AddedEntries(IReadOnlyCollection<Video> videos)
         => [.. videos.Select(video => Entry(video)).Where(entry => entry.State == EntityState.Added)];
 
-    private EntityEntry[] ModifiedEntries()
-        => [.. ChangeTracker.Entries().Where(entry => entry.State == EntityState.Modified)];
+    // The entire derived save rolled back. Refresh all its rows, including conflicts EF hasn't
+    // encountered yet, in one query per type. As with GetDatabaseValues, bypass query filters.
+    private IEnumerable<(IGrouping<Type, EntityEntry> Entries, IQueryable<BaseEntity> Query)> DerivedCountReloadBatches()
+    {
+        var modified = ChangeTracker.Entries().Where(entry => entry.State == EntityState.Modified);
+        foreach (var group in modified.GroupBy(entry => entry.Metadata.ClrType))
+        {
+            var ids = group.Select(entry => ((BaseEntity)entry.Entity).Id).ToArray();
+            IQueryable<T> Reload<T>() where T : BaseEntity
+                => Set<T>().IgnoreQueryFilters().AsNoTracking().Where(row => ids.Contains(row.Id));
+
+            IQueryable<BaseEntity> query = group.First().Entity switch
+            {
+                Video => Reload<Video>(),
+                Image => Reload<Image>(),
+                Gallery => Reload<Gallery>(),
+                Tag => Reload<Tag>(),
+                Performer => Reload<Performer>(),
+                Studio => Reload<Studio>(),
+                _ => throw new InvalidOperationException($"Unexpected derived count target {group.Key.Name}."),
+            };
+            yield return (group, query);
+        }
+    }
 
     // Detached and not reloaded: a reload marks a row that is gone as deleted, and that cascades.
-    private static void AcceptDatabaseValues(EntityEntry entry, PropertyValues? stored)
+    private static void AcceptDatabaseValues(EntityEntry entry, BaseEntity? stored)
     {
         if (stored == null)
         {
