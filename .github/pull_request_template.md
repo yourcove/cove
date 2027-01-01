@@ -20,10 +20,6 @@ Closes #
 - [ ] Docs
 - [ ] Other:
 
-## Release impact
-
-- [ ] I checked for security, compatibility, migration and upgrade changes and added a required note for each that applies.
-
 ## AI usage
 
 - [ ] No AI was used for this PR.
