@@ -39,8 +39,15 @@ function renderFooter(props: Partial<React.ComponentProps<typeof TopSuggestionFo
 }
 
 describe("TopSuggestionFooter", () => {
+  it("leaves the suggestion heading to the list column", () => {
+    renderFooter({ compact: true });
+    expect(screen.queryByText("Top suggestion")).not.toBeInTheDocument();
+    expect(screen.getByText("Sample Person")).toBeInTheDocument();
+  });
+
   it("offers Link, Compare and Reject in that order", () => {
     renderFooter();
+    expect(screen.getByText("Top suggestion")).toBeInTheDocument();
     expect(screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
       "Link top suggestion",
       "Compare top suggestion",
@@ -108,6 +115,35 @@ describe("FacesPage", () => {
       </QueryClientProvider>,
     );
   }
+
+  it("opens an external suggestion without changing the selected row", async () => {
+    window.history.replaceState(null, "", "/faces?view=list");
+    const external = { ...suggestion, performerId: 0, externalUrl: "https://example.org/person" };
+    api.list
+      .mockReset()
+      .mockResolvedValue({ items: [{ ...face, topSuggestion: external }], totalCount: 1, page: 1, perPage: 40 });
+    renderPage();
+    const box = await screen.findByRole("checkbox", { name: /^Select face / });
+    fireEvent.click(box);
+    expect(box).toBeChecked();
+    const link = screen.getByRole("link", { name: "Sample Person" });
+    expect(fireEvent.click(link, { ctrlKey: true })).toBe(true);
+    expect(box).toBeChecked();
+  });
+
+  it("selects a range with named list checkboxes", async () => {
+    window.history.replaceState(null, "", "/faces?view=list");
+    renderPage();
+    const boxes = await screen.findAllByRole("checkbox", { name: /^Select face / });
+    expect(boxes[2]).toHaveAccessibleName("Select face Stored Name");
+    fireEvent.click(boxes[0]);
+    fireEvent.click(boxes[2], { shiftKey: true });
+    for (const box of boxes) expect(box).toBeChecked();
+    const all = screen.getByRole("checkbox", { name: "Select all visible" });
+    expect(all).toBeChecked();
+    fireEvent.click(all);
+    for (const box of boxes) expect(box).not.toBeChecked();
+  });
 
   it("rejects the suggestion of the clicked face and stops offering it before the list reloads", async () => {
     api.recordSuggestionDecision.mockResolvedValue({ ...face, topSuggestion: undefined });

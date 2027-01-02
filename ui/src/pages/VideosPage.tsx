@@ -1,3 +1,4 @@
+import { listSelectionScope } from "../components/listSelectionScope";
 import { VideoCreateModal } from "../components/VideoCreateModal";
 import { useEntityTags } from "../hooks/useEntityTags";
 import { useMemo, useState, useCallback, useEffect, useRef, useSyncExternalStore, lazy, Suspense } from "react";
@@ -972,8 +973,7 @@ export function VideosPage({ onNavigate }: Props) {
         showPagingControls={!infinitePageSize}
         onSelectAll={infinitePageSize ? handleSelectAllMatching : selectAll}
         selectAllPending={infinitePageSize ? selectAllMatchingPending : false}
-        onSelectAllMatching={infinitePageSize ? selectAll : undefined}
-        selectAllMatchingLabel="Select shown"
+        {...listSelectionScope(infinitePageSize ? selectAll : undefined)}
         savedFilterUIOptions={savedFilterUIOptions}
         onApplySavedFilterUIOptions={applySavedFilterUIOptions}
         vrListSource={vrListSource}

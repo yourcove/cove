@@ -1,3 +1,4 @@
+import { listSelectionScope } from "../components/listSelectionScope";
 import { useCallback, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { audios, system } from "../api/client";
@@ -196,8 +197,7 @@ export function AudiosPage({ onNavigate }: Props) {
         allowInfinitePageSize
         showPagingControls={!listData.infinitePageSize}
         selectAllPending={listData.infinitePageSize ? selectAllMatchingPending : false}
-        onSelectAllMatching={listData.infinitePageSize ? selectAll : undefined}
-        selectAllMatchingLabel="Select shown"
+        {...listSelectionScope(listData.infinitePageSize ? selectAll : undefined)}
         infiniteScroll={listData.infiniteScroll}
         onNew={canWriteAudio ? () => setShowCreate(true) : undefined}
         criteriaDefinitions={AUDIO_CRITERIA}
@@ -265,6 +265,7 @@ export function AudiosPage({ onNavigate }: Props) {
             selectedIds={selectedIds}
             selecting={selecting}
             onToggle={toggle}
+            onSelectIds={selectIds}
             onNavigate={navigateFromList}
             infinitePageSize={listData.infinitePageSize}
             hasNextPage={listData.infiniteQuery.hasNextPage}

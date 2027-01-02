@@ -1,3 +1,4 @@
+import { listSelectionScope } from "../components/listSelectionScope";
 import { createRouteLinkProps } from "../components/cardNavigation";
 import { MediaDetailListToolbar } from "../components/MediaDetailListToolbar";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -709,13 +710,14 @@ function GalleryVideosPanel({ galleryId, onNavigate }: { galleryId: number; onNa
     queryFn: queryPage,
   });
   const items = data?.items ?? [];
-  const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
-    items,
-    infinitePageSize,
-    infiniteFilterKey,
-    fetchAllIds,
-    resetKeyParts: [objectFilter],
-  });
+  const { selectedIds, toggle, selectIds, selectAll, selectAllPending, selectShown, selectNone } =
+    useDetailListSelection({
+      items,
+      infinitePageSize,
+      infiniteFilterKey,
+      fetchAllIds,
+      resetKeyParts: [objectFilter],
+    });
   const selecting = selectedIds.size > 0;
   const toolbar = (
     <MediaDetailListToolbar
@@ -750,8 +752,7 @@ function GalleryVideosPanel({ galleryId, onNavigate }: { galleryId: number; onNa
       selectedCount={selectedIds.size}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -810,6 +811,7 @@ function GalleryVideosPanel({ galleryId, onNavigate }: { galleryId: number; onNa
         selectedIds={selectedIds}
         selecting={selecting}
         onToggle={toggle}
+        onSelectIds={selectIds}
         onNavigate={onNavigate}
         onVideoQuickView={setQuickViewId}
         infinitePageSize={infinitePageSize}
@@ -879,13 +881,14 @@ function GalleryImagesPanel({
 }) {
   const [quickViewId, setQuickViewId] = useState<number | null>(null);
   const items = galleryImages?.items ?? [];
-  const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
-    items,
-    infinitePageSize,
-    infiniteFilterKey,
-    fetchAllIds,
-    resetKeyParts: [objectFilter],
-  });
+  const { selectedIds, toggle, selectIds, selectAll, selectAllPending, selectShown, selectNone } =
+    useDetailListSelection({
+      items,
+      infinitePageSize,
+      infiniteFilterKey,
+      fetchAllIds,
+      resetKeyParts: [objectFilter],
+    });
   const selecting = selectedIds.size > 0;
   const toolbar = (
     <MediaDetailListToolbar
@@ -903,8 +906,7 @@ function GalleryImagesPanel({
       selectedCount={selectedIds.size}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       criteriaDefinitions={IMAGE_CRITERIA}
       supportsFilterExpressions
@@ -970,6 +972,7 @@ function GalleryImagesPanel({
         selectedIds={selectedIds}
         selecting={selecting}
         onToggle={toggle}
+        onSelectIds={selectIds}
         onNavigate={onNavigate}
         onImageQuickView={setQuickViewId}
         onImagePreview={(image) => onLightbox(image.id)}

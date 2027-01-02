@@ -1,10 +1,13 @@
+import { ListFieldsHeader, ListFieldCells, useListColumns } from "../../components/RelatedListFields";
+import { listFrameClass, listGridRowClass, listTitleClass, listRowStateClass } from "../../components/listRowStyles";
 import { createNestedRouteLinkProps } from "../../components/cardNavigation";
 import { useMemo } from "react";
 import { ExternalLink, Fingerprint, FolderOpen } from "lucide-react";
 import { VirtualizedEntityGrid } from "../../components/VirtualizedEntityLayouts";
 import { SegmentTile, SuggestedNameMarker } from "../../components/EntityCards";
 import type { DisplayMode } from "../../components/ListPage";
-import { CardSelectionToggle, RouteCardLinkOverlay } from "../../components/RouteCardLinkOverlay";
+import { VisibleSelectionCheckbox, ListSelectionCheckbox } from "../../components/ListSelectionCheckbox";
+import { RouteCardLinkOverlay } from "../../components/RouteCardLinkOverlay";
 import {
   toggleOptionsFromEvent,
   type BoundMultiSelectToggleHandler,
@@ -37,6 +40,7 @@ interface Props {
   onNavigate: (route: any) => void;
   onViewRawSegments: (segmentIds: number[], sourceLabel?: string) => void;
   selectedIds: Set<string | number>;
+  onSelectIds?: (ids: (string | number)[]) => void;
   onToggle: MultiSelectToggleHandler<string | number>;
   selecting: boolean;
   infinitePageSize: boolean;
@@ -53,6 +57,7 @@ export function DerivedSpanResults({
   onNavigate,
   onViewRawSegments,
   selectedIds,
+  onSelectIds,
   onToggle,
   selecting,
   infinitePageSize,
@@ -68,6 +73,7 @@ export function DerivedSpanResults({
   );
   const faceNames = useListedFaceNames(unnamedFaceIds, canReadFaces);
   const listDensity = useSegmentListDensity();
+  const layout = useListColumns("spans");
 
   if (displayMode === "grid") {
     return (
@@ -114,14 +120,19 @@ export function DerivedSpanResults({
   }
 
   return (
-    <div className="overflow-hidden rounded-xl border border-border bg-card">
-      <div className="hidden grid-cols-[minmax(0,1.4fr)_140px_minmax(0,1.1fr)_120px_120px] gap-3 border-b border-border bg-surface/70 px-4 py-2 text-[11px] font-medium uppercase tracking-wide text-muted lg:grid">
-        <span>Span</span>
-        <span>Range</span>
-        <span>Video</span>
-        <span>Source</span>
-        <span>Updated</span>
-      </div>
+    <div role="table" style={layout.style} className={listFrameClass + " @container text-sm"}>
+      <ListFieldsHeader
+        type="spans"
+        resize={layout.resize}
+        selection={
+          <VisibleSelectionCheckbox
+            ids={items.map((item) => item.id)}
+            selectedIds={selectedIds}
+            onSelectIds={onSelectIds}
+            onToggle={onToggle}
+          />
+        }
+      />
       <div className="divide-y divide-border">
         {items.map((item) => (
           <DerivedSpanListRow
@@ -176,9 +187,11 @@ function DerivedSpanListRow({
 
   return (
     <div
+      role="row"
+      aria-selected={selected}
       data-result-item
       onClick={selecting ? (event) => onToggle(toggleOptionsFromEvent(event)) : undefined}
-      className={`video-card group relative cursor-pointer px-4 ${density.rowPaddingClassName} transition-colors ${selected ? "bg-accent/10" : "hover:bg-surface/40"}`}
+      className={`video-card group ${listGridRowClass} ${density.rowPaddingClassName} ${listRowStateClass(selected)}`}
     >
       <RouteCardLinkOverlay
         route={{
@@ -199,16 +212,26 @@ function DerivedSpanListRow({
         }
         label={`Open span ${formatShownTitle(title, titleIsSuggestion)}`}
         disabled={selecting}
-        selectionSafeZone
       />
-      <div className="flex items-start gap-3 lg:grid lg:grid-cols-[minmax(0,1.4fr)_140px_minmax(0,1.1fr)_120px_120px] lg:items-center">
-        <div className="relative min-w-0 pl-8">
-          <CardSelectionToggle selected={selected} selecting={selecting} onToggle={onToggle} />
-          <div className="flex items-start gap-3">
+      <div role="cell">
+        <ListSelectionCheckbox
+          label={`Select span ${formatShownTitle(title, titleIsSuggestion)}`}
+          checked={selected}
+          onToggle={onToggle}
+        />
+      </div>
+      <ListFieldCells
+        type="spans"
+        title={
+          <div className="flex min-w-0 items-center gap-3">
             {density.showPreview ? (
               <div
-                className="hidden shrink-0 overflow-hidden rounded-lg bg-surface sm:block"
-                style={{ height: density.previewHeight, width: density.previewWidth }}
+                className="hidden shrink-0 overflow-hidden rounded-md border border-border/70 bg-surface/80 sm:block"
+                style={{
+                  aspectRatio: density.previewWidth / density.previewHeight,
+                  width: density.previewWidth,
+                  maxWidth: "44%",
+                }}
               >
                 <SegmentVideoPreview
                   hostId={item.videoId}
@@ -223,7 +246,7 @@ function DerivedSpanListRow({
             ) : null}
             <div className="min-w-0">
               <div className="flex min-w-0 items-center gap-1.5">
-                <div className="truncate text-sm font-medium text-foreground" title={title}>
+                <div className={listTitleClass} title={title}>
                   {title}
                 </div>
                 {titleIsSuggestion ? <SuggestedNameMarker /> : null}
@@ -239,71 +262,69 @@ function DerivedSpanListRow({
               </div>
             </div>
           </div>
-        </div>
-        <div className="hidden text-xs text-secondary lg:block">
-          {formatSegmentRange(item.span.startSec, item.span.endSec)}
-        </div>
-        <div className="min-w-0 text-xs text-secondary lg:text-sm">
-          <div className="truncate text-foreground" title={item.videoTitle}>
-            {item.videoTitle}
-          </div>
-          <div className="mt-1 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                onViewRawSegments(
-                  item.span.segmentIds,
-                  `${formatShownTitle(title, titleIsSuggestion)} ${formatSegmentRange(item.span.startSec, item.span.endSec)}`,
-                );
-              }}
-              className="relative z-10 inline-flex items-center gap-1 text-accent hover:underline"
-            >
-              View raw segments ({item.span.segmentIds.length})
-            </button>
-            {primaryRawSegmentId != null ? (
-              <a
-                {...createNestedRouteLinkProps<HTMLAnchorElement>({ page: "segment", id: primaryRawSegmentId }, () =>
-                  onNavigate({ page: "segment", id: primaryRawSegmentId }),
-                )}
-                className="relative z-10 inline-flex items-center gap-1 text-accent hover:underline"
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-                Open raw
-              </a>
-            ) : null}
-            {canReadVideos ? (
-              <a
-                {...createNestedRouteLinkProps<HTMLAnchorElement>(
-                  { page: "video", id: item.videoId, seekTo: item.span.startSec },
-                  () => onNavigate({ page: "video", id: item.videoId, seekTo: item.span.startSec }),
-                )}
-                className="relative z-10 mt-1 inline-flex items-center gap-1 text-accent hover:underline"
-              >
-                <FolderOpen className="h-3.5 w-3.5" />
-                Open video
-              </a>
-            ) : null}
-            {faceRoute ? (
-              <a
-                {...createNestedRouteLinkProps<HTMLAnchorElement>(faceRoute, () => onNavigate(faceRoute))}
-                className="relative z-10 inline-flex items-center gap-1 text-accent hover:underline"
-              >
-                <Fingerprint className="h-3.5 w-3.5" />
-                Open face
-              </a>
-            ) : null}
-          </div>
-        </div>
-        <div className="hidden text-xs text-secondary lg:block">{item.span.sourceKey || "Derived"}</div>
-        <div className="hidden text-xs text-secondary lg:block">{formatDate(item.videoUpdatedAt)}</div>
-      </div>
-      <div className="mt-2 flex flex-wrap items-center gap-3 pl-8 text-[11px] text-secondary lg:hidden">
-        <span>{formatSegmentRange(item.span.startSec, item.span.endSec)}</span>
-        <span>{item.span.sourceKey || "Derived"}</span>
-        <span>{formatDate(item.videoUpdatedAt)}</span>
-      </div>
+        }
+        fields={{
+          Range: formatSegmentRange(item.span.startSec, item.span.endSec),
+          Video: (
+            <div className="min-w-0 text-secondary">
+              <div className="truncate text-foreground" title={item.videoTitle}>
+                {item.videoTitle}
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onViewRawSegments(
+                      item.span.segmentIds,
+                      `${formatShownTitle(title, titleIsSuggestion)} ${formatSegmentRange(item.span.startSec, item.span.endSec)}`,
+                    );
+                  }}
+                  className="relative z-10 inline-flex items-center gap-1 text-accent hover:underline"
+                >
+                  View raw segments ({item.span.segmentIds.length})
+                </button>
+                {primaryRawSegmentId != null ? (
+                  <a
+                    {...createNestedRouteLinkProps<HTMLAnchorElement>(
+                      { page: "segment", id: primaryRawSegmentId },
+                      () => onNavigate({ page: "segment", id: primaryRawSegmentId }),
+                    )}
+                    className="relative z-10 inline-flex items-center gap-1 text-accent hover:underline"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Open raw
+                  </a>
+                ) : null}
+                {canReadVideos ? (
+                  <a
+                    {...createNestedRouteLinkProps<HTMLAnchorElement>(
+                      { page: "video", id: item.videoId, seekTo: item.span.startSec },
+                      () => onNavigate({ page: "video", id: item.videoId, seekTo: item.span.startSec }),
+                    )}
+                    className="relative z-10 mt-1 inline-flex items-center gap-1 text-accent hover:underline"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    Open video
+                  </a>
+                ) : null}
+                {faceRoute ? (
+                  <a
+                    {...createNestedRouteLinkProps<HTMLAnchorElement>(faceRoute, () => onNavigate(faceRoute))}
+                    className="relative z-10 inline-flex items-center gap-1 text-accent hover:underline"
+                  >
+                    <Fingerprint className="h-3.5 w-3.5" />
+                    Open face
+                  </a>
+                ) : null}
+              </div>
+            </div>
+          ),
+          Source: item.span.sourceKey || "Derived",
+          Updated: formatDate(item.videoUpdatedAt),
+        }}
+      />
     </div>
   );
 }

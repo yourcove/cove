@@ -1,3 +1,4 @@
+import { DerivedSpanResults } from "../pages/segments/DerivedSpanResults";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -421,6 +422,26 @@ describe("RawSegmentListRow", () => {
     sourceKey: "ext:ai.faces",
   } as RawSegmentItem;
 
+  it("forwards range selection without opening the segment", () => {
+    const onToggle = vi.fn();
+    const onNavigate = vi.fn();
+    render(
+      <RawSegmentListRow
+        item={faceSegment}
+        canReadVideos
+        canReadFaces
+        onNavigate={onNavigate}
+        selected={false}
+        onToggle={onToggle}
+        selecting={false}
+        density={density}
+      />,
+    );
+    fireEvent.click(screen.getByRole("checkbox", { name: /^Select segment / }), { shiftKey: true });
+    expect(onToggle).toHaveBeenCalledExactlyOnceWith({ range: true });
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
   it("offers the face on its own when the video cannot be read", () => {
     const onNavigate = vi.fn();
     render(
@@ -536,4 +557,34 @@ describe("suggested face names", () => {
     expect(screen.getByRole("link", { name: "Open face Suggested Performer (suggested)" })).toBeInTheDocument();
     expect(formatShownTitle(title, titleIsSuggestion)).toBe("Suggested Performer (suggested)");
   });
+});
+
+it("keeps a span's string selection key separate from its raw segment actions", () => {
+  const item = buildSpanItem({ kind: "tag", tagName: "Dancing", segmentIds: [3, 4] });
+  const toggle = vi.fn();
+  const viewRaw = vi.fn();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <DerivedSpanResults
+        displayMode="list"
+        items={[item]}
+        selectedIds={new Set([item.id])}
+        selecting
+        onToggle={toggle}
+        onViewRawSegments={viewRaw}
+        canReadVideos
+        canReadFaces={false}
+        onNavigate={vi.fn()}
+        infinitePageSize={false}
+        loadMore={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  const checkbox = screen.getByRole("checkbox", { name: /^Select span / });
+  expect(checkbox).toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: /View raw segments/ }));
+  expect(viewRaw).toHaveBeenCalledWith([3, 4], expect.any(String));
+  expect(toggle).not.toHaveBeenCalled();
+  fireEvent.click(checkbox, { shiftKey: true });
+  expect(toggle).toHaveBeenCalledExactlyOnceWith(item.id, { range: true });
 });

@@ -1,3 +1,4 @@
+import { listSelectionScope } from "../components/listSelectionScope";
 import { createRouteLinkProps } from "../components/cardNavigation";
 import { FaceReviewPanel } from "../components/FaceReviewPanel";
 import { MediaDetailListToolbar } from "../components/MediaDetailListToolbar";
@@ -1311,9 +1312,7 @@ function PerformerFacesPanel({
           items={sortedFaces}
           displayMode={displayMode}
           zoomLevel={zoomLevel}
-          selectedIds={EMPTY_SELECTION}
           selecting={false}
-          onToggle={noop}
           onNavigate={onNavigate}
           infinitePageSize={false}
         />
@@ -1321,9 +1320,6 @@ function PerformerFacesPanel({
     </div>
   );
 }
-
-const EMPTY_SELECTION = new Set<number>();
-const noop = () => {};
 
 function InfoItem({
   label,
@@ -1445,8 +1441,7 @@ function PerformerVideosPanel({ performerId, onNavigate }: { performerId: number
       selectedCount={selectedIds.size}
       onSelectAll={infinitePageSize ? handleSelectAllMatching : selectAll}
       selectAllPending={infinitePageSize ? selectAllMatchingPending : false}
-      onSelectAllMatching={infinitePageSize ? selectAll : undefined}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(infinitePageSize ? selectAll : undefined)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -1504,6 +1499,7 @@ function PerformerVideosPanel({ performerId, onNavigate }: { performerId: number
         selectedIds={selectedIds}
         selecting={selecting}
         onToggle={toggle}
+        onSelectIds={selectIds}
         onNavigate={onNavigate}
         onVideoQuickView={setQuickViewId}
         infinitePageSize={infinitePageSize}
@@ -1592,8 +1588,7 @@ function PerformerGalleriesPanel({ performerId, onNavigate }: { performerId: num
       selectedCount={selectedIds.size}
       onSelectAll={infinitePageSize ? handleSelectAllMatching : selectAll}
       selectAllPending={infinitePageSize ? selectAllMatchingPending : false}
-      onSelectAllMatching={infinitePageSize ? selectAll : undefined}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(infinitePageSize ? selectAll : undefined)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -1647,6 +1642,7 @@ function PerformerGalleriesPanel({ performerId, onNavigate }: { performerId: num
         selectedIds={selectedIds}
         selecting={selecting}
         onToggle={toggle}
+        onSelectIds={selectIds}
         onNavigate={onNavigate}
         infinitePageSize={infinitePageSize}
         hasNextPage={infiniteQuery.hasNextPage}
@@ -1736,8 +1732,7 @@ function PerformerImagesPanel({ performerId, onNavigate }: { performerId: number
       selectedCount={selectedIds.size}
       onSelectAll={infinitePageSize ? handleSelectAllMatching : selectAll}
       selectAllPending={infinitePageSize ? selectAllMatchingPending : false}
-      onSelectAllMatching={infinitePageSize ? selectAll : undefined}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(infinitePageSize ? selectAll : undefined)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -1795,6 +1790,7 @@ function PerformerImagesPanel({ performerId, onNavigate }: { performerId: number
         selectedIds={selectedIds}
         selecting={selecting}
         onToggle={toggle}
+        onSelectIds={selectIds}
         onNavigate={onNavigate}
         onImageQuickView={setQuickViewId}
         infinitePageSize={infinitePageSize}
@@ -1885,8 +1881,7 @@ function PerformerAudiosPanel({ performerId, onNavigate }: { performerId: number
       selectedCount={selectedIds.size}
       onSelectAll={infinitePageSize ? handleSelectAllMatching : selectAll}
       selectAllPending={infinitePageSize ? selectAllMatchingPending : false}
-      onSelectAllMatching={infinitePageSize ? selectAll : undefined}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(infinitePageSize ? selectAll : undefined)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -1944,6 +1939,7 @@ function PerformerAudiosPanel({ performerId, onNavigate }: { performerId: number
         selectedIds={selectedIds}
         selecting={selecting}
         onToggle={toggle}
+        onSelectIds={selectIds}
         onNavigate={onNavigate}
         infinitePageSize={infinitePageSize}
         hasNextPage={infiniteQuery.hasNextPage}
@@ -2027,8 +2023,7 @@ function PerformerTextsPanel({ performerId, onNavigate }: { performerId: number;
       selectedCount={selectedIds.size}
       onSelectAll={infinitePageSize ? handleSelectAllMatching : selectAll}
       selectAllPending={infinitePageSize ? selectAllMatchingPending : false}
-      onSelectAllMatching={infinitePageSize ? selectAll : undefined}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(infinitePageSize ? selectAll : undefined)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -2085,6 +2080,7 @@ function PerformerTextsPanel({ performerId, onNavigate }: { performerId: number;
         selectedIds={selectedIds}
         selecting={selecting}
         onToggle={toggle}
+        onSelectIds={selectIds}
         onNavigate={onNavigate}
         infinitePageSize={infinitePageSize}
         hasNextPage={infiniteQuery.hasNextPage}
@@ -2161,8 +2157,7 @@ function PerformerGroupsPanel({ performerId, onNavigate }: { performerId: number
       selectedCount={selectedIds.size}
       onSelectAll={infinitePageSize ? handleSelectAllMatching : selectAll}
       selectAllPending={infinitePageSize ? selectAllMatchingPending : false}
-      onSelectAllMatching={infinitePageSize ? selectAll : undefined}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(infinitePageSize ? selectAll : undefined)}
       onSelectNone={selectNone}
       selectionActions={<BulkSelectionActions entityType="groups" selectedIds={selectedIds} onDone={selectNone} />}
       criteriaDefinitions={GROUP_CRITERIA}
@@ -2207,6 +2202,7 @@ function PerformerGroupsPanel({ performerId, onNavigate }: { performerId: number
         selectedIds={selectedIds}
         selecting={selecting}
         onToggle={toggle}
+        onSelectIds={selectIds}
         onNavigate={onNavigate}
         infinitePageSize={infinitePageSize}
         hasNextPage={infiniteQuery.hasNextPage}

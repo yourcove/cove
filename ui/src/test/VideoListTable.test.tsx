@@ -1,7 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { Video, VideoListEntry } from "../api/types";
+import type { EntityEngagement, Video, VideoListEntry } from "../api/types";
 import { ListPageCardSizeContext } from "../components/ListPageCardSizeContext";
 import { getVideoListThumbnailHeightPx, VideoListTable } from "../components/VideoListTable";
 import { DEFAULT_VIDEO_LIST_COLUMN_IDS } from "../components/videoListColumns";
@@ -15,6 +15,19 @@ vi.mock("../hooks/useEntityTags", async (importOriginal) => ({
 vi.mock("../components/Rating", () => ({
   RatingBadge: ({ rating }: { rating?: number }) => <span>{rating}</span>,
 }));
+
+function mockTableWidth(width: number) {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private report: (entries: { contentRect: { width: number } }[]) => void) {}
+      observe() {
+        this.report([{ contentRect: { width } }]);
+      }
+      disconnect() {}
+    },
+  );
+}
 
 function makeVideo(id: number, title: string): Video {
   return {
@@ -151,6 +164,38 @@ describe("VideoListTable", () => {
     expect(onNavigate).toHaveBeenCalledWith({ page: "performer", id: 12 });
   });
 
+  it("wraps wide column sets without losing titles, ratings or selection", () => {
+    mockTableWidth(360);
+    try {
+      render(
+        <VideoListTable
+          entries={[entries[0], { kind: "video", id: 2, video: { ...makeVideo(2, "Second"), organized: true } }]}
+          columnIds={[...DEFAULT_VIDEO_LIST_COLUMN_IDS, "organized", "isVr"]}
+          engagementById={
+            new Map([
+              [1, { rating: 90 } as EntityEngagement],
+              [2, { rating: 0 } as EntityEngagement],
+            ])
+          }
+          onNavigate={vi.fn()}
+          onToggle={vi.fn()}
+        />,
+      );
+      expect(screen.getByRole("table").style.minWidth).toBe("");
+      expect(screen.getByRole("checkbox", { name: "Select First" })).toBeInTheDocument();
+      expect(screen.getByText("First")).toBeInTheDocument();
+      expect(screen.getByText("90")).toBeInTheDocument();
+      expect(screen.queryByText("VR")).toBeNull();
+      const second = within(screen.getByText("Second").closest("tr")!);
+      expect(second.getByText("Organized")).toBeInTheDocument();
+      expect(second.queryByText("Rating")).toBeNull();
+      expect(screen.getAllByText("Organized")).toHaveLength(1);
+      expect(screen.getByRole("columnheader", { name: "Video" })).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("sizes fixed columns and leaves fluid columns to share the rest", () => {
     render(
       <VideoListTable
@@ -163,9 +208,9 @@ describe("VideoListTable", () => {
       />,
     );
     const table = screen.getByRole("table", { name: "Videos" });
-    expect(table).toHaveStyle({ tableLayout: "fixed", minWidth: "464px" });
+    expect(table).toHaveStyle({ tableLayout: "fixed", minWidth: "376px" });
     const [selection, title, filename, date] = screen.getAllByRole("columnheader");
-    expect(selection).toHaveStyle({ width: "40px" });
+    expect(selection).toHaveStyle({ width: "48px" });
     expect(title.style.width).toBe("");
     expect(filename.style.width).toBe("");
     expect(date).toHaveStyle({ width: "104px" });
@@ -324,6 +369,12 @@ describe("VideoListTable column resizing", () => {
     return onColumnWidthsChange;
   }
 
+  it.each([{}, { title: 400 }])("draws dividers only between configured columns with widths %j", (widths) => {
+    renderResizable(vi.fn(), widths);
+    expect(handleFor("title")).toHaveClass("after:w-px");
+    expect(handleFor("date")).not.toHaveClass("after:w-px");
+  });
+
   it("does not render handles without a change handler", () => {
     render(
       <VideoListTable
@@ -355,6 +406,22 @@ describe("VideoListTable column resizing", () => {
     fireEvent.pointerUp(handle, { pointerId: 1, clientX: 580 });
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenCalledWith({ date: 184 });
+  });
+
+  it("limits both keyboard and drag resizing to the room left for other columns", () => {
+    mockTableWidth(220);
+    try {
+      const onChange = renderResizable();
+      const handle = handleFor("date");
+      fireEvent.keyDown(handle, { key: "ArrowRight" });
+      expect(onChange).toHaveBeenLastCalledWith({ date: 108 });
+      fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 100 });
+      fireEvent.pointerMove(handle, { pointerId: 1, clientX: 300, buttons: 1 });
+      fireEvent.pointerUp(handle, { pointerId: 1, clientX: 300 });
+      expect(onChange).toHaveBeenLastCalledWith({ date: 108 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("clamps to the minimum width and keeps other user widths", () => {

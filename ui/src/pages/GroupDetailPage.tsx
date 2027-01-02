@@ -1,3 +1,15 @@
+import { resultListProps } from "../keyboard/resultNavigation";
+import { listSelectionScope } from "../components/listSelectionScope";
+import { VisibleSelectionCheckbox, ListSelectionCheckbox } from "../components/ListSelectionCheckbox";
+import {
+  listFrameClass,
+  selectableListHeaderClass,
+  listGridRowClass,
+  listRowPadding,
+  listRowStateClass,
+  listTitleClass,
+} from "../components/listRowStyles";
+import { toggleOptionsFromEvent, type BoundMultiSelectToggleHandler } from "../hooks/useMultiSelect";
 import { activitySorts } from "../components/listSortOptions";
 import { splitComposition } from "../utils/savedFilterComposition";
 import { createRouteLinkProps } from "../components/cardNavigation";
@@ -949,13 +961,14 @@ function GroupItemsPanel({
     getCompilationItemOrderRef.current = getCompilationItemOrder;
   }, [getCompilationItemOrder, getCompilationItemOrderRef]);
   const totalItemCount = mixedData?.totalCount ?? 0;
-  const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
-    items: displayedMixedItems,
-    infinitePageSize,
-    infiniteFilterKey,
-    fetchAllIds,
-    resetKeyParts: [itemObjectFilter, group.id, viewMode === "feed"],
-  });
+  const { selectedIds, toggle, selectIds, selectAll, selectAllPending, selectShown, selectNone } =
+    useDetailListSelection({
+      items: displayedMixedItems,
+      infinitePageSize,
+      infiniteFilterKey,
+      fetchAllIds,
+      resetKeyParts: [itemObjectFilter, group.id, viewMode === "feed"],
+    });
   const selectedCount = selectedIds.size;
   const hydratedItems = useGroupItemEntities(viewMode === "feed" ? [] : displayedMixedItems);
   // Item cards mount as each item loads; ask for every Save for Later state at once. List rows
@@ -1181,8 +1194,7 @@ function GroupItemsPanel({
       selectedCount={selectedCount}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       displayMode={viewMode}
       onDisplayModeChange={(mode) => {
@@ -1298,51 +1310,71 @@ function GroupItemsPanel({
     );
   if (viewMode === "list") {
     return (
-      <div>
+      <div {...resultListProps}>
         {selectionDialogs}
         {toolbar}
-        {infinitePageSize ? (
-          <VirtualizedInfiniteList
-            items={displayedMixedItems}
-            getItemKey={(item) => item.id}
-            estimateSize={76}
-            hasNextPage={Boolean(infiniteQuery.hasNextPage)}
-            isFetchingNextPage={Boolean(infiniteQuery.isFetchingNextPage)}
-            loadMore={loadMore}
-            className="space-y-2"
-            renderItem={({ item, measureRef }) => (
-              <div ref={measureRef}>
+        <div className={listFrameClass}>
+          <div className={selectableListHeaderClass}>
+            <VisibleSelectionCheckbox
+              ids={displayedMixedItems.map((item) => item.id)}
+              selectedIds={selectedIds}
+              onSelectIds={selectIds}
+            />
+            <span className="lg:hidden">Select all visible</span>
+            <div className={"max-lg:hidden " + mixedColumns + " flex-1 gap-3"}>
+              <span>Item</span>
+              <span>Order</span>
+              <span>Details</span>
+              <span>Actions</span>
+            </div>
+          </div>
+          {infinitePageSize ? (
+            <VirtualizedInfiniteList
+              items={displayedMixedItems}
+              getItemKey={(item) => item.id}
+              estimateSize={56}
+              hasNextPage={Boolean(infiniteQuery.hasNextPage)}
+              isFetchingNextPage={Boolean(infiniteQuery.isFetchingNextPage)}
+              loadMore={loadMore}
+
+              renderItem={({ item, measureRef }) => (
+                <div ref={measureRef}>
+                  <GroupItemRow
+                    item={item}
+                    hydrated={hydratedItems.get(item.id)}
+                    onNavigate={onNavigate}
+                    selected={selectedIds.has(item.id)}
+                    onToggleSelect={(options) => toggle(item.id, options)}
+                    selecting={selectedCount > 0}
+                    zoomLevel={zoomLevel}
+                  />
+                </div>
+              )}
+            />
+          ) : (
+            <SortableList
+              items={displayedMixedItems}
+              getKey={mixedItemKey}
+              onReorder={(nextItems) => reorderMixedMutation.mutate(nextItems)}
+              disabled={!canReorderMixedItems || reorderMixedMutation.isPending || reorderItemMutation.isPending}
+
+              renderItem={(item, { dragHandleProps, isDragging, isOver }) => (
                 <GroupItemRow
                   item={item}
                   hydrated={hydratedItems.get(item.id)}
                   onNavigate={onNavigate}
                   selected={selectedIds.has(item.id)}
-                  onToggleSelect={() => toggle(item.id)}
+                  onToggleSelect={(options) => toggle(item.id, options)}
+                  selecting={selectedCount > 0}
+                  zoomLevel={zoomLevel}
+                  dragHandleProps={canReorderMixedItems ? dragHandleProps : undefined}
+                  isDragging={isDragging}
+                  isOver={isOver}
                 />
-              </div>
-            )}
-          />
-        ) : (
-          <SortableList
-            items={displayedMixedItems}
-            getKey={mixedItemKey}
-            onReorder={(nextItems) => reorderMixedMutation.mutate(nextItems)}
-            disabled={!canReorderMixedItems || reorderMixedMutation.isPending || reorderItemMutation.isPending}
-            className="space-y-2"
-            renderItem={(item, { dragHandleProps, isDragging, isOver }) => (
-              <GroupItemRow
-                item={item}
-                hydrated={hydratedItems.get(item.id)}
-                onNavigate={onNavigate}
-                selected={selectedIds.has(item.id)}
-                onToggleSelect={() => toggle(item.id)}
-                dragHandleProps={canReorderMixedItems ? dragHandleProps : undefined}
-                isDragging={isDragging}
-                isOver={isOver}
-              />
-            )}
-          />
-        )}
+              )}
+            />
+          )}
+        </div>
         <DetailListPagination
           filter={mixedFilter}
           onFilterChange={setMixedFilter}
@@ -2747,12 +2779,15 @@ function GroupItemCardShell({ children }: { children: React.ReactNode }) {
   return <div className="group relative h-full">{children}</div>;
 }
 
+const mixedColumns = "lg:grid lg:grid-cols-[minmax(0,2fr)_5rem_minmax(0,1fr)_14rem]";
 function GroupItemRow({
   item,
   hydrated,
   onNavigate,
   selected,
   onToggleSelect,
+  selecting,
+  zoomLevel,
   dragHandleProps,
   isDragging,
   isOver,
@@ -2761,7 +2796,9 @@ function GroupItemRow({
   hydrated?: HydratedGroupItemState;
   onNavigate: (r: any) => void;
   selected: boolean;
-  onToggleSelect: () => void;
+  onToggleSelect: BoundMultiSelectToggleHandler<string>;
+  selecting: boolean;
+  zoomLevel: number;
   dragHandleProps?: any;
   isDragging?: boolean;
   isOver?: boolean;
@@ -2774,52 +2811,63 @@ function GroupItemRow({
       : undefined;
   return (
     <div
-      className={`flex items-center gap-3 rounded-xl border bg-card/80 px-4 py-3 transition-colors ${selected ? "border-accent ring-1 ring-accent" : isDragging ? "border-accent opacity-40" : isOver ? "border-accent bg-accent/5" : "border-border"}`}
+      data-result-item
+      className={`${listGridRowClass} ${listRowPadding(zoomLevel)} border-b border-border ${listRowStateClass(selected)} ${isDragging ? "opacity-40" : isOver ? "ring-1 ring-inset ring-accent" : ""}`}
     >
-      {dragHandleProps ? (
-        <span
-          {...dragHandleProps}
-          className="inline-flex shrink-0 cursor-grab items-center text-muted active:cursor-grabbing"
-        >
-          <GripVertical className="h-4 w-4" />
-        </span>
-      ) : null}
-      <button
-        type="button"
-        onClick={onToggleSelect}
-        className={`h-5 w-5 rounded border ${selected ? "border-accent bg-accent" : "border-border"}`}
-        aria-label={selected ? "Deselect item" : "Select item"}
-      />
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-surface text-muted">
-        <GroupItemKindIcon kind={host.kind} />
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-medium text-foreground" title={host.title}>
-          {host.title}
+      <ListSelectionCheckbox label={`Select group item ${host.title}`} checked={selected} onToggle={onToggleSelect} />
+      <div className={mixedColumns + " flex min-w-0 flex-1 flex-wrap items-center gap-3"}>
+        <div className="flex min-w-0 items-center gap-3">
+          {dragHandleProps ? (
+            <span
+              {...dragHandleProps}
+              className="inline-flex shrink-0 cursor-grab items-center text-muted active:cursor-grabbing"
+            >
+              <GripVertical className="h-4 w-4" />
+            </span>
+          ) : null}
+
+          <button
+            type="button"
+            data-result-open={selecting || host.route ? true : undefined}
+            disabled={!selecting && !host.route}
+            onClick={(event) =>
+              selecting ? onToggleSelect(toggleOptionsFromEvent(event)) : host.route && onNavigate(host.route)
+            }
+            className="flex min-w-0 flex-1 basis-44 items-center gap-3 text-left"
+          >
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-surface text-muted">
+              <GroupItemKindIcon kind={host.kind} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className={listTitleClass} title={host.title}>
+                {host.title}
+              </div>
+            </div>
+          </button>
         </div>
-        <div className="mt-1 flex flex-wrap gap-2 text-xs text-secondary">
-          <span>#{item.orderIndex + 1}</span>
-          <span>{host.subtitle}</span>
+        <span className="text-xs lg:text-sm text-secondary">#{item.orderIndex + 1}</span>
+        <span className="truncate text-xs lg:text-sm text-secondary">{host.subtitle}</span>
+        <div className="flex flex-wrap gap-2">
+          {host.route ? (
+            <a
+              {...createRouteLinkProps<HTMLAnchorElement>(host.route, () => onNavigate(host.route))}
+              className="inline-flex items-center gap-1.5 rounded border border-border px-2 py-1.5 text-sm text-foreground transition hover:border-accent"
+            >
+              <ExternalLink className="h-4 w-4" />
+              Open
+            </a>
+          ) : null}
+          {segmentVideoRoute ? (
+            <a
+              {...createRouteLinkProps<HTMLAnchorElement>(segmentVideoRoute, () => onNavigate(segmentVideoRoute))}
+              className="inline-flex items-center gap-1.5 rounded border border-border px-2 py-1.5 text-sm text-foreground transition hover:border-accent"
+            >
+              <Film className="h-4 w-4" />
+              Open video
+            </a>
+          ) : null}
         </div>
       </div>
-      {host.route ? (
-        <a
-          {...createRouteLinkProps<HTMLAnchorElement>(host.route, () => onNavigate(host.route))}
-          className="inline-flex items-center gap-1.5 rounded border border-border px-2 py-1.5 text-sm text-foreground transition hover:border-accent"
-        >
-          <ExternalLink className="h-4 w-4" />
-          Open
-        </a>
-      ) : null}
-      {segmentVideoRoute ? (
-        <a
-          {...createRouteLinkProps<HTMLAnchorElement>(segmentVideoRoute, () => onNavigate(segmentVideoRoute))}
-          className="inline-flex items-center gap-1.5 rounded border border-border px-2 py-1.5 text-sm text-foreground transition hover:border-accent"
-        >
-          <Film className="h-4 w-4" />
-          Open video
-        </a>
-      ) : null}
     </div>
   );
 }
@@ -3094,13 +3142,14 @@ function GroupVideosPanel({
     },
   });
   const items = groupVideos?.items ?? [];
-  const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
-    items,
-    infinitePageSize,
-    infiniteFilterKey,
-    fetchAllIds,
-    resetKeyParts: [objectFilter],
-  });
+  const { selectedIds, toggle, selectIds, selectAll, selectAllPending, selectShown, selectNone } =
+    useDetailListSelection({
+      items,
+      infinitePageSize,
+      infiniteFilterKey,
+      fetchAllIds,
+      resetKeyParts: [objectFilter],
+    });
   const selecting = selectedIds.size > 0;
   const toolbar = (
     <DetailListToolbar
@@ -3139,8 +3188,7 @@ function GroupVideosPanel({
       selectedCount={selectedIds.size}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -3311,6 +3359,7 @@ function GroupVideosPanel({
         selectedIds={selectedIds}
         selecting={selecting}
         onToggle={toggle}
+        onSelectIds={selectIds}
         onNavigate={onNavigate}
         onVideoQuickView={setQuickViewId}
         infinitePageSize={infinitePageSize}

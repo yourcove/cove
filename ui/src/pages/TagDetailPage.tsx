@@ -1,3 +1,4 @@
+import { listSelectionScope } from "../components/listSelectionScope";
 import { segmentRequestForCriteria } from "./segments/useRawSegmentsQuery";
 import { MediaDetailListToolbar } from "../components/MediaDetailListToolbar";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -726,13 +727,14 @@ function TagVideosPanel({
     queryFn: queryPage,
   });
   const items = data?.items ?? [];
-  const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
-    items,
-    infinitePageSize,
-    infiniteFilterKey,
-    fetchAllIds,
-    resetKeyParts: [objectFilter],
-  });
+  const { selectedIds, toggle, selectIds, selectAll, selectAllPending, selectShown, selectNone } =
+    useDetailListSelection({
+      items,
+      infinitePageSize,
+      infiniteFilterKey,
+      fetchAllIds,
+      resetKeyParts: [objectFilter],
+    });
   const selecting = selectedIds.size > 0;
   const toolbar = (
     <MediaDetailListToolbar
@@ -771,8 +773,7 @@ function TagVideosPanel({
       selectedCount={selectedIds.size}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -821,6 +822,7 @@ function TagVideosPanel({
           selectedIds={selectedIds}
           selecting={selecting}
           onToggle={toggle}
+          onSelectIds={selectIds}
           onNavigate={onNavigate}
           onVideoQuickView={setQuickViewId}
           infinitePageSize={infinitePageSize}
@@ -891,13 +893,14 @@ function TagPerformersPanel({
         : performers.find(nextFilter, { tagIds: String(tagId) }),
   });
   const items = data?.items ?? [];
-  const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
-    items,
-    infinitePageSize,
-    infiniteFilterKey,
-    fetchAllIds,
-    resetKeyParts: [objectFilter],
-  });
+  const { selectedIds, toggle, selectIds, selectAll, selectAllPending, selectShown, selectNone } =
+    useDetailListSelection({
+      items,
+      infinitePageSize,
+      infiniteFilterKey,
+      fetchAllIds,
+      resetKeyParts: [objectFilter],
+    });
   const selecting = selectedIds.size > 0;
   const toolbar = (
     <DetailListToolbar
@@ -911,8 +914,7 @@ function TagPerformersPanel({
       selectedCount={selectedIds.size}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -957,6 +959,7 @@ function TagPerformersPanel({
           selectedIds={selectedIds}
           selecting={selecting}
           onToggle={toggle}
+          onSelectIds={selectIds}
           onNavigate={onNavigate}
           infinitePageSize={infinitePageSize}
           hasNextPage={infiniteQuery.hasNextPage}
@@ -1027,13 +1030,14 @@ function TagImagesPanel({
     queryFn: queryPage,
   });
   const items = data?.items ?? [];
-  const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
-    items,
-    infinitePageSize,
-    infiniteFilterKey,
-    fetchAllIds,
-    resetKeyParts: [objectFilter],
-  });
+  const { selectedIds, toggle, selectIds, selectAll, selectAllPending, selectShown, selectNone } =
+    useDetailListSelection({
+      items,
+      infinitePageSize,
+      infiniteFilterKey,
+      fetchAllIds,
+      resetKeyParts: [objectFilter],
+    });
   const selecting = selectedIds.size > 0;
   const toolbar = (
     <MediaDetailListToolbar
@@ -1050,8 +1054,7 @@ function TagImagesPanel({
       selectedCount={selectedIds.size}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -1100,6 +1103,7 @@ function TagImagesPanel({
           selectedIds={selectedIds}
           selecting={selecting}
           onToggle={toggle}
+          onSelectIds={selectIds}
           onNavigate={onNavigate}
           onImageQuickView={setQuickViewId}
           infinitePageSize={infinitePageSize}
@@ -1170,13 +1174,14 @@ function TagGalleriesPanel({
         : galleries.find(nextFilter, { tagIds: String(tagId) }),
   });
   const items = data?.items ?? [];
-  const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
-    items,
-    infinitePageSize,
-    infiniteFilterKey,
-    fetchAllIds,
-    resetKeyParts: [objectFilter],
-  });
+  const { selectedIds, toggle, selectIds, selectAll, selectAllPending, selectShown, selectNone } =
+    useDetailListSelection({
+      items,
+      infinitePageSize,
+      infiniteFilterKey,
+      fetchAllIds,
+      resetKeyParts: [objectFilter],
+    });
   const selecting = selectedIds.size > 0;
   const toolbar = (
     <MediaDetailListToolbar
@@ -1193,8 +1198,7 @@ function TagGalleriesPanel({
       selectedCount={selectedIds.size}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -1239,6 +1243,7 @@ function TagGalleriesPanel({
           selectedIds={selectedIds}
           selecting={selecting}
           onToggle={toggle}
+          onSelectIds={selectIds}
           onNavigate={onNavigate}
           infinitePageSize={infinitePageSize}
           hasNextPage={infiniteQuery.hasNextPage}
@@ -1305,13 +1310,14 @@ function TagAudiosPanel({
     queryFn: queryPage,
   });
   const items = data?.items ?? [];
-  const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
-    items,
-    infinitePageSize,
-    infiniteFilterKey,
-    fetchAllIds,
-    resetKeyParts: [objectFilter],
-  });
+  const { selectedIds, toggle, selectIds, selectAll, selectAllPending, selectShown, selectNone } =
+    useDetailListSelection({
+      items,
+      infinitePageSize,
+      infiniteFilterKey,
+      fetchAllIds,
+      resetKeyParts: [objectFilter],
+    });
   const selecting = selectedIds.size > 0;
   const toolbar = (
     <MediaDetailListToolbar
@@ -1328,8 +1334,7 @@ function TagAudiosPanel({
       selectedCount={selectedIds.size}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -1378,6 +1383,7 @@ function TagAudiosPanel({
           selectedIds={selectedIds}
           selecting={selecting}
           onToggle={toggle}
+          onSelectIds={selectIds}
           onNavigate={onNavigate}
           infinitePageSize={infinitePageSize}
           hasNextPage={infiniteQuery.hasNextPage}
@@ -1442,13 +1448,14 @@ function TagTextsPanel({
     queryFn: queryPage,
   });
   const items = data?.items ?? [];
-  const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
-    items,
-    infinitePageSize,
-    infiniteFilterKey,
-    fetchAllIds,
-    resetKeyParts: [objectFilter],
-  });
+  const { selectedIds, toggle, selectIds, selectAll, selectAllPending, selectShown, selectNone } =
+    useDetailListSelection({
+      items,
+      infinitePageSize,
+      infiniteFilterKey,
+      fetchAllIds,
+      resetKeyParts: [objectFilter],
+    });
   const selecting = selectedIds.size > 0;
   const toolbar = (
     <MediaDetailListToolbar
@@ -1465,8 +1472,7 @@ function TagTextsPanel({
       selectedCount={selectedIds.size}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -1514,6 +1520,7 @@ function TagTextsPanel({
           selectedIds={selectedIds}
           selecting={selecting}
           onToggle={toggle}
+          onSelectIds={selectIds}
           onNavigate={onNavigate}
           infinitePageSize={infinitePageSize}
           hasNextPage={infiniteQuery.hasNextPage}
@@ -1652,13 +1659,14 @@ function TagSegmentsPanel({
     },
   });
   const items = data?.items ?? [];
-  const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
-    items,
-    infinitePageSize,
-    infiniteFilterKey,
-    fetchAllIds,
-    resetKeyParts: [objectFilter],
-  });
+  const { selectedIds, toggle, selectIds, selectAll, selectAllPending, selectShown, selectNone } =
+    useDetailListSelection({
+      items,
+      infinitePageSize,
+      infiniteFilterKey,
+      fetchAllIds,
+      resetKeyParts: [objectFilter],
+    });
   const selecting = selectedIds.size > 0;
   const removeTagMut = useMutation({
     mutationFn: () => segmentLibrary.removeTag({ tagId, ids: [...selectedIds] }),
@@ -1679,8 +1687,7 @@ function TagSegmentsPanel({
       selectedCount={selectedIds.size}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       selectionActions={
         canEditSegments ? (
@@ -1727,6 +1734,7 @@ function TagSegmentsPanel({
           selectedIds={selectedIds}
           selecting={selecting}
           onToggle={toggle}
+          onSelectIds={selectIds}
           onNavigate={onNavigate}
           infinitePageSize={infinitePageSize}
           hasNextPage={infiniteQuery.hasNextPage}
@@ -1790,13 +1798,14 @@ function TagStudiosPanel({
         : studios.find(nextFilter, { tagIds: String(tagId) }),
   });
   const items = data?.items ?? [];
-  const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
-    items,
-    infinitePageSize,
-    infiniteFilterKey,
-    fetchAllIds,
-    resetKeyParts: [objectFilter],
-  });
+  const { selectedIds, toggle, selectIds, selectAll, selectAllPending, selectShown, selectNone } =
+    useDetailListSelection({
+      items,
+      infinitePageSize,
+      infiniteFilterKey,
+      fetchAllIds,
+      resetKeyParts: [objectFilter],
+    });
   const selecting = selectedIds.size > 0;
   const toolbar = (
     <DetailListToolbar
@@ -1810,8 +1819,7 @@ function TagStudiosPanel({
       selectedCount={selectedIds.size}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -1855,6 +1863,7 @@ function TagStudiosPanel({
           selectedIds={selectedIds}
           selecting={selecting}
           onToggle={toggle}
+          onSelectIds={selectIds}
           onNavigate={onNavigate}
           infinitePageSize={infinitePageSize}
           hasNextPage={infiniteQuery.hasNextPage}
@@ -1918,13 +1927,14 @@ function TagGroupsPanel({
         : groups.find(nextFilter, { tagIds: String(tagId) }),
   });
   const items = data?.items ?? [];
-  const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
-    items,
-    infinitePageSize,
-    infiniteFilterKey,
-    fetchAllIds,
-    resetKeyParts: [objectFilter],
-  });
+  const { selectedIds, toggle, selectIds, selectAll, selectAllPending, selectShown, selectNone } =
+    useDetailListSelection({
+      items,
+      infinitePageSize,
+      infiniteFilterKey,
+      fetchAllIds,
+      resetKeyParts: [objectFilter],
+    });
   const selecting = selectedIds.size > 0;
   const toolbar = (
     <DetailListToolbar
@@ -1938,8 +1948,7 @@ function TagGroupsPanel({
       selectedCount={selectedIds.size}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -1982,6 +1991,7 @@ function TagGroupsPanel({
           selectedIds={selectedIds}
           selecting={selecting}
           onToggle={toggle}
+          onSelectIds={selectIds}
           onNavigate={onNavigate}
           infinitePageSize={infinitePageSize}
           hasNextPage={infiniteQuery.hasNextPage}

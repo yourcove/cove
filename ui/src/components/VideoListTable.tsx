@@ -1,5 +1,8 @@
+import { getListThumbnailHeightPx, listHeaderClass, listRowPadding, listRowStateClass } from "./listRowStyles";
+import { ListSelectionCheckbox } from "./ListSelectionCheckbox";
 import { resultListProps } from "../keyboard/resultNavigation";
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -17,7 +20,8 @@ import {
   clampVideoListColumnWidth,
   DEFAULT_VIDEO_LIST_COLUMN_IDS,
   getVideoListTitle,
-  VIDEO_LIST_CELL_PADDING_PX,
+  hasVideoListColumnWidths,
+  VIDEO_LIST_THUMBNAIL_PADDING_PX,
   VIDEO_LIST_MIN_COLUMN_WIDTH_PX,
   VIDEO_LIST_MAX_COLUMN_WIDTH_PX,
   VIDEO_LIST_COLUMN_BY_ID,
@@ -28,9 +32,6 @@ import {
   type VideoListColumnId,
   type VideoListColumnWidths,
 } from "./videoListColumns";
-
-const MIN_THUMBNAIL_HEIGHT_PX = 40;
-const MAX_THUMBNAIL_HEIGHT_PX = 120;
 
 export interface VideoListTableProps {
   entries: VideoListEntry[];
@@ -56,11 +57,7 @@ export function resolveVideoListColumnDefinitions(columnIds: readonly VideoListC
   return DEFAULT_VIDEO_LIST_COLUMN_IDS.map((id) => VIDEO_LIST_COLUMN_BY_ID.get(id)!);
 }
 
-export function getVideoListThumbnailHeightPx(zoomLevel: number | undefined) {
-  const level = typeof zoomLevel === "number" && Number.isFinite(zoomLevel) ? zoomLevel : 1;
-  return Math.min(MAX_THUMBNAIL_HEIGHT_PX, Math.max(MIN_THUMBNAIL_HEIGHT_PX, Math.round(48 + level * 24)));
-}
-
+export { getListThumbnailHeightPx as getVideoListThumbnailHeightPx };
 /** Pixel width for a column, or `undefined` for a fluid column that shares the remaining table width. */
 export function getVideoListColumnWidthPx(
   column: VideoListColumnDefinition,
@@ -69,13 +66,13 @@ export function getVideoListColumnWidthPx(
 ) {
   const userWidth = columnWidths[column.id];
   if (userWidth != null) return userWidth;
-  if (column.id === "thumbnail") return Math.round((thumbnailHeightPx * 16) / 9) + VIDEO_LIST_CELL_PADDING_PX;
+  if (column.id === "thumbnail") return Math.round((thumbnailHeightPx * 16) / 9) + VIDEO_LIST_THUMBNAIL_PADDING_PX;
   return column.widthPx;
 }
 
 /**
  * The table uses `table-layout: fixed` so fluid columns split the leftover width evenly. This minimum keeps every
- * fluid column readable; below it the wrapper scrolls horizontally instead of crushing the columns.
+ * fluid column readable; below it the selected fields wrap within a single cell.
  */
 export function getVideoListTableMinWidthPx(
   columns: readonly VideoListColumnDefinition[],
@@ -119,7 +116,8 @@ export function VideoListTable({
 }: VideoListTableProps) {
   const columns = useMemo(() => resolveVideoListColumnDefinitions(columnIds), [columnIds]);
   const zoomLevel = useListPageCardSizeContext()?.zoomLevel;
-  const thumbnailHeightPx = getVideoListThumbnailHeightPx(zoomLevel);
+  const thumbnailHeightPx = getListThumbnailHeightPx(zoomLevel);
+  const rowPadding = listRowPadding(zoomLevel ?? 1);
   const { lookup: tagLookup } = useTagLookup();
   const cellContext = useMemo<VideoListCellContext>(
     () => ({ onNavigate, thumbnailHeightPx, tagsOf: (video) => resolveEntityTags(video, tagLookup) }),
@@ -130,7 +128,6 @@ export function VideoListTable({
   const selectedVisibleCount = selectedIds ? videoIds.filter((id) => selectedIds.has(id)).length : 0;
   const allVisibleSelected = videoIds.length > 0 && selectedVisibleCount === videoIds.length;
   const someVisibleSelected = selectedVisibleCount > 0 && !allVisibleSelected;
-  const selectAllRef = useRef<HTMLInputElement>(null);
   // Widths follow the pointer during a drag and are committed to the parent once on release.
   const [draftWidths, setDraftWidths] = useState<VideoListColumnWidths | null>(null);
   const dragRef = useRef<ResizeDrag | null>(null);
@@ -140,9 +137,13 @@ export function VideoListTable({
   // Unmounting mid-drag (switching display mode, navigating away) must not leave window listeners behind.
   useEffect(() => () => dragCleanupRef.current?.(), []);
 
-  useEffect(() => {
-    if (selectAllRef.current) selectAllRef.current.indeterminate = someVisibleSelected;
-  }, [someVisibleSelected]);
+  const [availableWidth, setAvailableWidth] = useState(0);
+  const measureTable = useCallback((container: HTMLDivElement | null) => {
+    if (!container || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => setAvailableWidth(entry.contentRect.width));
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
 
   if (entries.length === 0) return null;
 
@@ -150,12 +151,26 @@ export function VideoListTable({
   const hasFluidColumn = columns.some(
     (column) => getVideoListColumnWidthPx(column, thumbnailHeightPx, effectiveWidths) == null,
   );
-  // With every column fixed, a trailing filler absorbs the leftover width so user widths stay exact.
-  const showFiller = !hasFluidColumn;
-  const columnCount = columns.length + (showSelection ? 1 : 0) + (showFiller ? 1 : 0);
+  const minWidth = getVideoListTableMinWidthPx(columns, thumbnailHeightPx, showSelection, effectiveWidths);
+  // Keep the handle mounted until a drag has finished.
+  const wrapped = availableWidth > 0 && availableWidth < minWidth && !draftWidths;
+  // A filler keeps explicitly sized columns from expanding to fill the table.
+  const showFiller = !wrapped && !hasFluidColumn;
+  const thumbnail = wrapped ? columns.find((column) => column.id === "thumbnail") : undefined;
+  const title = wrapped ? columns.find((column) => column.id === "title") : undefined;
+  const metadata = wrapped ? columns.filter((column) => column !== thumbnail && column !== title) : [];
+  const columnCount = (wrapped ? 1 : columns.length) + (showSelection ? 1 : 0) + (showFiller ? 1 : 0);
   const tableStyle: CSSProperties = {
     tableLayout: "fixed",
-    minWidth: getVideoListTableMinWidthPx(columns, thumbnailHeightPx, showSelection, effectiveWidths),
+    minWidth: wrapped ? undefined : minWidth,
+  };
+
+  // A resize must leave enough room for the other columns and their handles.
+  const maxWidthFor = (column: VideoListColumnDefinition) => {
+    if (!availableWidth) return VIDEO_LIST_MAX_COLUMN_WIDTH_PX;
+    const reserved =
+      getVideoListColumnWidthPx(column, thumbnailHeightPx, effectiveWidths) ?? VIDEO_LIST_FLUID_COLUMN_MIN_WIDTH_PX;
+    return clampVideoListColumnWidth(Math.floor(availableWidth) - minWidth + reserved);
   };
 
   // Pointer capture keeps the drag alive when the pointer leaves the window; the window listeners are the
@@ -170,7 +185,9 @@ export function VideoListTable({
     );
     const drag: ResizeDrag = { columnId: column.id, pointerId: event.pointerId, startX: event.clientX, startWidth };
     const baseWidths = columnWidths ?? {};
-    const widthAt = (clientX: number) => clampVideoListColumnWidth(startWidth + (clientX - drag.startX));
+    const maxWidth = maxWidthFor(column);
+    const widthAt = (clientX: number) =>
+      Math.min(maxWidth, clampVideoListColumnWidth(startWidth + (clientX - drag.startX)));
     let moved = false;
     const finish = (clientX: number | null) => {
       window.removeEventListener("pointermove", onMove);
@@ -222,71 +239,88 @@ export function VideoListTable({
 
   return (
     <div className="w-full px-1">
-      <div className="overflow-x-auto rounded-lg border border-border bg-card/40">
+      <div ref={measureTable} className="overflow-hidden rounded-xl border border-border bg-card">
         <table className="w-full border-collapse text-sm" style={tableStyle} aria-label="Videos">
-          <thead className="bg-card text-[11px] uppercase tracking-wide text-muted">
+          <thead className={listHeaderClass}>
             <tr className="border-b border-border">
               {showSelection && (
-                <th scope="col" className="px-3 py-2" style={{ width: VIDEO_LIST_SELECTION_COLUMN_WIDTH_PX }}>
+                <th scope="col" className="py-1" style={{ width: VIDEO_LIST_SELECTION_COLUMN_WIDTH_PX }}>
                   {onSelectVisible && (
-                    <input
-                      ref={selectAllRef}
-                      type="checkbox"
+                    <ListSelectionCheckbox
+                      header
+                      label="Select all visible"
                       checked={allVisibleSelected}
-                      onChange={() => onSelectVisible(videoIds, !allVisibleSelected)}
-                      className="h-3.5 w-3.5 cursor-pointer rounded border-border accent-accent"
-                      aria-label="Select all visible"
+                      indeterminate={someVisibleSelected}
+                      onToggle={() => onSelectVisible(videoIds, !allVisibleSelected)}
                     />
                   )}
                 </th>
               )}
-              {columns.map((column) => (
-                <th
-                  key={column.id}
-                  scope="col"
-                  className={`relative px-3 py-2 font-semibold ${alignmentClass(column.align)}`}
-                  style={{ width: getVideoListColumnWidthPx(column, thumbnailHeightPx, effectiveWidths) }}
-                >
-                  {column.id === "thumbnail" ? <span className="sr-only">{column.label}</span> : column.label}
-                  {resizable && (
-                    <div
-                      role="separator"
-                      aria-orientation="vertical"
-                      aria-label={"Resize " + column.label + " column"}
-                      tabIndex={0}
-                      aria-valuemin={VIDEO_LIST_MIN_COLUMN_WIDTH_PX}
-                      aria-valuemax={VIDEO_LIST_MAX_COLUMN_WIDTH_PX}
-                      aria-valuenow={
-                        getVideoListColumnWidthPx(column, thumbnailHeightPx, effectiveWidths) ??
-                        VIDEO_LIST_FLUID_COLUMN_MIN_WIDTH_PX
-                      }
-                      onKeyDown={(event) => {
-                        if (event.ctrlKey || event.metaKey || event.altKey) return;
-                        if (event.key === "Enter") {
-                          event.preventDefault();
-                          resetResize(column);
-                          return;
-                        }
-                        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-                        event.preventDefault();
-                        const width =
-                          getVideoListColumnWidthPx(column, thumbnailHeightPx, effectiveWidths) ??
-                          event.currentTarget.parentElement!.getBoundingClientRect().width;
-                        onColumnWidthsChange?.({
-                          ...columnWidths,
-                          [column.id]: clampVideoListColumnWidth(width + (event.key === "ArrowLeft" ? -10 : 10)),
-                        });
-                      }}
-                      title={`Resize ${column.label} column: drag or use Left and Right to resize, double-click or press Enter to reset`}
-                      data-resize-handle={column.id}
-                      onPointerDown={(event) => startResize(event, column)}
-                      onDoubleClick={() => resetResize(column)}
-                      onClick={(event) => event.stopPropagation()}
-                      className="absolute inset-y-0 -right-1 z-10 w-2 focus-visible:bg-accent cursor-col-resize touch-none select-none after:absolute after:inset-y-1.5 after:left-1/2 after:w-px after:bg-border/80 after:content-[''] hover:after:bg-accent"
-                    />
+              {wrapped ? (
+                <th scope="col" className="py-2 pr-3 text-left">
+                  Video
+                  {onColumnWidthsChange && columnWidths && hasVideoListColumnWidths(columnWidths) && (
+                    <button
+                      type="button"
+                      className="float-right text-xs text-accent hover:underline"
+                      onClick={() => onColumnWidthsChange({})}
+                    >
+                      Reset column widths
+                    </button>
                   )}
                 </th>
-              ))}
+              ) : (
+                columns.map((column, index) => (
+                  <th
+                    key={column.id}
+                    scope="col"
+                    className={`relative px-3 py-2 font-medium ${alignmentClass(column.align)}`}
+                    style={{ width: getVideoListColumnWidthPx(column, thumbnailHeightPx, effectiveWidths) }}
+                  >
+                    {column.id === "thumbnail" ? <span className="sr-only">{column.label}</span> : column.label}
+                    {resizable && (
+                      <div
+                        role="separator"
+                        aria-orientation="vertical"
+                        aria-label={"Resize " + column.label + " column"}
+                        tabIndex={0}
+                        aria-valuemin={VIDEO_LIST_MIN_COLUMN_WIDTH_PX}
+                        aria-valuemax={maxWidthFor(column)}
+                        aria-valuenow={
+                          getVideoListColumnWidthPx(column, thumbnailHeightPx, effectiveWidths) ??
+                          VIDEO_LIST_FLUID_COLUMN_MIN_WIDTH_PX
+                        }
+                        onKeyDown={(event) => {
+                          if (event.ctrlKey || event.metaKey || event.altKey) return;
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            resetResize(column);
+                            return;
+                          }
+                          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                          event.preventDefault();
+                          const width =
+                            getVideoListColumnWidthPx(column, thumbnailHeightPx, effectiveWidths) ??
+                            event.currentTarget.parentElement!.getBoundingClientRect().width;
+                          onColumnWidthsChange?.({
+                            ...columnWidths,
+                            [column.id]: Math.min(
+                              maxWidthFor(column),
+                              clampVideoListColumnWidth(width + (event.key === "ArrowLeft" ? -10 : 10)),
+                            ),
+                          });
+                        }}
+                        title={`Resize ${column.label} column: drag or use Left and Right to resize, double-click or press Enter to reset`}
+                        data-resize-handle={column.id}
+                        onPointerDown={(event) => startResize(event, column)}
+                        onDoubleClick={() => resetResize(column)}
+                        onClick={(event) => event.stopPropagation()}
+                        className={`absolute inset-y-0 z-10 w-2 focus-visible:bg-accent cursor-col-resize touch-none select-none ${index === columns.length - 1 ? "right-0" : "-right-1 after:absolute after:inset-y-1.5 after:left-1/2 after:w-px after:bg-border/80 after:content-[''] hover:after:bg-accent"}`}
+                      />
+                    )}
+                  </th>
+                ))
+              )}
               {showFiller && <th scope="col" aria-hidden="true" className="p-0" />}
             </tr>
           </thead>
@@ -317,34 +351,57 @@ export function VideoListTable({
                       ? onToggle?.(video.id, toggleOptionsFromEvent(event, videoIds))
                       : onNavigate({ page: "video", id: video.id })
                   }
-                  className={`cursor-pointer border-b border-border/60 transition-colors last:border-b-0 hover:bg-card ${
-                    selected ? "bg-accent/10" : ""
-                  }`}
+                  className={`border-b border-border last:border-b-0 ${listRowStateClass(selected)}`}
                 >
                   {showSelection && (
-                    <td className="px-3 py-2 align-middle">
-                      <input
-                        type="checkbox"
-                        data-result-select
+                    <td className={`${rowPadding} align-middle`}>
+                      <ListSelectionCheckbox
                         checked={selected}
-                        onChange={() => {}}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onToggle?.(video.id, toggleOptionsFromEvent(event, videoIds));
-                        }}
-                        className="h-3.5 w-3.5 cursor-pointer rounded border-border accent-accent"
-                        aria-label={`Select ${getVideoListTitle(video)}`}
+                        label={`Select ${getVideoListTitle(video)}`}
+                        onToggle={(options) => onToggle?.(video.id, { ...options, orderedIds: videoIds })}
                       />
                     </td>
                   )}
-                  {columns.map((column) => (
-                    <td
-                      key={column.id}
-                      className={`overflow-hidden px-3 py-2 align-middle ${alignmentClass(column.align)} ${column.cellClassName ?? ""}`}
-                    >
-                      {column.render(video, engagement, cellContext)}
+                  {wrapped ? (
+                    <td className={`pr-3 ${rowPadding} ${showSelection ? "" : "pl-3"}`}>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        {thumbnail && (
+                          <div className="max-w-[32%] shrink-0 overflow-hidden rounded-md [&>div]:max-w-full">
+                            {thumbnail.render(video, engagement, cellContext)}
+                          </div>
+                        )}
+                        <div className="contents sm:flex sm:min-w-0 sm:flex-1 sm:flex-col sm:gap-1">
+                          {title && (
+                            <div className="min-w-0 flex-1">{title.render(video, engagement, cellContext)}</div>
+                          )}
+                          <div className="flex min-w-0 basis-full flex-wrap items-center gap-x-3 gap-y-1 text-xs text-secondary empty:hidden">
+                            {metadata.map((column) => {
+                              const value = column.render(video, engagement, cellContext);
+                              if (value == null || value === "") return null;
+                              return (
+                                <div
+                                  key={column.id}
+                                  className="flex min-w-0 max-w-full items-center gap-1 wrap-anywhere"
+                                >
+                                  <span className="shrink-0 text-muted">{column.label}</span>
+                                  <div className="min-w-0">{value}</div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
                     </td>
-                  ))}
+                  ) : (
+                    columns.map((column) => (
+                      <td
+                        key={column.id}
+                        className={`overflow-hidden ${column.id === "thumbnail" ? "pr-3 first:pl-2" : "px-3"} ${rowPadding} align-middle ${alignmentClass(column.align)} ${column.cellClassName ?? ""}`}
+                      >
+                        {column.render(video, engagement, cellContext)}
+                      </td>
+                    ))
+                  )}
                   {showFiller && <td aria-hidden="true" className="p-0" />}
                 </tr>
               );

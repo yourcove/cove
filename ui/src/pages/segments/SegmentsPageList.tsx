@@ -15,9 +15,12 @@ interface Props {
   isLoading: boolean;
   canReadVideos: boolean;
   canReadFaces: boolean;
+  canReadPerformers?: boolean;
+  canReadTags?: boolean;
   onNavigate: (route: any) => void;
   onViewRawSegments: (segmentIds: number[], sourceLabel?: string) => void;
   selectedIds: Set<string | number>;
+  onSelectIds?: (ids: (string | number)[]) => void;
   onToggle: MultiSelectToggleHandler<string | number>;
   selecting: boolean;
   infinitePageSize: boolean;
@@ -36,9 +39,12 @@ export function SegmentsPageList({
   isLoading,
   canReadVideos,
   canReadFaces,
+  canReadPerformers,
+  canReadTags,
   onNavigate,
   onViewRawSegments,
   selectedIds,
+  onSelectIds,
   onToggle,
   selecting,
   infinitePageSize,
@@ -56,9 +62,12 @@ export function SegmentsPageList({
           items={rawItems}
           canReadVideos={canReadVideos}
           canReadFaces={canReadFaces}
+          canReadPerformers={canReadPerformers}
+          canReadTags={canReadTags}
           onNavigate={onNavigate}
           selectedIds={selectedIds}
           onToggle={onToggle}
+          onSelectIds={onSelectIds}
           selecting={selecting}
           infinitePageSize={infinitePageSize}
           hasNextPage={hasNextPage}
@@ -75,6 +84,7 @@ export function SegmentsPageList({
           onViewRawSegments={onViewRawSegments}
           selectedIds={selectedIds}
           onToggle={onToggle}
+          onSelectIds={onSelectIds}
           selecting={selecting}
           infinitePageSize={infinitePageSize}
           hasNextPage={hasNextPage}

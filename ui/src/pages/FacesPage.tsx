@@ -1,3 +1,13 @@
+import { ListFieldsHeader, ListFieldCells, useListColumns } from "../components/RelatedListFields";
+import { listSelectionScope } from "../components/listSelectionScope";
+import {
+  listFrameClass,
+  getListThumbnailHeightPx,
+  listGridRowClass,
+  listTitleClass,
+  listRowStateClass,
+  listRowPadding,
+} from "../components/listRowStyles";
 import { useFaceCapabilities } from "../hooks/useFaceCapabilities";
 import { useSuspiciousFaceCount } from "../hooks/useSuspiciousFaceCount";
 import type { Route } from "../router/location";
@@ -32,7 +42,8 @@ import {
 import { Fingerprint, Link2, Trash2, X } from "lucide-react";
 import { ListPage, type DisplayMode } from "../components/ListPage";
 import type { CriterionDefinition } from "../components/filterCriteriaTypes";
-import { CardSelectionToggle, RouteCardLinkOverlay } from "../components/RouteCardLinkOverlay";
+import { VisibleSelectionCheckbox, ListSelectionCheckbox } from "../components/ListSelectionCheckbox";
+import { RouteCardLinkOverlay } from "../components/RouteCardLinkOverlay";
 import { createNestedRouteLinkProps } from "../components/cardNavigation";
 import { FaceCompareDialog, preloadImages, readReferenceLinkInfo } from "../components/FaceCompareDialog";
 import { buildFaceCarouselSampleImageUrls } from "../components/faceComparisonImages";
@@ -864,8 +875,7 @@ export function FacesPage({ onNavigate }: Props) {
         allowInfinitePageSize
         showPagingControls={!listData.infinitePageSize}
         selectAllPending={listData.infinitePageSize ? selectAllMatchingPending : false}
-        onSelectAllMatching={listData.infinitePageSize ? selectAll : undefined}
-        selectAllMatchingLabel="Select shown"
+        {...listSelectionScope(listData.infinitePageSize ? selectAll : undefined)}
         infiniteScroll={listData.infiniteScroll}
         criteriaDefinitions={criteriaDefinitions}
         objectFilter={appliedObjectFilter}
@@ -1002,6 +1012,7 @@ export function FacesPage({ onNavigate }: Props) {
             busyFaceIds={pendingDecisionFaces}
             selectedIds={selectedIds}
             onToggle={toggle}
+            onSelectIds={selectIds}
             selecting={selecting}
           />
         )}
@@ -1210,6 +1221,7 @@ function FaceListTable({
   onLinkSuggestion,
   onRejectSuggestion,
   busyFaceIds,
+  onSelectIds,
   selectedIds,
   onToggle,
   selecting,
@@ -1223,21 +1235,27 @@ function FaceListTable({
   onLinkSuggestion: (face: Face, suggestion: FaceTopSuggestion) => void;
   onRejectSuggestion: (face: Face, suggestion: FaceTopSuggestion) => void;
   busyFaceIds: Set<number>;
+  onSelectIds: (ids: number[]) => void;
   selectedIds: Set<number>;
   onToggle: MultiSelectToggleHandler;
   selecting: boolean;
 }) {
   const density = useFaceListDensity();
+  const layout = useListColumns("faceResults");
 
   return (
-    <div className="overflow-hidden rounded-xl border border-border bg-card">
-      <div className="hidden grid-cols-[minmax(0,1.1fr)_110px_130px_minmax(0,1fr)_120px] gap-3 border-b border-border bg-surface/70 px-4 py-2 text-[11px] font-medium uppercase tracking-wide text-muted lg:grid">
-        <span>Face</span>
-        <span>Detections</span>
-        <span>Videos / Images</span>
-        <span>Top suggestion</span>
-        <span>Updated</span>
-      </div>
+    <div role="table" style={layout.style} className={listFrameClass + " @container text-sm"}>
+      <ListFieldsHeader
+        type="faceResults"
+        resize={layout.resize}
+        selection={
+          <VisibleSelectionCheckbox
+            ids={faces.map((face) => face.id)}
+            selectedIds={selectedIds}
+            onSelectIds={onSelectIds}
+          />
+        }
+      />
       <div className="divide-y divide-border">
         {faces.map((face) => (
           <FaceListRow
@@ -1273,17 +1291,9 @@ function useFaceListDensity(): FaceListDensity {
   const cardSize = useListPageCardSizeContext();
   const level = Math.max(0, Math.min(8, cardSize?.zoomLevel ?? 1));
 
-  if (level <= 0.25) {
-    return { rowPaddingClassName: "py-1.5", previewSize: 0, showPreview: false, showMeta: false };
-  }
-
-  if (level <= 0.75) {
-    return { rowPaddingClassName: "py-2", previewSize: 0, showPreview: false, showMeta: true };
-  }
-
   return {
-    rowPaddingClassName: level >= 3 ? "py-4" : "py-3",
-    previewSize: Math.round(Math.min(104, 48 + level * 8)),
+    rowPaddingClassName: listRowPadding(level),
+    previewSize: getListThumbnailHeightPx(level),
     showPreview: true,
     showMeta: true,
   };
@@ -1322,25 +1332,29 @@ function FaceListRow({
 
   return (
     <div
+      role="row"
+      aria-selected={selected}
       data-result-item
       onClick={selecting ? (event) => onToggle(toggleOptionsFromEvent(event)) : undefined}
-      className={`group relative cursor-pointer px-4 ${density.rowPaddingClassName} transition-colors ${selected ? "bg-accent/10" : "hover:bg-surface/40"}`}
+      className={`group ${listGridRowClass} ${density.rowPaddingClassName} ${listRowStateClass(selected)}`}
     >
       <RouteCardLinkOverlay
         route={route}
         onClick={() => onNavigate(route)}
         label={`Open face ${title}`}
         disabled={selecting}
-        selectionSafeZone
       />
-      <div className="relative z-10 flex items-start gap-3 lg:grid lg:grid-cols-[minmax(0,1.1fr)_110px_130px_minmax(0,1fr)_120px] lg:items-center">
-        <div className="relative min-w-0 pl-8">
-          <CardSelectionToggle selected={selected} selecting={selecting} onToggle={onToggle} />
-          <div className="flex items-start gap-3">
+      <div role="cell">
+        <ListSelectionCheckbox label={`Select face ${title}`} checked={selected} onToggle={onToggle} />
+      </div>
+      <ListFieldCells
+        type="faceResults"
+        title={
+          <div className="flex min-w-0 items-center gap-3">
             {density.showPreview ? (
               <div
                 className="hidden shrink-0 overflow-hidden rounded-full bg-surface sm:block"
-                style={{ height: density.previewSize, width: density.previewSize }}
+                style={{ aspectRatio: 1, width: density.previewSize, maxWidth: "44%" }}
               >
                 {face.coverImageUrl ? (
                   <LoadedImage
@@ -1357,52 +1371,51 @@ function FaceListRow({
               </div>
             ) : null}
             <div className="min-w-0">
-              <div className="truncate text-sm font-medium text-foreground" title={title}>
+              <div className={listTitleClass} title={title}>
                 {title}
               </div>
-              {density.showMeta ? (
+              {density.showMeta && face.performerId ? (
                 <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-secondary">
-                  {face.performerId ? (
-                    <Badge
-                      icon={<Link2 className="h-3 w-3" />}
-                      label={face.performerName || `Performer #${face.performerId}`}
-                    />
-                  ) : null}
+                  <Badge
+                    icon={<Link2 className="h-3 w-3" />}
+                    label={face.performerName || `Performer #${face.performerId}`}
+                  />
                 </div>
               ) : null}
             </div>
           </div>
-        </div>
-        <div className="hidden text-xs text-secondary lg:block">{face.detectionCount}</div>
-        <div className="hidden text-xs text-secondary lg:block">
-          {face.videoCount} / {face.imageCount}
-        </div>
-        <div className="hidden lg:block">
-          {face.performerId ? (
-            <LinkedPerformerSummary face={face} onNavigate={onNavigate} canReadPerformers={canReadPerformers} compact />
-          ) : (
-            <TopSuggestionFooter
-              face={face}
-              suggestion={face.topSuggestion}
-              onNavigate={onNavigate}
-              canReadPerformers={canReadPerformers}
-              canWriteFaces={canWriteFaces}
-              onOpenCompare={onOpenCompare}
-              onLinkSuggestion={onLinkSuggestion}
-              onRejectSuggestion={onRejectSuggestion}
-              actionDisabled={actionDisabled}
-              compact
-            />
-          )}
-        </div>
-        <div className="hidden text-xs text-secondary lg:block">{formatDate(face.updatedAt)}</div>
-      </div>
-      <div className="mt-2 flex flex-wrap items-center gap-3 pl-8 text-[11px] text-secondary lg:hidden">
-        <span>{face.detectionCount} detections</span>
-        <span>{face.videoCount} videos</span>
-        <span>{face.imageCount} images</span>
-        {face.topSuggestion ? <span>Top match: {face.topSuggestion.performerName}</span> : null}
-      </div>
+        }
+        fields={{
+          Detections: face.detectionCount,
+          "Videos / Images": face.videoCount + " / " + face.imageCount,
+          "Top suggestion": (
+            <div className="min-w-0">
+              {face.performerId ? (
+                <LinkedPerformerSummary
+                  face={face}
+                  onNavigate={onNavigate}
+                  canReadPerformers={canReadPerformers}
+                  compact
+                />
+              ) : (
+                <TopSuggestionFooter
+                  face={face}
+                  suggestion={face.topSuggestion}
+                  onNavigate={onNavigate}
+                  canReadPerformers={canReadPerformers}
+                  canWriteFaces={canWriteFaces}
+                  onOpenCompare={onOpenCompare}
+                  onLinkSuggestion={onLinkSuggestion}
+                  onRejectSuggestion={onRejectSuggestion}
+                  actionDisabled={actionDisabled}
+                  compact
+                />
+              )}
+            </div>
+          ),
+          Updated: formatDate(face.updatedAt),
+        }}
+      />
     </div>
   );
 }
@@ -1455,7 +1468,7 @@ export function TopSuggestionFooter({
       : null;
 
   return (
-    <div className={`relative z-20 flex items-center gap-3 ${compact ? "min-w-0" : ""}`}>
+    <div className={`relative z-20 flex items-center gap-3 ${compact ? "min-w-0 flex-wrap" : ""}`}>
       <div className={`${compact ? "h-10 w-10" : "h-12 w-12"} shrink-0 overflow-hidden rounded-xl bg-surface/80`}>
         {suggestion.coverImageUrl ? (
           <LoadedImage
@@ -1470,8 +1483,8 @@ export function TopSuggestionFooter({
           </div>
         )}
       </div>
-      <div className="min-w-0 flex-1 space-y-1">
-        <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">Top suggestion</div>
+      <div className={compact ? "min-w-0 flex-1 basis-24 space-y-1" : "min-w-0 flex-1 space-y-1"}>
+        {!compact && <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">Top suggestion</div>}
         {performerLinkProps ? (
           <a
             {...performerLinkProps}
@@ -1483,6 +1496,7 @@ export function TopSuggestionFooter({
         ) : suggestion.externalUrl ? (
           <a
             href={suggestion.externalUrl}
+            onClick={(event) => event.stopPropagation()}
             target="_blank"
             rel="noopener noreferrer"
             className="block truncate text-sm font-medium text-accent hover:underline"
@@ -1495,12 +1509,18 @@ export function TopSuggestionFooter({
             {suggestion.performerName}
           </div>
         )}
-        <div className={canWriteFaces ? "truncate pr-24 text-xs text-secondary" : "text-xs text-secondary"}>
+        <div
+          className={
+            canWriteFaces && !compact ? "truncate pr-24 text-xs text-secondary" : "truncate text-xs text-secondary"
+          }
+        >
           {formatPercent(suggestion.confidence)}% confidence
         </div>
       </div>
       {canWriteFaces ? (
-        <div className="absolute bottom-0 right-0 z-20 flex shrink-0 items-center gap-1.5">
+        <div
+          className={`z-20 flex shrink-0 items-center gap-1.5 ${compact ? "max-w-full flex-wrap" : "absolute bottom-0 right-0"}`}
+        >
           <button
             type="button"
             onClick={(event) => {
