@@ -4825,6 +4825,20 @@ export function SettingsPage() {
                   updateDraft((current) => ({ ...current, databaseCacheMb: value ?? current.databaseCacheMb }))
                 }
               />
+              <NumberField
+                label="Visual search RAM limit (MB)"
+                commitOnBlur
+                description={`Applies automatically. Cove uses RAM as needed and searches extra vectors from temporary disk storage. Disk searches can be slower. Set 0 to use only PostgreSQL. Maximum ${(draft.visualSearchMemoryLimitMb ?? 8192).toLocaleString()} MB.`}
+                value={draft.visualSearchMemoryMb}
+                min={0}
+                max={draft.visualSearchMemoryLimitMb}
+                onChange={(value) =>
+                  updateDraft((current) => ({
+                    ...current,
+                    visualSearchMemoryMb: value ?? current.visualSearchMemoryMb,
+                  }))
+                }
+              />
             </div>
           </SectionCard>
         )}

@@ -10,6 +10,29 @@ namespace Cove.Tests;
 public sealed class ConfigServiceTests
 {
     [Fact]
+    public async Task VisualSearchMemory_AppliesLiveAndSurvivesAConfigReload()
+    {
+        var root = Directory.CreateTempSubdirectory("cove-visual-memory-");
+        var path = Path.Combine(root.FullName, "cove-config.json");
+        try
+        {
+            var cfg = new CoveConfiguration { VisualSearchMemoryMb = 32 };
+            var service = new ConfigService(cfg, NullLogger<ConfigService>.Instance, path);
+            await service.SaveConfigAsync(new CoveConfigDto());
+            Assert.Equal(32, cfg.VisualSearchMemoryMb);
+            var saved = await service.UpdateConfigAsync(dto => dto with { VisualSearchMemoryMb = 48 });
+            Assert.Equal(48, cfg.VisualSearchMemoryMb);
+            Assert.Equal(48, saved.VisualSearchMemoryMb);
+            var reload = new ConfigService(new CoveConfiguration(), NullLogger<ConfigService>.Instance, path);
+            await reload.SaveConfigAsync((await reload.LoadSavedConfigAsync())!);
+            Assert.Equal(48, reload.GetConfig().VisualSearchMemoryMb);
+            var clamped = await service.UpdateConfigAsync(dto => dto with { VisualSearchMemoryMb = int.MaxValue });
+            Assert.Equal(CoveConfiguration.VisualSearchMemoryLimitMb, clamped.VisualSearchMemoryMb);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
     public async Task UiUpdate_DoesNotReplayStaleNonUiConfiguration()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), $"cove-config-service-{Guid.NewGuid():N}");

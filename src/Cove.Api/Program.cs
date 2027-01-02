@@ -479,6 +479,13 @@ try
     // Asset-level HNSW indexes over embeddings, built once a library has rows for them (the V1_0
     // migration only creates them when embeddings already exist at migration time).
     builder.Services.AddSingleton<EmbeddingAnnIndexReconciler>();
+    if (!isTestHarness)
+    {
+        builder.Services.AddSingleton(sp => new ExactVideoSearch(
+            sp.GetRequiredService<Npgsql.NpgsqlDataSource>(), sp.GetRequiredService<ILogger<ExactVideoSearch>>(),
+            coveCfgInstance.VisualSearchMemoryMb, coveCfgInstance));
+        builder.Services.AddHostedService<VideoSearchWarmupService>();
+    }
     if (!isIntegrationStartupTest)
         builder.Services.AddHostedService<EmbeddingAnnIndexMaintenanceService>();
     builder.Services.AddScoped<CustomFieldService>();

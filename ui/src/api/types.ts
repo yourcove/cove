@@ -2859,6 +2859,8 @@ export interface CoveConfig {
   port: number;
   /** Memory the managed database keeps for caching, in MB; applied on restart. */
   databaseCacheMb?: number;
+  visualSearchMemoryMb?: number;
+  visualSearchMemoryLimitMb?: number;
   /** How long the browser waits for a normal request, in seconds; 0 means no limit. */
   requestTimeoutSeconds?: number;
   maxParallelTasks: number;

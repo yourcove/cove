@@ -33,6 +33,17 @@ public class CoveConfiguration
     // rest of the system, and use the rest. On a typical 8-core/16-thread machine that
     // is 13; floored at 1 so low-core machines still work. Users can override this.
     public int MaxParallelTasks { get; set; } = System.Math.Max(1, System.Environment.ProcessorCount - 3);
+    // Reserve headroom for the OS, PostgreSQL and other jobs. This is a ceiling on
+    // resident vector blocks, not a reservation at startup.
+    public static int VisualSearchMemoryLimitMb => (int)Math.Clamp(
+        GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / (4L * 1024 * 1024) * 3, 64L, int.MaxValue);
+    private int _visualSearchMemoryMb = (int)Math.Min(8192L,
+        GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / (4L * 1024 * 1024));
+    public int VisualSearchMemoryMb
+    {
+        get => Volatile.Read(ref _visualSearchMemoryMb);
+        set => Volatile.Write(ref _visualSearchMemoryMb, Math.Clamp(value, 0, VisualSearchMemoryLimitMb));
+    }
     public int MaxConcurrentDownloads { get; set; } = 3;
     /// <summary>Highest frame height a download may ask for when a request wants the best available quality. 0 means no limit.</summary>
     public int MaxDownloadHeight { get; set; }

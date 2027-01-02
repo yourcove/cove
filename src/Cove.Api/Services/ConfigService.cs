@@ -126,6 +126,7 @@ public class ConfigService
             Host = cfg.Host,
             Port = cfg.Port,
             DatabaseCacheMb = cfg.Postgres.SharedBuffersMb,
+            VisualSearchMemoryMb = cfg.VisualSearchMemoryMb,
             RequestTimeoutSeconds = cfg.RequestTimeoutSeconds,
             MaxParallelTasks = cfg.MaxParallelTasks,
             MaxConcurrentDownloads = cfg.MaxConcurrentDownloads,
@@ -587,6 +588,8 @@ public class ConfigService
             cfg.Host = dto.Host;
         cfg.Port = dto.Port;
         cfg.Postgres.SharedBuffersMb = Math.Clamp(dto.DatabaseCacheMb, PostgresConfig.MinSharedBuffersMb, PostgresConfig.MaxSharedBuffersMb);
+        if (dto.VisualSearchMemoryMb is { } memoryMb)
+            cfg.VisualSearchMemoryMb = memoryMb;
         cfg.RequestTimeoutSeconds = dto.RequestTimeoutSeconds ?? cfg.RequestTimeoutSeconds;
         cfg.MaxParallelTasks = dto.MaxParallelTasks;
         cfg.MaxConcurrentDownloads = dto.MaxConcurrentDownloads > 0 ? dto.MaxConcurrentDownloads : cfg.MaxConcurrentDownloads;
