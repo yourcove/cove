@@ -200,6 +200,16 @@ describe("filter criteria definitions", () => {
     );
   });
 
+  it("lets galleries filter by their images and videos", () => {
+    for (const [key, criteria] of [
+      ["imageFilterCriterion", IMAGE_CRITERIA],
+      ["videoFilterCriterion", VIDEO_CRITERIA],
+    ] as const) {
+      const related = GALLERY_CRITERIA.find((criterion) => criterion.filterKey === key);
+      expect(related?.relatedCriteria?.()).toEqual(criteria.filter((criterion) => criterion.type !== "related"));
+    }
+  });
+
   it("lets images filter by the galleries that contain them", () => {
     const relatedGalleries = IMAGE_CRITERIA.find((criterion) => criterion.id === "relatedGalleries")!;
     expect(relatedGalleries).toMatchObject({

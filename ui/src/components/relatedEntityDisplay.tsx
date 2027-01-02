@@ -7,6 +7,7 @@ const RELATED_ENTITY_NOUNS: Partial<Record<RelatedEntityType, string>> = {
   audios: "audio",
   segments: "segment",
   galleries: "gallery",
+  images: "image",
 };
 
 /** The singular noun for the items a related criterion matches, such as "performer"; undefined for other types. */
@@ -25,7 +26,7 @@ export function relatedEntityIcon(entityType: RelatedEntityType | undefined): Lu
   if (entityType === "performers") return Users;
   if (entityType === "audios") return Headphones;
   if (entityType === "segments") return SquareDashed;
-  if (entityType === "galleries") return Images;
+  if (entityType === "galleries" || entityType === "images") return Images;
   return Film;
 }
 
@@ -40,6 +41,6 @@ export function RelatedEntityIcon({
   if (entityType === "performers") return <Users className={className} />;
   if (entityType === "audios") return <Headphones className={className} />;
   if (entityType === "segments") return <SquareDashed className={className} />;
-  if (entityType === "galleries") return <Images className={className} />;
+  if (entityType === "galleries" || entityType === "images") return <Images className={className} />;
   return <Film className={className} />;
 }

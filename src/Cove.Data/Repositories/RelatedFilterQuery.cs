@@ -568,6 +568,50 @@ public static class RelatedFilterQuery
         };
     }
 
+    public static async Task<IQueryable<Gallery>> ApplyImagesToGalleriesAsync(
+        CoveContext db,
+        IQueryable<Gallery> query,
+        RelatedFilterCriterion<ImageFilter>? criterion,
+        CancellationToken ct = default)
+    {
+        if (criterion == null) return query;
+        var repository = new ImageRepository(db);
+        async Task<IQueryable<int>> IdsAsync(ImageFilter? filter, FindFilter? findFilter)
+            => (await repository.BuildFilteredQueryAsync(filter, findFilter, ct, allowReadScopeOptimization: false)).Query.Select(image => image.Id);
+
+        var matchingIds = await MatchingIdsAsync(criterion, IdsAsync);
+        var visibleImageIds = db.Images.Select(image => image.Id);
+        return Mode(criterion) switch
+        {
+            RelatedFilterMode.Every => query.Where(gallery => gallery.ImageGalleries.Any(link => visibleImageIds.Contains(link.ImageId))
+                && !gallery.ImageGalleries.Any(link => visibleImageIds.Contains(link.ImageId) && !matchingIds.Contains(link.ImageId))),
+            RelatedFilterMode.None when !UsesLegacyNone(criterion) => query.Where(gallery => gallery.ImageGalleries.Any(link => visibleImageIds.Contains(link.ImageId))
+                && !gallery.ImageGalleries.Any(link => matchingIds.Contains(link.ImageId))),
+            RelatedFilterMode.None => query.Where(gallery => !gallery.ImageGalleries.Any(link => matchingIds.Contains(link.ImageId))),
+            _ => query.Where(gallery => gallery.ImageGalleries.Any(link => matchingIds.Contains(link.ImageId))),
+        };
+    }
+
+    public static async Task<IQueryable<Gallery>> ApplyVideosToGalleriesAsync(
+        CoveContext db,
+        IQueryable<Gallery> query,
+        RelatedFilterCriterion<VideoFilter>? criterion,
+        CancellationToken ct = default)
+    {
+        if (criterion == null) return query;
+        var matchingIds = await MatchingVideoIdsAsync(db, criterion, false, ct);
+        var visibleVideoIds = await VisibleVideoIdsAsync(db, ct);
+        return Mode(criterion) switch
+        {
+            RelatedFilterMode.Every => query.Where(gallery => gallery.VideoGalleries.Any(link => visibleVideoIds.Contains(link.VideoId))
+                && !gallery.VideoGalleries.Any(link => visibleVideoIds.Contains(link.VideoId) && !matchingIds.Contains(link.VideoId))),
+            RelatedFilterMode.None when !UsesLegacyNone(criterion) => query.Where(gallery => gallery.VideoGalleries.Any(link => visibleVideoIds.Contains(link.VideoId))
+                && !gallery.VideoGalleries.Any(link => matchingIds.Contains(link.VideoId))),
+            RelatedFilterMode.None => query.Where(gallery => !gallery.VideoGalleries.Any(link => matchingIds.Contains(link.VideoId))),
+            _ => query.Where(gallery => gallery.VideoGalleries.Any(link => matchingIds.Contains(link.VideoId))),
+        };
+    }
+
     private static async Task<IQueryable<int>> MatchingGalleryIdsAsync(
         CoveContext db,
         RelatedFilterCriterion<GalleryFilter> criterion,
@@ -577,27 +621,38 @@ public static class RelatedFilterQuery
         async Task<IQueryable<int>> IdsAsync(GalleryFilter? filter, FindFilter? findFilter)
             => (await repository.BuildFilteredQueryAsync(filter, findFilter, ct)).Select(gallery => gallery.Id);
 
+        return await MatchingIdsAsync(criterion, IdsAsync);
+    }
+
+    private static async Task<IQueryable<int>> MatchingIdsAsync<TFilter>(
+        RelatedFilterCriterion<TFilter> criterion,
+        Func<TFilter?, FindFilter?, Task<IQueryable<int>>> idsAsync) where TFilter : class, new()
+    {
         if (criterion.ConditionOperator != RelatedFilterConditionOperator.Or || !HasEntityCondition(criterion))
-            return await IdsAsync(criterion.ObjectFilter, criterion.FindFilter);
+            return await idsAsync(criterion.ObjectFilter, criterion.FindFilter);
 
         IQueryable<int>? union = null;
         if (!string.IsNullOrWhiteSpace(criterion.FindFilter?.Q))
-            union = await IdsAsync(null, criterion.FindFilter);
+            union = await idsAsync(null, criterion.FindFilter);
         if (criterion.ObjectFilter is { } filter)
         {
-            foreach (var property in typeof(GalleryFilter).GetProperties())
+            foreach (var property in typeof(TFilter).GetProperties())
             {
                 var value = property.GetValue(filter);
                 if (!HasFilterValue(value)) continue;
-                if (property.Name == nameof(GalleryFilter.CustomFieldCriteria))
+                if (value is List<CustomFieldCriterion> customFields)
                 {
-                    foreach (var customField in filter.CustomFieldCriteria)
-                        union = Union(union, await IdsAsync(new GalleryFilter { CustomFieldCriteria = [customField] }, null));
+                    foreach (var customField in customFields)
+                    {
+                        var single = new TFilter();
+                        property.SetValue(single, new List<CustomFieldCriterion> { customField });
+                        union = Union(union, await idsAsync(single, null));
+                    }
                     continue;
                 }
-                var branch = new GalleryFilter();
+                var branch = new TFilter();
                 property.SetValue(branch, value);
-                union = Union(union, await IdsAsync(branch, null));
+                union = Union(union, await idsAsync(branch, null));
             }
         }
         return union!;

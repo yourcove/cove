@@ -4075,6 +4075,8 @@ export interface GalleryFilterCriteria {
   videosCriterion?: MultiIdCriterion;
   performerTagsCriterion?: MultiIdCriterion;
   performerFilterCriterion?: RelatedFilterCriterion<PerformerFilterCriteria>;
+  imageFilterCriterion?: RelatedFilterCriterion<ImageFilterCriteria>;
+  videoFilterCriterion?: RelatedFilterCriterion<VideoFilterCriteria>;
   customFieldCriterion?: CustomFieldCriterion;
   customFieldCriteria?: CustomFieldCriterion[];
 }

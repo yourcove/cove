@@ -794,6 +794,26 @@ export const GALLERY_CRITERIA: CriteriaDefinitionList<GalleryFilterCriteria> = [
     relatedResultLabel: "galleries",
   },
   {
+    id: "relatedImages",
+    label: "Related Images",
+    type: "related",
+    entityType: "images",
+    filterKey: "imageFilterCriterion",
+    category: "related",
+    relatedCriteria: () => getRelatedCriteria("images"),
+    relatedResultLabel: "galleries",
+  },
+  {
+    id: "relatedVideos",
+    label: "Related Videos",
+    type: "related",
+    entityType: "videos",
+    filterKey: "videoFilterCriterion",
+    category: "related",
+    relatedCriteria: () => getRelatedCriteria("videos"),
+    relatedResultLabel: "galleries",
+  },
+  {
     id: "imageCount",
     label: "Image Count",
     type: "number",
@@ -1503,6 +1523,8 @@ export function getRelatedCriteria(entityType: RelatedEntityType | undefined): C
             ? SEGMENT_RELATED_CRITERIA
             : entityType === "galleries"
               ? GALLERY_CRITERIA
-              : [];
+              : entityType === "images"
+                ? IMAGE_CRITERIA
+                : [];
   return criteria.filter((criterion) => criterion.type !== "related");
 }

@@ -1848,13 +1848,19 @@ public class GalleryRepository : IGalleryRepository
         var root = _db.Galleries.AsQueryable();
         var galleryBase = await ApplyGalleryFiltersAsync(root, filter, ct);
         var query = ApplyGallerySearch(galleryBase, findFilter?.Q);
-        query = await RelatedFilterQuery.ApplyToGalleriesAsync(_db, query, filter?.PerformerFilterCriterion, ct);
+        query = await ApplyRelatedFiltersAsync(query, filter, ct);
 
         return await FilterExpressionQuery.ApplyAsync(root, query, expression,
-            async (source, leaf) => await RelatedFilterQuery.ApplyToGalleriesAsync(
-                _db, await ApplyGalleryFiltersAsync(source, leaf, ct), leaf.PerformerFilterCriterion, ct),
+            async (source, leaf) => await ApplyRelatedFiltersAsync(await ApplyGalleryFiltersAsync(source, leaf, ct), leaf, ct),
             (source, _, leaves) => RelatedFilterQuery.ApplyDistinctGalleryPerformersAsync(
                 _db, source, leaves.Select(leaf => leaf.PerformerFilterCriterion!).ToArray(), ct));
+    }
+
+    private async Task<IQueryable<Gallery>> ApplyRelatedFiltersAsync(IQueryable<Gallery> query, GalleryFilter? filter, CancellationToken ct)
+    {
+        query = await RelatedFilterQuery.ApplyToGalleriesAsync(_db, query, filter?.PerformerFilterCriterion, ct);
+        query = await RelatedFilterQuery.ApplyImagesToGalleriesAsync(_db, query, filter?.ImageFilterCriterion, ct);
+        return await RelatedFilterQuery.ApplyVideosToGalleriesAsync(_db, query, filter?.VideoFilterCriterion, ct);
     }
 
     private IQueryable<Gallery> ApplyGallerySearch(IQueryable<Gallery> galleryBase, string? search)
@@ -1869,7 +1875,7 @@ public class GalleryRepository : IGalleryRepository
             g => g.Files.Select(f => f.Path), g => g.Folder!.Path);
     }
 
-    /// <summary>Applies every condition of <paramref name="filter"/> except the related performers.</summary>
+    /// <summary>Applies every condition of <paramref name="filter"/> except related filters.</summary>
     private async Task<IQueryable<Gallery>> ApplyGalleryFiltersAsync(IQueryable<Gallery> query, GalleryFilter? filter, CancellationToken ct)
     {
         if (!string.IsNullOrWhiteSpace(filter?.SearchText))
@@ -2676,14 +2682,14 @@ public class ImageRepository : IImageRepository
         => _db.ImageFiles.Where(file => file.ImageId != null)
             .Where(FullTextSearchHelpers.On<ImageFile>(file => file.Path, FullTextSearchHelpers.PathMatches(search.Terms, search.Phrases)));
 
-    private async Task<(IQueryable<Image> Query, bool FindsMatchesByIndex, bool? MatchesMany)> BuildFilteredQueryAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct, bool forTotals = false, FilterExpression<ImageFilter>? expression = null)
+    internal async Task<(IQueryable<Image> Query, bool FindsMatchesByIndex, bool? MatchesMany)> BuildFilteredQueryAsync(ImageFilter? filter, FindFilter? findFilter, CancellationToken ct, bool forTotals = false, FilterExpression<ImageFilter>? expression = null, bool allowReadScopeOptimization = true)
     {
         using var relativeDates = RelativeDateEvaluation.Begin();
         var findsMatchesByIndex = false;
         var currentPrincipal = _db.CurrentPrincipalForReadOptimization;
         var hasExpression = expression is { Children.Count: > 0 };
         // The plan lifts the access rules from the whole query, but related performers and galleries still need theirs.
-        var readScopePlan = HasRelatedFilter(filter) || FilterExpressionQuery.Contains(expression, HasRelatedFilter)
+        var readScopePlan = !allowReadScopeOptimization || HasRelatedFilter(filter) || FilterExpressionQuery.Contains(expression, HasRelatedFilter)
             ? null
             : await ReadScopeListOptimization.TryBuildPlanAsync<Image>(
                 _db,

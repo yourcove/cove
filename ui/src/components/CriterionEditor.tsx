@@ -210,8 +210,8 @@ export function CriterionEditor({
         />
       );
     case "multiId":
-      // Segments are only a related-criterion target and have no ID picker.
-      if (entityType === "segments") return null;
+      // Images and segments are only a related-criterion target and have no ID picker.
+      if (entityType === "segments" || entityType === "images") return null;
       return (
         <MultiIdEditor
           value={value as MultiIdCriterion | undefined}

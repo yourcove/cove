@@ -17,6 +17,86 @@ public sealed class ImageGalleryFilterExpressionTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    [Fact]
+    public async Task Galleries_FilterByUnratedImagesAndLinkedVideos()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(Ct);
+        await using (var seed = database.CreateContext())
+        {
+            seed.Users.Add(new User { Id = 1, Username = "reader", PasswordHash = "test" });
+            AddImagesInGalleries(seed);
+            seed.Galleries.Add(new Gallery { Title = "empty", VideoGalleries = [new VideoGallery { Video = new Video { Title = "other" } }] });
+            seed.Galleries.Local.Single(g => g.Title == "with cast").VideoGalleries.Add(new VideoGallery { Video = new Video { Title = "linked" } });
+            await seed.SaveChangesAsync(Ct);
+            seed.Ratings.Add(new Rating { UserId = 1, HostType = RatingHostType.Image, HostId = seed.Images.Local.Single(i => i.Title == "cast").Id, Value = 80 });
+            await seed.SaveChangesAsync(Ct);
+        }
+
+        var principal = new CurrentPrincipalAccessor();
+        principal.Set(new CovePrincipal
+        {
+            UserId = 1,
+            Username = "reader",
+            Kind = PrincipalKind.User,
+            Roles = new HashSet<string>(),
+            Permissions = new HashSet<string> { Permissions.All },
+        });
+        await using var context = new CoveContext(database.CreateOptions(), principal);
+        var galleries = new GalleryRepository(context);
+        var unrated = new GalleryFilter
+        {
+            ImageFilterCriterion = new()
+            {
+                Mode = RelatedFilterMode.None,
+                ObjectFilter = new ImageFilter { RatingCriterion = new() { Modifier = CriterionModifier.NotNull } },
+            },
+        };
+        Assert.Equal("without cast", Assert.Single((await galleries.FindAsync(unrated, null, Ct)).Items).Title);
+
+        var linked = new GalleryFilter
+        {
+            VideoFilterCriterion = new() { ObjectFilter = new VideoFilter { TitleCriterion = Text("linked", CriterionModifier.Equals) } },
+        };
+        Assert.Equal("with cast", Assert.Single((await galleries.FindAsync(linked, null, Ct)).Items).Title);
+        var expression = Group<GalleryFilter>(FilterExpressionOperator.Or, new() { Filter = linked }, new() { Filter = unrated });
+        Assert.Equal(["with cast", "without cast"], (await galleries.FindAsync(null, new FindFilter { Sort = "title" }, Ct, expression)).Items.Select(g => g.Title));
+    }
+
+    [Fact]
+    public async Task Galleries_IgnoreMediaTheReaderCannotSee()
+    {
+        await using var database = await CovePostgresDatabase.CreateAsync(Ct);
+        await using (var seed = database.CreateContext())
+        {
+            seed.Galleries.Add(new Gallery
+            {
+                ImageGalleries = [new ImageGallery { Image = new Image { Title = "hidden" } }],
+                VideoGalleries = [new VideoGallery { Video = new Video { Title = "hidden" } }],
+            });
+            await seed.SaveChangesAsync(Ct);
+        }
+
+        var reader = new CurrentPrincipalAccessor();
+        reader.Set(new CovePrincipal
+        {
+            UserId = 1,
+            Username = "reader",
+            Kind = PrincipalKind.User,
+            Roles = new HashSet<string>(),
+            Permissions = new HashSet<string> { Permissions.GalleriesRead },
+        });
+        await using var context = new CoveContext(database.CreateOptions(), reader);
+        var galleries = new GalleryRepository(context);
+        Assert.Single((await galleries.FindAsync(null, null, Ct)).Items);
+        foreach (var mode in new[] { RelatedFilterMode.AtLeastOne, RelatedFilterMode.Every, RelatedFilterMode.None })
+        {
+            var images = new GalleryFilter { ImageFilterCriterion = new() { Mode = mode } };
+            var videos = new GalleryFilter { VideoFilterCriterion = new() { Mode = mode } };
+            Assert.Empty((await galleries.FindAsync(images, null, Ct)).Items);
+            Assert.Empty((await galleries.FindAsync(videos, null, Ct)).Items);
+        }
+    }
+
     private static StringCriterion Text(string value, CriterionModifier modifier) => new() { Value = value, Modifier = modifier };
     private static FilterExpressionNode<ImageFilter> ImagePath(string value, CriterionModifier modifier = CriterionModifier.UnderPath)
         => new() { Filter = new ImageFilter { PathCriterion = Text(value, modifier) } };
