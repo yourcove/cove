@@ -1,3 +1,4 @@
+import { SubviewMenu } from "../components/SubviewMenu";
 import { dialogConfirmProps, handleDialogConfirm } from "../keyboard/dialog";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -867,6 +868,14 @@ export function DuplicateFinderPage({ onNavigate }: Props) {
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap gap-1 rounded-lg bg-card p-1" role="tablist" aria-label="Group status">
+                    <SubviewMenu
+                      items={GROUP_FILTERS.map((filter) => ({
+                        label: filter.label,
+                        active: url.status === filter.value,
+                        disabled: filter.value === "queued" && !search.counts.queued && url.status !== "queued",
+                        select: () => updateUrl({ status: filter.value, page: 1 }),
+                      }))}
+                    />
                     {GROUP_FILTERS.map((filter) => {
                       const count =
                         filter.value === "unresolved"

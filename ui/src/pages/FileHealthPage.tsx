@@ -1,3 +1,4 @@
+import { SubviewMenu } from "../components/SubviewMenu";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -554,6 +555,13 @@ export function FileHealthPage({ onNavigate }: Props) {
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="inline-flex rounded-md border border-border p-0.5" role="group" aria-label="Status">
+          <SubviewMenu
+            items={STATUS_FILTERS.map((option) => ({
+              label: option.label,
+              active: url.status === option.value,
+              select: () => updateUrl({ status: option.value, page: 1 }),
+            }))}
+          />
           {STATUS_FILTERS.map((option) => {
             const count = issuesQuery.data?.counts[option.value];
             return (

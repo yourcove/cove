@@ -1,3 +1,4 @@
+import { SubviewMenu } from "./SubviewMenu";
 import type { ListSortOption } from "./listSortOptions";
 import { useResultEscape } from "../hooks/useResultEscape";
 import { focusResults, resultItem, resultListProps } from "../keyboard/resultNavigation";
@@ -112,6 +113,18 @@ import { useOptionalAppConfig } from "../state/AppConfigContext";
 
 export type DisplayMode = "grid" | "list" | "wall" | "research" | "tagger" | "graph" | "byGroup" | "feed" | "vertical";
 
+const viewChoices: Record<DisplayMode, [string, string]> = {
+  grid: ["Grid", "g"],
+  list: ["List", "l"],
+  wall: ["Wall", "w"],
+  research: ["Research", "r"],
+  tagger: ["Tagger", "t"],
+  graph: ["Graph/Tree", "h"],
+  byGroup: ["By Group", "b"],
+  feed: ["Feed", "f"],
+  vertical: ["Vertical Viewer", "k"],
+};
+
 export interface ListPageProps {
   title: string;
   pageKey?: string;
@@ -119,6 +132,7 @@ export interface ListPageProps {
   onFilterChange: (f: FindFilter) => void;
   totalCount: number;
   isLoading?: boolean;
+  showsPreviousResults?: boolean;
   summaryLoading?: boolean;
   /**
    * The total comes from a separate request that has not settled (the Videos aggregate). `totalCount`
@@ -229,6 +243,7 @@ export function ListPage({
   onFilterChange,
   totalCount,
   isLoading = false,
+  showsPreviousResults,
   summaryLoading = false,
   totalCountPending = false,
   totalCountIsLowerBound = false,
@@ -679,98 +694,12 @@ export function ListPage({
       },
       // View switching
       ...(onDisplayModeChange && availableDisplayModes
-        ? [
-            ...(availableDisplayModes.includes("grid")
-              ? [
-                  {
-                    id: "list.view.grid",
-                    keys: "v g",
-                    surface: "list" as const,
-                    action: () => onDisplayModeChange("grid"),
-                  },
-                ]
-              : []),
-            ...(availableDisplayModes.includes("list")
-              ? [
-                  {
-                    id: "list.view.list",
-                    keys: "v l",
-                    surface: "list" as const,
-                    action: () => onDisplayModeChange("list"),
-                  },
-                ]
-              : []),
-            ...(availableDisplayModes.includes("wall")
-              ? [
-                  {
-                    id: "list.view.wall",
-                    keys: "v w",
-                    surface: "list" as const,
-                    action: () => onDisplayModeChange("wall"),
-                  },
-                ]
-              : []),
-            ...(availableDisplayModes.includes("research")
-              ? [
-                  {
-                    id: "list.view.research",
-                    keys: "v r",
-                    surface: "list" as const,
-                    action: () => onDisplayModeChange("research"),
-                  },
-                ]
-              : []),
-            ...(availableDisplayModes.includes("tagger")
-              ? [
-                  {
-                    id: "list.view.tagger",
-                    keys: "v t",
-                    surface: "list" as const,
-                    action: () => onDisplayModeChange("tagger"),
-                  },
-                ]
-              : []),
-            ...(availableDisplayModes.includes("graph")
-              ? [
-                  {
-                    id: "list.view.graph",
-                    keys: "v h",
-                    surface: "list" as const,
-                    action: () => onDisplayModeChange("graph"),
-                  },
-                ]
-              : []),
-            ...(availableDisplayModes.includes("byGroup")
-              ? [
-                  {
-                    id: "list.view.group",
-                    keys: "v b",
-                    surface: "list" as const,
-                    action: () => onDisplayModeChange("byGroup"),
-                  },
-                ]
-              : []),
-            ...(availableDisplayModes.includes("feed")
-              ? [
-                  {
-                    id: "list.view.feed",
-                    keys: "v f",
-                    surface: "list" as const,
-                    action: () => onDisplayModeChange("feed"),
-                  },
-                ]
-              : []),
-            ...(availableDisplayModes.includes("vertical")
-              ? [
-                  {
-                    id: "list.view.vertical",
-                    keys: "v k",
-                    surface: "list" as const,
-                    action: () => onDisplayModeChange("vertical"),
-                  },
-                ]
-              : []),
-          ]
+        ? availableDisplayModes.map((mode) => ({
+            id: `list.view.${mode === "byGroup" ? "group" : mode}`,
+            keys: `v ${viewChoices[mode][1]}`,
+            surface: "list" as const,
+            action: () => onDisplayModeChange(mode),
+          }))
         : []),
       // Selection
       ...(onSelectAll ? [{ id: "list.select.all", keys: "s a", surface: "list" as const, action: onSelectAll }] : []),
@@ -886,6 +815,19 @@ export function ListPage({
 
   return (
     <div className="list-page space-y-0">
+      {onDisplayModeChange && availableDisplayModes && (
+        <SubviewMenu
+          includeToolbar
+          loading={resolvedLoadState.status === "pending" || showsPreviousResults}
+          onSelect={() => focusResults(resultsRef.current, null)}
+          items={availableDisplayModes.map((mode) => ({
+            label: viewChoices[mode][0],
+            mnemonic: viewChoices[mode][1],
+            active: displayMode === mode,
+            select: () => onDisplayModeChange(mode),
+          }))}
+        />
+      )}
       <button type="button" className="keyboard-skip" onClick={jumpToResults}>
         Skip to results
       </button>

@@ -1,3 +1,4 @@
+import { EntityDetailTabs } from "../components/EntityDetailTabs";
 import { savedFilters } from "../api/client";
 import type { FindFilter } from "../api/types";
 import { SavedFilterMenu } from "../components/SavedFilterMenu";
@@ -88,6 +89,112 @@ function setupResults() {
 }
 
 describe("Keyboard navigation", () => {
+  it.each([true, false])(
+    "waits for the new view before focusing results unless interrupted (%s)",
+    async (interrupt) => {
+      const change = vi.fn();
+      const client = new QueryClient();
+      const renderList = (pending: boolean) => (
+        <QueryClientProvider client={client}>
+          <RouteRegistryProvider>
+            <KeyboardShortcutProvider>
+              <ListPage
+                title="Videos"
+                filter={{ page: 1, perPage: 4 }}
+                totalCount={1}
+                onFilterChange={vi.fn()}
+                displayMode="grid"
+                availableDisplayModes={["grid", "list"]}
+                onDisplayModeChange={change}
+                showsPreviousResults={pending}
+              >
+                <div data-result-item>
+                  <button data-result-open>{pending ? "Old" : "New"}</button>
+                </div>
+              </ListPage>
+            </KeyboardShortcutProvider>
+          </RouteRegistryProvider>
+        </QueryClientProvider>
+      );
+      const user = userEvent.setup();
+      const { rerender } = render(renderList(true));
+      await user.keyboard("vl");
+      expect(change).toHaveBeenCalledWith("list");
+      await user.keyboard("vvg");
+      expect(change).toHaveBeenLastCalledWith("grid");
+      expect(screen.getByText("Old")).not.toHaveFocus();
+      if (interrupt) await user.keyboard("/");
+      expect(document.activeElement?.hasAttribute("data-list-search")).toBe(interrupt);
+      rerender(renderList(false));
+      expect(document.activeElement === screen.getByText("New")).toBe(!interrupt);
+    },
+  );
+  it("keeps tab keys stable and focuses the selected toolbar view once its results arrive", async () => {
+    const change = vi.fn();
+    const page = (loading: boolean) => (
+      <KeyboardShortcutProvider>
+        <EntityDetailTabs tabs={[{ key: "videos", label: "Videos" }]} activeTab="videos" onTabChange={change} />
+        <div data-subview-results>
+          <button data-subview="Vertical Viewer" data-layout-key="k">
+            Vertical Viewer
+          </button>
+          <button data-subview="Suspicious" data-mnemonic="s">
+            Suspicious
+          </button>
+          {loading ? (
+            <p data-subview-loading>Loading</p>
+          ) : (
+            <div data-result-list>
+              <div data-result-item>
+                <button data-result-select>Appearance</button>
+              </div>
+            </div>
+          )}
+        </div>
+      </KeyboardShortcutProvider>
+    );
+    const { rerender } = render(page(true));
+    const user = userEvent.setup();
+    await user.keyboard("vv");
+    expect(screen.getByRole("menuitem", { name: "Videos" })).toHaveAttribute("aria-keyshortcuts", "v");
+    expect(screen.getByRole("menuitem", { name: "Vertical Viewer" })).toHaveAttribute("aria-keyshortcuts", "k");
+    await user.keyboard("s");
+    rerender(page(false));
+    await waitFor(() => expect(screen.getByText("Appearance")).toHaveFocus());
+  });
+  it("chooses enabled detail tabs with v v, arrows or a mnemonic without stealing typing", async () => {
+    const change = vi.fn();
+    render(
+      <KeyboardShortcutProvider>
+        <input aria-label="Draft" />
+        <EntityDetailTabs
+          tabs={[
+            { key: "videos", label: "Videos" },
+            { key: "images", label: "Images", disabled: true },
+            { key: "history", label: "History" },
+          ]}
+          activeTab="videos"
+          onTabChange={change}
+        />
+      </KeyboardShortcutProvider>,
+    );
+    const user = userEvent.setup();
+    const field = screen.getByRole("textbox");
+    await user.type(field, "vvh");
+    expect(field).toHaveValue("vvh");
+    const trigger = screen.getByRole("tab", { name: "Videos" });
+    trigger.focus();
+    await user.keyboard("vv");
+    const menu = screen.getByRole("menu", { name: "Switch view" });
+    expect(within(menu).queryByText("Images")).toBeNull();
+    await user.keyboard("{ArrowDown}{Escape}");
+    expect(trigger).toHaveFocus();
+    expect(change).not.toHaveBeenCalled();
+    await user.keyboard("vv{ArrowDown}{Enter}");
+    expect(change).toHaveBeenCalledWith("history");
+    await user.keyboard("vvh");
+    expect(change).toHaveBeenCalledTimes(2);
+  });
   it("lets rating arrows and digits adjust stars without seeking a playing video", async () => {
     const seek = vi.fn(),
       rate = vi.fn();

@@ -1,3 +1,4 @@
+import { SubviewMenu } from "./SubviewMenu";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { getBuiltInNavigationIcon } from "./navigationItems";
 
@@ -47,6 +48,18 @@ export function EntityDetailTabs({ tabs, activeTab, onTabChange, className = "" 
 
   return (
     <div data-entity-detail-tabs className={["w-full border-b border-border", className].filter(Boolean).join(" ")}>
+      <SubviewMenu
+        includeToolbar
+        items={tabs.map((tab, index) => ({
+          label: tab.label,
+          active: tab.key === activeTab,
+          disabled: tab.disabled,
+          select: () => {
+            scrollerRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[index]?.focus();
+            onTabChange(tab.key);
+          },
+        }))}
+      />
       <div
         ref={scrollerRef}
         className="overflow-x-auto px-1 [mask-image:linear-gradient(to_right,transparent,black_12px,black_calc(100%-12px),transparent)] sm:px-0 sm:[mask-image:none]"

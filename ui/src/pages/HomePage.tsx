@@ -1,3 +1,4 @@
+import { SubviewMenu } from "../components/SubviewMenu";
 import { dialogConfirmProps, handleDialogConfirm } from "../keyboard/dialog";
 import {
   useDashboardNavigation,
@@ -1040,6 +1041,18 @@ function DashboardTabs({
       data-fade-end={fade.end || undefined}
       className="dashboard-tabs-fade scrollbar-hide relative min-w-0 flex-1 overflow-x-auto sm:overflow-visible"
     >
+      {!disabled && items.length > 1 && (
+        <SubviewMenu
+          items={items.map((item) => ({
+            label: item.name,
+            active: item.id === current,
+            select: () => {
+              if (item.id !== current)
+                onNavigate(item.isDefault ? { page: "home" } : { page: "dashboard", id: item.id });
+            },
+          }))}
+        />
+      )}
       <ol className="flex items-center whitespace-nowrap py-1 text-lg sm:flex-wrap sm:text-xl">
         {items.map((item, index) => {
           const isCurrent = item.id === current;

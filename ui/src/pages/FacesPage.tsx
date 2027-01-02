@@ -816,6 +816,15 @@ export function FacesPage({ onNavigate }: Props) {
               type="button"
               className="rounded-lg border border-border px-3 py-1.5 text-sm text-secondary hover:bg-card-hover hover:text-accent"
               title="Unlinked faces in more than one video that match no performer: people who keep appearing and have not been identified"
+              data-subview="Recurring, not identified"
+              data-mnemonic="r"
+              aria-pressed={
+                linkedCriterion?.value === false &&
+                ignoredCriterion?.value === false &&
+                hasSuggestionCriterion?.value === false &&
+                videoCountCriterion?.modifier === "GREATER_THAN" &&
+                videoCountCriterion.value === 1
+              }
               onClick={showRecurringUnidentified}
             >
               Recurring, not identified
@@ -825,6 +834,9 @@ export function FacesPage({ onNavigate }: Props) {
                 type="button"
                 className="rounded-lg border border-border px-3 py-1.5 text-sm text-accent hover:bg-card-hover"
                 title="Linked faces with appearances that may show someone else"
+                data-subview="Suspicious faces"
+                data-mnemonic="s"
+                aria-pressed={opensSuspicious}
                 onClick={showSuspicious}
               >
                 Suspicious faces ({suspiciousFaceCount.toLocaleString()})
@@ -839,6 +851,7 @@ export function FacesPage({ onNavigate }: Props) {
         onFilterChange={handleFilterChange}
         totalCount={totalCount}
         isLoading={isLoading}
+        showsPreviousResults={listData.showsPreviousResults}
         error={listData.loadError}
         onRetry={() => {
           void listData.refetch();

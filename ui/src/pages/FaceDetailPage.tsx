@@ -1028,7 +1028,11 @@ function FaceDetailPage({ id, onNavigate }: Props) {
             onRetry={() => {
               void retryAppearances();
             }}
-            loading={<div className="text-sm text-secondary">Loading appearances...</div>}
+            loading={
+              <div data-subview-loading role="status" className="text-sm text-secondary">
+                Loading appearances...
+              </div>
+            }
             empty={
               <div className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-sm text-secondary">
                 No appearances currently point to this face cluster.
@@ -1082,7 +1086,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
     </FaceAppearancesListScope>
   );
   const appearancesContent = (
-    <div className="space-y-4">
+    <div data-subview-results className="space-y-4">
       {canReviewSuspicious ? (
         <div
           className="inline-flex rounded-lg border border-border p-0.5"
@@ -1095,6 +1099,8 @@ function FaceDetailPage({ id, onNavigate }: Props) {
               type="button"
               aria-pressed={showsSuspicious === (view === "suspicious")}
               className="rounded-md px-3 py-1 text-sm text-secondary hover:text-foreground aria-pressed:bg-accent/15 aria-pressed:text-accent"
+              data-subview={view ? "Suspicious" : "All"}
+              data-mnemonic={view ? "s" : "a"}
               onClick={() => setAppearanceView(view)}
             >
               {view ? "Suspicious" : "All"}

@@ -1,3 +1,4 @@
+import { SubviewMenu } from "../components/SubviewMenu";
 import { useConfirmation } from "../components/useConfirmation";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -2291,6 +2292,15 @@ export function SettingsPage() {
 
   return (
     <div className="grid min-w-0 gap-4 lg:gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
+      <SubviewMenu
+        items={visibleSettingsGroups.flatMap((group) =>
+          group.tabs.map((tab) => ({
+            label: tab.label,
+            active: resolvedActiveTab === tab.key,
+            select: () => void selectSettingsTab(tab.key),
+          })),
+        )}
+      />
       <aside className="min-w-0 rounded-2xl border border-border bg-surface p-2 lg:sticky lg:top-16 lg:max-h-[calc(100vh-5rem)] lg:overflow-y-auto">
         <button
           type="button"

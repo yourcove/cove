@@ -331,6 +331,7 @@ export function FaceReviewPanel({
                     key={key}
                     aria-pressed={active}
                     disabled={saving}
+                    data-subview={key === "issues" ? "Conflicts" : categories[key].label}
                     onClick={() => switchCategory(key)}
                     className={
                       "rounded-lg px-3 py-1.5 text-sm transition-colors disabled:opacity-60 " +
@@ -348,6 +349,7 @@ export function FaceReviewPanel({
             className="text-sm text-secondary hover:text-accent aria-pressed:text-accent disabled:opacity-60"
             aria-pressed={category === "rejected"}
             disabled={saving}
+            data-subview="View rejected"
             onClick={() => switchCategory("rejected")}
           >
             View rejected

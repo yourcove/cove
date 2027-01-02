@@ -83,6 +83,12 @@ export function KeyboardShortcutsDialog({ open, onClose }: { open: boolean; onCl
           In confirmation and edit dialogs, press Ctrl+Enter or Cmd+Enter for the primary action and Escape to cancel.
           Choose explicitly when there are competing actions.
         </p>
+        {activeActionIds.has("page.subviews") && !!effectiveBindings["page.subviews"]?.length && (
+          <p className="mx-6 mt-4 text-sm text-secondary">
+            In Switch view, press a displayed key or use ↑ and ↓ then Enter. Escape closes the menu without changing
+            views.
+          </p>
+        )}
         {appearances && activeActionIds.has("list.focus.results") && (
           <p className="mx-6 mt-4 text-sm text-secondary">
             Use arrows, Home or End to move between appearances. Space toggles selection. Escape clears it.

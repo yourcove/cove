@@ -258,7 +258,7 @@ export function FaceSuspiciousAppearances({
   const navigation = useAppearanceNavigation(!!data, selected.length > 0 && !working ? clear : undefined);
   if (query.isLoading) {
     return (
-      <p className="text-sm text-secondary" role="status">
+      <p data-subview-loading className="text-sm text-secondary" role="status">
         Comparing appearances...
       </p>
     );
