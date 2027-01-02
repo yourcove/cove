@@ -1,3 +1,5 @@
+import { activitySorts, type ListSortOption } from "./listSortOptions";
+import { ActivitySortOptions } from "./ActivitySortOptions";
 import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, SlidersHorizontal } from "lucide-react";
 import type { FindFilter } from "../api/types";
@@ -28,19 +30,21 @@ const VIDEO_SORT_OPTIONS = [
   { value: "date", label: "Date" },
   { value: "production_date", label: "Production Date" },
   { value: "title", label: "Title" },
-  { value: "rating", label: "Rating" },
+  activitySorts.rating,
+  activitySorts.lastRated,
   { value: "duration", label: "Duration" },
   { value: "path", label: "Path" },
 ];
 
-const SORT_OPTIONS_BY_ENTITY: Record<string, { value: string; label: string }[]> = {
+const SORT_OPTIONS_BY_ENTITY: Record<string, ListSortOption[]> = {
   video: VIDEO_SORT_OPTIONS,
   image: [
     { value: "updated_at", label: "Recently Updated" },
     { value: "created_at", label: "Recently Added" },
     { value: "date", label: "Date" },
     { value: "title", label: "Title" },
-    { value: "rating", label: "Rating" },
+    activitySorts.rating,
+    activitySorts.lastRated,
     { value: "path", label: "Path" },
   ],
   audio: [
@@ -49,7 +53,8 @@ const SORT_OPTIONS_BY_ENTITY: Record<string, { value: string; label: string }[]>
     { value: "date", label: "Date" },
     { value: "title", label: "Title" },
     { value: "duration", label: "Duration" },
-    { value: "rating", label: "Rating" },
+    activitySorts.rating,
+    activitySorts.lastRated,
     { value: "file_size", label: "File Size" },
     { value: "file_mod_time", label: "File Modified" },
     { value: "file_count", label: "File Count" },
@@ -66,7 +71,8 @@ const SORT_OPTIONS_BY_ENTITY: Record<string, { value: string; label: string }[]>
     { value: "title", label: "Title" },
     { value: "words", label: "Word Count" },
     { value: "pages", label: "Page Count" },
-    { value: "rating", label: "Rating" },
+    activitySorts.rating,
+    activitySorts.lastRated,
     { value: "file_size", label: "File Size" },
     { value: "file_mod_time", label: "File Modified" },
     { value: "file_count", label: "File Count" },
@@ -345,11 +351,7 @@ export function DynamicGroupFilterEditor({ queryJson, onChange }: DynamicGroupFi
                     }
                     className="w-full rounded border border-border bg-input px-3 py-2 text-sm text-foreground focus:border-accent focus:outline-none"
                   >
-                    {sortOptions.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
+                    <ActivitySortOptions options={sortOptions} />
                   </select>
                 </Field>
                 <button

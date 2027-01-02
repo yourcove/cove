@@ -1,4 +1,5 @@
-export const IMAGE_SORT_OPTIONS: { value: string; label: string }[] = [
+import { activitySorts, type ListSortOption } from "./listSortOptions";
+export const IMAGE_SORT_OPTIONS: ListSortOption[] = [
   { value: "updated_at", label: "Updated At" },
   { value: "created_at", label: "Created At" },
   { value: "date", label: "Date" },
@@ -7,8 +8,9 @@ export const IMAGE_SORT_OPTIONS: { value: string; label: string }[] = [
   { value: "resolution", label: "Resolution" },
   { value: "path", label: "Path" },
   { value: "title", label: "Title" },
-  { value: "rating", label: "Rating" },
-  { value: "like_counter", label: "Likes" },
+  activitySorts.rating,
+  activitySorts.lastRated,
+  activitySorts.likes,
   { value: "performer_count", label: "Performer Count" },
   { value: "face_count", label: "Face Count" },
   { value: "tag_count", label: "Tag Count" },

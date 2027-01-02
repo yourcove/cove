@@ -3800,6 +3800,7 @@ export interface VideoFilterCriteria {
   tagIds?: number[];
   performerIds?: number[];
   ratingCriterion?: IntCriterion;
+  lastRatedAtCriterion?: TimestampCriterion;
   likeCounterCriterion?: IntCriterion;
   likedAtCriterion?: TimestampCriterion;
   favoriteCriterion?: BoolCriterion;
@@ -3896,6 +3897,7 @@ export interface PerformerFilterCriteria {
   tagIds?: number[];
   nameCriterion?: StringCriterion;
   ratingCriterion?: IntCriterion;
+  lastRatedAtCriterion?: TimestampCriterion;
   ageCriterion?: IntCriterion;
   genderCriterion?: StringCriterion;
   ethnicityCriterion?: StringCriterion;
@@ -3961,6 +3963,7 @@ export interface TagFilterCriteria {
   /** Whether the tag has a stored image or an image override. */
   hasImageCriterion?: BoolCriterion;
   ratingCriterion?: IntCriterion;
+  lastRatedAtCriterion?: TimestampCriterion;
   videoCountCriterion?: IntCriterion;
   videoCountIncludesChildren?: boolean;
   performerCountCriterion?: IntCriterion;
@@ -4008,6 +4011,7 @@ export interface StudioFilterCriteria {
   parentId?: number;
   tagIds?: number[];
   ratingCriterion?: IntCriterion;
+  lastRatedAtCriterion?: TimestampCriterion;
   favoriteCriterion?: BoolCriterion;
   saveForLaterCriterion?: BoolCriterion;
   /** Whether the studio has a stored image or an image override. */
@@ -4044,6 +4048,7 @@ export interface GalleryFilterCriteria {
   tagIds?: number[];
   performerIds?: number[];
   ratingCriterion?: IntCriterion;
+  lastRatedAtCriterion?: TimestampCriterion;
   organizedCriterion?: BoolCriterion;
   tagsCriterion?: MultiIdCriterion;
   performersCriterion?: MultiIdCriterion;
@@ -4087,6 +4092,7 @@ export interface ImageFilterCriteria {
   tagIds?: number[];
   performerIds?: number[];
   ratingCriterion?: IntCriterion;
+  lastRatedAtCriterion?: TimestampCriterion;
   organizedCriterion?: BoolCriterion;
   tagsCriterion?: MultiIdCriterion;
   performersCriterion?: MultiIdCriterion;
@@ -4128,6 +4134,7 @@ export interface ImageFilterCriteria {
 
 export interface AudioFilterCriteria {
   ratingCriterion?: IntCriterion;
+  lastRatedAtCriterion?: TimestampCriterion;
   favoriteCriterion?: BoolCriterion;
   saveForLaterCriterion?: BoolCriterion;
   titleCriterion?: StringCriterion;
@@ -4171,6 +4178,7 @@ export interface AudioFilterCriteria {
 
 export interface TextFilterCriteria {
   ratingCriterion?: IntCriterion;
+  lastRatedAtCriterion?: TimestampCriterion;
   favoriteCriterion?: BoolCriterion;
   saveForLaterCriterion?: BoolCriterion;
   titleCriterion?: StringCriterion;
@@ -4212,6 +4220,7 @@ export interface GroupFilterCriteria {
   studioId?: number;
   nameCriterion?: StringCriterion;
   ratingCriterion?: IntCriterion;
+  lastRatedAtCriterion?: TimestampCriterion;
   favoriteCriterion?: BoolCriterion;
   saveForLaterCriterion?: BoolCriterion;
   /** Whether the group has its own front image. A picture borrowed from one of its items does not count. */
@@ -4684,7 +4693,12 @@ export interface ExtensionListFilterOption {
   label: string;
 }
 
+export type ListCategory = "library" | "activity";
+
 export interface ExtensionListFilterContribution {
+  /** Defaults to Library. Use activity for personal data. */
+  category?: ListCategory;
+  readonly extensionName?: string;
   id: string;
   entityType: string;
   label: string;
@@ -4701,6 +4715,9 @@ export interface ExtensionListFilterContribution {
 }
 
 export interface ExtensionListSortContribution {
+  /** Defaults to Library. Use activity for personal data. */
+  category?: ListCategory;
+  readonly extensionName?: string;
   id: string;
   entityType: string;
   label: string;

@@ -1249,11 +1249,16 @@ describe("FilterDialog", () => {
     expect(screen.getByRole("tab", { name: "Custom" })).toHaveFocus();
 
     const groups = within(screen.getByRole("tablist", { name: "Available filter criteria" })).getAllByRole("region");
-    expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual(["Pinned", "All filters", "Related items"]);
+    expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual([
+      "Pinned",
+      "Library",
+      "My Activity",
+      "Related items",
+    ]);
     expect(within(groups[0]).getByRole("tab", { name: "Custom" })).toBeInTheDocument();
     expect(within(groups[0]).getByRole("button", { name: "Unpin Custom" })).toBeInTheDocument();
     expect(within(groups[1]).getByRole("tab", { name: "Title" })).toBeInTheDocument();
-    expect(within(groups[2]).getByRole("tab", { name: "Related Performers" })).toBeInTheDocument();
+    expect(within(groups[3]).getByRole("tab", { name: "Related Performers" })).toBeInTheDocument();
     expect(localStorage.getItem("filter-pinned")).toBe(JSON.stringify(["custom"]));
   });
 
@@ -1284,7 +1289,8 @@ describe("FilterDialog", () => {
     expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual([
       "Active",
       "Pinned",
-      "All filters",
+      "Library",
+      "My Activity",
       "Related items",
     ]);
     expect(within(groups[0]).getByRole("tab", { name: "Title" })).toHaveAccessibleDescription("Active filter");
@@ -1293,8 +1299,9 @@ describe("FilterDialog", () => {
     expect(within(groups[0]).getByRole("button", { name: "Unpin Custom" })).toBeInTheDocument();
     expect(within(groups[1]).getByRole("tab", { name: "Rating" })).toBeInTheDocument();
     expect(within(groups[1]).queryByRole("tab", { name: "Title" })).not.toBeInTheDocument();
+    expect(within(groups[3]).getByRole("tab", { name: "Playback" })).toBeInTheDocument();
     expect(within(groups[2]).queryByRole("tab", { name: "Title" })).not.toBeInTheDocument();
-    expect(within(groups[3]).getByRole("tab", { name: "Related Performers" })).toBeInTheDocument();
+    expect(within(groups[4]).getByRole("tab", { name: "Related Performers" })).toBeInTheDocument();
   });
 
   it("keeps pin controls out of the tab order while allowing arrow-key access from the selected criterion", async () => {
@@ -6128,4 +6135,28 @@ it("applies sanitized custom sections alongside an advanced expression", () => {
   );
   fireEvent.click(screen.getByRole("button", { name: "Apply" }));
   expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ customFieldCriteria: ["normalized"] }));
+});
+
+it("groups rating properties and keeps the score when switching to Last Rated", () => {
+  const onApply = vi.fn();
+  renderWithQueryClient(
+    <FilterDialog
+      open
+      onClose={vi.fn()}
+      criteria={VIDEO_CRITERIA}
+      activeFilter={{ ratingCriterion: { value: 80, modifier: "GREATER_THAN" } }}
+      onApply={onApply}
+    />,
+  );
+  fireEvent.click(screen.getByRole("tab", { name: /^Rating/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Last Rated" }));
+  expect(screen.getByRole("button", { name: "Last Rated" })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(screen.getByRole("button", { name: "Not Null" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  expect(onApply).toHaveBeenCalledWith(
+    expect.objectContaining({
+      ratingCriterion: { value: 80, modifier: "GREATER_THAN" },
+      lastRatedAtCriterion: expect.objectContaining({ modifier: "NOT_NULL" }),
+    }),
+  );
 });

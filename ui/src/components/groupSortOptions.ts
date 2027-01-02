@@ -1,8 +1,10 @@
-export const GROUP_SORT_OPTIONS: { value: string; label: string }[] = [
+import { activitySorts, type ListSortOption } from "./listSortOptions";
+export const GROUP_SORT_OPTIONS: ListSortOption[] = [
   { value: "sort_order", label: "Manual Order" },
   { value: "name", label: "Name" },
   { value: "date", label: "Date" },
-  { value: "rating", label: "Rating" },
+  activitySorts.rating,
+  activitySorts.lastRated,
   { value: "random", label: "Random" },
   { value: "created_at", label: "Created At" },
   { value: "updated_at", label: "Updated At" },

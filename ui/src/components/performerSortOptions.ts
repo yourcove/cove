@@ -1,6 +1,8 @@
-export const PERFORMER_SORT_OPTIONS: { value: string; label: string }[] = [
+import { activitySorts, type ListSortOption } from "./listSortOptions";
+export const PERFORMER_SORT_OPTIONS: ListSortOption[] = [
   { value: "name", label: "Name" },
-  { value: "rating", label: "Rating" },
+  activitySorts.rating,
+  activitySorts.lastRated,
   { value: "video_count", label: "Video Count" },
   { value: "audio_count", label: "Audio Count" },
   { value: "text_count", label: "Text Count" },
@@ -11,11 +13,11 @@ export const PERFORMER_SORT_OPTIONS: { value: string; label: string }[] = [
   { value: "total_file_size", label: "Total File Size" },
   { value: "tag_count", label: "Tag Count" },
   { value: "career_length", label: "Career Length" },
-  { value: "last_like_at", label: "Last Like At" },
-  { value: "last_played_at", label: "Last Played At" },
+  activitySorts.lastLiked,
+  activitySorts.lastPlayed,
   { value: "measurements", label: "Measurements" },
-  { value: "like_counter", label: "Likes" },
-  { value: "play_count", label: "Play Count" },
+  activitySorts.likes,
+  activitySorts.playCount,
   { value: "birthdate", label: "Birthdate" },
   { value: "height", label: "Height" },
   { value: "weight", label: "Weight" },

@@ -1,3 +1,5 @@
+import type { ListSortOption } from "./listSortOptions";
+import { ActivitySortOptions } from "./ActivitySortOptions";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, GripVertical, Plus, Shuffle, X } from "lucide-react";
 import type { FindFilter, SortClause } from "../api/types";
@@ -13,7 +15,7 @@ import {
 interface MultiSortControlProps {
   filter: FindFilter;
   onFilterChange: (filter: FindFilter) => void;
-  options: { value: string; label: string }[];
+  options: ListSortOption[];
   multiSortKeys?: readonly string[];
 }
 
@@ -163,12 +165,9 @@ export function MultiSortControl({ filter, onFilterChange, options, multiSortKey
             onChange={(event) => changePrimary(event.target.value)}
             className={`${toolbarSelectClass} min-w-[8.5rem] max-w-[10rem]`}
             aria-label="Primary sort"
+            title={options.find((option) => option.value === primary.key)?.extensionName}
           >
-            {options.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
+            <ActivitySortOptions options={options} />
           </select>
 
           {primary.key !== "relevance" && (
@@ -286,12 +285,9 @@ export function MultiSortControl({ filter, onFilterChange, options, multiSortKey
                     onChange={(event) => updateClause(index, { key: event.target.value })}
                     className={`${toolbarSelectClass} min-w-0 flex-1`}
                     aria-label={`Sort level ${index + 1}`}
+                    title={multiOptions.find((option) => option.value === clause.key)?.extensionName}
                   >
-                    {multiOptions.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
+                    <ActivitySortOptions options={multiOptions} />
                   </select>
                   <button
                     type="button"

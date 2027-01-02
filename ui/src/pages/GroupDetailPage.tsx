@@ -1,3 +1,4 @@
+import { activitySorts } from "../components/listSortOptions";
 import { splitComposition } from "../utils/savedFilterComposition";
 import { createRouteLinkProps } from "../components/cardNavigation";
 import type { Route } from "../router/location";
@@ -149,7 +150,7 @@ const GROUP_ITEM_SORT_OPTIONS = [
   { value: "code", label: "Code" },
   { value: "date", label: "Date" },
   { value: "kind", label: "Type" },
-  { value: "rating", label: "Rating" },
+  activitySorts.rating,
   { value: "organized", label: "Organized" },
   { value: "path", label: "Path" },
   { value: "url", label: "URL" },
@@ -189,7 +190,7 @@ const GROUP_ITEM_CRITERIA: CriterionDefinition[] = [
       { value: "segment", label: "Segments" },
     ],
   },
-  { id: "rating", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
+  { id: "rating", category: "activity", label: "Rating", type: "rating", filterKey: "ratingCriterion" },
   { id: "organized", label: "Organized", type: "bool", filterKey: "organizedCriterion" },
   { id: "path", label: "Path", type: "path", filterKey: "pathCriterion" },
   { id: "url", label: "URL", type: "string", filterKey: "urlCriterion" },
@@ -3126,7 +3127,8 @@ function GroupVideosPanel({
       sortOptions={[
         { value: "title", label: "Title" },
         { value: "date", label: "Date" },
-        { value: "rating", label: "Rating" },
+        activitySorts.rating,
+        activitySorts.lastRated,
         { value: "created_at", label: "Created At" },
       ]}
       zoomLevel={zoomLevel}

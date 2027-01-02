@@ -1,3 +1,4 @@
+import type { ListSortOption } from "./listSortOptions";
 import { useResultEscape } from "../hooks/useResultEscape";
 import { focusResults, resultItem, resultListProps } from "../keyboard/resultNavigation";
 import {
@@ -130,7 +131,7 @@ export interface ListPageProps {
   onRetry?: () => void;
   loadState?: QueryLoadState<unknown>;
   children: ReactNode;
-  sortOptions?: { value: string; label: string }[];
+  sortOptions?: ListSortOption[];
   multiSortKeys?: readonly string[];
   displayMode?: DisplayMode;
   onDisplayModeChange?: (mode: DisplayMode) => void;
@@ -196,13 +197,15 @@ export interface ListPageProps {
   extraFilterChips?: ExtraFilterChip[];
 }
 const DEFAULT_ZOOM_LEVEL = 1;
-function createExtensionSortOption(contribution: ExtensionListSortContribution) {
+function createExtensionSortOption(contribution: ExtensionListSortContribution): ListSortOption | null {
   const value =
     contribution.sortKey ||
     (contribution.customFieldKey
       ? `custom:${contribution.customFieldType || "text"}:${contribution.customFieldKey}`
       : undefined);
-  return value ? { value, label: contribution.label } : null;
+  return value
+    ? { value, label: contribution.label, category: contribution.category, extensionName: contribution.extensionName }
+    : null;
 }
 
 function createUnavailableCustomSortOption(key: string) {
@@ -404,7 +407,7 @@ export function ListPage({
     () =>
       getListSortsForEntity(listEntityType)
         .map(createExtensionSortOption)
-        .filter((item): item is { value: string; label: string } => item != null),
+        .filter((item): item is ListSortOption => item != null),
     [getListSortsForEntity, listEntityType],
   );
   const { data: customFieldDefinitions = [] } = useCustomFieldDefinitions(
@@ -490,7 +493,9 @@ export function ListPage({
         label: `Custom: ${definition.label || definition.key}`,
       }),
     );
-    const baseOptions = [...(sortOptions ?? []), ...extensionSortOptions, ...customSortOptions];
+    const declared = [...(sortOptions ?? []), ...extensionSortOptions];
+    const declaredKeys = new Set(declared.map((option) => option.value));
+    const baseOptions = [...declared, ...customSortOptions.filter((option) => !declaredKeys.has(option.value))];
     const mergedOptions = disableRelevanceSort
       ? baseOptions
       : withRelevanceSortOption(baseOptions, { listEntityType, filter });

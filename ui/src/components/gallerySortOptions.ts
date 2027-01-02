@@ -1,3 +1,4 @@
+import { activitySorts } from "./listSortOptions";
 export const GALLERY_SORT_OPTIONS = [
   { value: "updated_at", label: "Updated At" },
   { value: "created_at", label: "Created At" },
@@ -10,9 +11,10 @@ export const GALLERY_SORT_OPTIONS = [
   { value: "code", label: "Studio Code" },
   { value: "photographer", label: "Photographer" },
   { value: "organized", label: "Organized" },
-  { value: "rating", label: "Rating" },
-  { value: "like_counter", label: "Likes" },
-  { value: "last_like_at", label: "Last Liked Date" },
+  activitySorts.rating,
+  activitySorts.lastRated,
+  activitySorts.likes,
+  activitySorts.lastLiked,
   { value: "image_count", label: "Image Count" },
   { value: "video_count", label: "Video Count" },
   { value: "performer_count", label: "Performer Count" },
