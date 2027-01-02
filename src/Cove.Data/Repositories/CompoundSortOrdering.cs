@@ -233,6 +233,13 @@ public sealed class CompoundSortQuery<TEntity> where TEntity : class
         _ordered = CompoundSortOrdering.Append(_query, _ordered, rowSelector, descending);
     }
 
+    public void AppendLastRated(bool descending)
+    {
+        if (!_hasRating) return;
+        _ordered = CompoundSortOrdering.Append(_query, _ordered, row => row.Rating == null, false);
+        _ordered = CompoundSortOrdering.Append(_query, _ordered, row => row.Rating == null ? (DateTime?)null : row.Rating.UpdatedAt, descending);
+    }
+
     public void AppendRating(bool descending)
     {
         if (!_hasRating) return;

@@ -434,6 +434,7 @@ public class VideoRepository : IVideoRepository, IVideoResearchBins
 
             // Advanced criteria
             query = EngagementQueryHelpers.ApplyRatingCriterion(_db, query, currentUserId, RatingHostType.Video, filter.RatingCriterion);
+            query = EngagementQueryHelpers.ApplyLastRatedCriterion(_db, query, RatingHostType.Video, filter.LastRatedAtCriterion);
             query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, currentUserId, AffinityHostType.Video, filter.FavoriteCriterion);
             query = EngagementQueryHelpers.ApplySaveForLaterCriterion(_db, query, currentUserId, AffinityHostType.Video, filter.SaveForLaterCriterion);
             query = EngagementQueryHelpers.ApplyAffinityIntCriterion(_db, query, currentUserId, AffinityHostType.Video, nameof(UserEntityAffinity.LikeCount), filter.LikeCounterCriterion);
@@ -639,6 +640,7 @@ public class VideoRepository : IVideoRepository, IVideoResearchBins
             // Without a missing-title flag, like the single title sort, so both put missing titles in the same place.
             ["title"] = (compound, desc) => compound.Append(video => video.Title, desc),
             ["rating"] = (compound, desc) => compound.AppendRating(desc),
+            ["last_rated_at"] = (compound, desc) => compound.AppendLastRated(desc),
             ["play_count"] = (compound, desc) => compound.AppendAffinityInt(nameof(UserEntityAffinity.ViewCount), desc),
             ["like_counter"] = (compound, desc) => compound.AppendAffinityInt(nameof(UserEntityAffinity.LikeCount), desc),
             ["last_like_at"] = (compound, desc) => compound.AppendInteractionTimestamp(desc),
@@ -696,7 +698,7 @@ public class VideoRepository : IVideoRepository, IVideoResearchBins
             AffinityHostType.Video,
             RatingHostType.Video,
             includeAffinity: clauses.Any(clause => AffinityMultiSortKeys.Contains(clause.Key)),
-            includeRating: clauses.Any(clause => clause.Key.Equals("rating", StringComparison.OrdinalIgnoreCase)),
+            includeRating: clauses.Any(EngagementQueryHelpers.RequiresRating),
             interactionHostType: InteractionHostType.Video,
             interactionKind: InteractionKind.LikeCount,
             includeInteraction: clauses.Any(clause => clause.Key.Equals("last_like_at", StringComparison.OrdinalIgnoreCase)));
@@ -733,6 +735,7 @@ public class VideoRepository : IVideoRepository, IVideoResearchBins
             "date" => ApplyDateSort(query, s => s.Date, desc),
             "production_date" => ApplyDateSort(query, s => s.ProductionDate, desc),
             "rating" => EngagementQueryHelpers.ApplyRatingSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Video, desc),
+            "last_rated_at" => EngagementQueryHelpers.ApplyLastRatedSort(_db, query, RatingHostType.Video, desc),
             "play_count" => EngagementQueryHelpers.ApplyAffinityIntSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Video, nameof(UserEntityAffinity.ViewCount), desc),
             "like_counter" => EngagementQueryHelpers.ApplyAffinityIntSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Video, nameof(UserEntityAffinity.LikeCount), desc),
             "last_like_at" => EngagementQueryHelpers.ApplyInteractionTimestampSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), InteractionHostType.Video, InteractionKind.LikeCount, desc),
