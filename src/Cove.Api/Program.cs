@@ -367,6 +367,17 @@ try
 
     // Job service (background task processing)
     builder.Services.AddHttpContextAccessor();
+    // Use existing public contract types so extensions compiled with the published SDK
+    // can request the same page projection as the built-in video list.
+    builder.Services.AddScoped<Func<IReadOnlyList<Cove.Core.Entities.Video>, CancellationToken, Task<List<VideoDto>>>>(sp =>
+    {
+        var presenter = new Cove.Api.Controllers.VideosController.VideoListPresenter(
+            sp.GetRequiredService<CoveContext>(), sp.GetRequiredService<CustomFieldService>(),
+            sp.GetRequiredService<IHttpContextAccessor>().HttpContext,
+            sp.GetRequiredService<ICurrentPrincipalAccessor>().Current?.Has(Cove.Core.Auth.Permissions.FilesRead) == true,
+            sp.GetRequiredService<CoveConfiguration>(), sp.GetService<HealthCheckRegistry>());
+        return presenter.MapAsync;
+    });
     builder.Services.AddSingleton<JobRequestCapture>();
     builder.Services.AddSingleton<JobHistoryStore>();
     builder.Services.AddSingleton<IJobHistoryStore>(sp => sp.GetRequiredService<JobHistoryStore>());

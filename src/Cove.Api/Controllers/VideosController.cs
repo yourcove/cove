@@ -76,11 +76,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         };
 
         var (items, totalCount) = await videoRepo.FindAsync(filter, findFilter, ct);
-        var tagIdsByVideo = await EffectiveTagDtoLoader.LoadIdsAsync(db, AffinityHostType.Video, items.Select(video => video.Id), ct);
-        var favorites = await EngagementQueryHelpers.GetCatalogFavoritesAsync(db, ct);
-        var customFieldValues = await customFields.GetValuesAsync(CustomFieldEntityTypes.Video, items.Select(video => video.Id), ct);
-        var handEdited = await VideoHandEdits.LoadAsync(db, items, ct);
-        var dtos = await AttachHealthAsync(items.Select(video => MapListToDto(video, favorites, GetCustomFields(customFieldValues, video.Id), tagIdsByVideo, handEdited)).ToList(), ct);
+        var dtos = await ListPresenter.MapAsync(items, ct);
         return Ok(new PaginatedResponse<VideoDto>(dtos, totalCount, page, perPage));
     }
 
@@ -240,7 +236,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         var entries = rows.Select(row =>
         {
             if (row.Kind == "video" && videoLookup.TryGetValue(row.Id, out var video))
-            return new VideoListEntryDto("video", video.Id, MapListToDto(video, favorites, GetCustomFields(customFieldValues, video.Id), tagIdsByVideo, handEdited));
+            return new VideoListEntryDto("video", video.Id, ListPresenter.MapListToDto(video, favorites, GetCustomFields(customFieldValues, video.Id), tagIdsByVideo, handEdited));
             if (row.Kind == "compilation" && groupLookup.TryGetValue(row.Id, out var group))
                 return new VideoListEntryDto("compilation", group.Id, Group: MapCompilationGroupToDto(group, favorites));
             return null;
@@ -312,11 +308,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             }
         }
 
-        var tagIdsByVideo = await EffectiveTagDtoLoader.LoadIdsAsync(db, AffinityHostType.Video, items.Select(video => video.Id), ct);
-        var favorites = await EngagementQueryHelpers.GetCatalogFavoritesAsync(db, ct);
-        var customFieldValues = await customFields.GetValuesAsync(CustomFieldEntityTypes.Video, items.Select(video => video.Id), ct);
-        var handEdited = await VideoHandEdits.LoadAsync(db, items, ct);
-        var dtos = await AttachHealthAsync(items.Select(video => MapListToDto(video, favorites, GetCustomFields(customFieldValues, video.Id), tagIdsByVideo, handEdited)).ToList(), ct);
+        var dtos = await ListPresenter.MapAsync(items, ct);
         var result = new PaginatedResponse<VideoDto>(dtos, totalCount, findFilter.Page, findFilter.PerPage);
 
         if (canCache)
@@ -470,7 +462,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         var video = await videoRepo.GetByIdWithRelationsAsync(id, ct);
         if (video == null) return NotFound();
         var engagement = (await engagementService.GetVideoSnapshotsAsync([id], ct)).GetValueOrDefault(id);
-        return Ok((await AttachHealthAsync([await MapToDtoWithProvenanceAsync(video, engagement, HasUserScopedEngagement, ct)], ct))[0]);
+        return Ok((await ListPresenter.AttachHealthAsync([await MapToDtoWithProvenanceAsync(video, engagement, HasUserScopedEngagement, ct)], ct))[0]);
     }
 
     [HttpPost]
@@ -1195,19 +1187,88 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         return Ok(new { success = true });
     }
 
-    /// <summary>Adds the open file health issue count to list and detail responses with one grouped query.</summary>
-    private async Task<List<VideoDto>> AttachHealthAsync(List<VideoDto> dtos, CancellationToken ct)
+    private VideoListPresenter ListPresenter => new(db, customFields, ControllerContext.HttpContext,
+        CanReadFiles, coveConfiguration, healthCheckRegistry);
+
+    // Both text listings and extension-ranked pages use this batch projection. Preserve the
+    // caller's order and permissions, including parent files, effective tags and custom fields.
+    internal sealed class VideoListPresenter(
+        CoveContext db, CustomFieldService customFields, HttpContext? context, bool canReadFiles,
+        CoveConfiguration? coveConfiguration, Services.Health.HealthCheckRegistry? healthCheckRegistry)
     {
-        if (dtos.Count == 0) return dtos;
-        var ids = dtos.Select(dto => dto.Id).Distinct().ToArray();
-        // Checks that are turned off, or set not to show on videos, do not count here.
-        var hidden = Services.Health.FileHealthSettings.HiddenOnVideosCheckIds(coveConfiguration, healthCheckRegistry?.CheckIds ?? []);
-        var counts = await db.FileHealthIssues.AsNoTracking()
-            .Where(issue => issue.EntityKind == "video" && issue.Status == FileHealthIssueStatus.Open && ids.Contains(issue.EntityId) && !hidden.Contains(issue.CheckId))
-            .GroupBy(issue => issue.EntityId)
-            .Select(group => new { group.Key, Count = group.Count() })
-            .ToDictionaryAsync(group => group.Key, group => group.Count, ct);
-        return counts.Count == 0 ? dtos : dtos.Select(dto => counts.TryGetValue(dto.Id, out var count) ? dto with { OpenHealthIssueCount = count } : dto).ToList();
+        internal async Task<List<VideoDto>> MapAsync(IReadOnlyList<Video> items, CancellationToken ct)
+        {
+            if (items.Count == 0) return [];
+            var ids = items.Select(video => video.Id).ToArray();
+            var tagIdsByVideo = await EffectiveTagDtoLoader.LoadIdsAsync(db, AffinityHostType.Video, ids, ct);
+            var favorites = await EngagementQueryHelpers.GetCatalogFavoritesAsync(db, ct);
+            var values = await customFields.GetValuesAsync(CustomFieldEntityTypes.Video, ids, ct);
+            var handEdited = await VideoHandEdits.LoadAsync(db, items, ct);
+            var dtos = items.Select(video => MapListToDto(video, favorites, GetCustomFields(values, video.Id), tagIdsByVideo, handEdited)).ToList();
+            return await AttachHealthAsync(dtos, ct);
+        }
+
+        /// <summary>Adds the open file health issue count to list and detail responses with one grouped query.</summary>
+        internal async Task<List<VideoDto>> AttachHealthAsync(List<VideoDto> dtos, CancellationToken ct)
+        {
+            if (dtos.Count == 0) return dtos;
+            var ids = dtos.Select(dto => dto.Id).Distinct().ToArray();
+            // Checks that are turned off, or set not to show on videos, do not count here.
+            var hidden = Services.Health.FileHealthSettings.HiddenOnVideosCheckIds(coveConfiguration, healthCheckRegistry?.CheckIds ?? []);
+            var counts = await db.FileHealthIssues.AsNoTracking()
+                .Where(issue => issue.EntityKind == "video" && issue.Status == FileHealthIssueStatus.Open && ids.Contains(issue.EntityId) && !hidden.Contains(issue.CheckId))
+                .GroupBy(issue => issue.EntityId)
+                .Select(group => new { group.Key, Count = group.Count() })
+                .ToDictionaryAsync(group => group.Key, group => group.Count, ct);
+            return counts.Count == 0 ? dtos : dtos.Select(dto => counts.TryGetValue(dto.Id, out var count) ? dto with { OpenHealthIssueCount = count } : dto).ToList();
+        }
+
+        internal VideoDto MapListToDto(Video s, CatalogFavorites favorites, Dictionary<string, object>? customFieldValues = null, IReadOnlyDictionary<int, List<int>>? tagIdsByVideoId = null, IReadOnlyDictionary<int, List<string>>? handEditedFields = null) => new(
+            s.Id, s.Title, s.Code, s.Details, s.Director,
+            PartialDate.Format(s.Date, s.DatePrecision),
+            s.Organized, s.IsVr, s.StudioId, s.Studio?.Name,
+            s.Captions,
+            s.Urls.Select(u => u.Url).ToList(),
+            [],
+            s.VideoPerformers.Where(sp => sp.Performer != null).Select(sp => sp.Performer!).OrderForDisplay().Select(performer => MapPerformerSummary(performer, favorites, null, context)).ToList(),
+            EffectiveFiles(s).Select(f => new VideoFileDto(
+                f.Id,
+                canReadFiles ? f.Path : string.Empty,
+                GetVisibleBasename(f.Path, f.Basename),
+                f.Format,
+                f.Width,
+                f.Height,
+                f.Duration,
+                f.VideoCodec,
+                f.AudioCodec,
+                f.FrameRate,
+                f.BitRate,
+                f.Size,
+                [],
+                [])
+            {
+                SourceUnreadableReason = f.IsSourceKnownUnreadable ? f.SourceUnreadableReason : null,
+                Probe = MapProbe(f.ProbeMetadata, includeTracks: false),
+            }).ToList(),
+            MapWholeVideoGroups(s),
+            s.VideoGalleries.Where(sg => sg.Gallery != null).Select(sg => new GallerySummaryDto(sg.Gallery!.Id, sg.Gallery.Title, PartialDate.Format(sg.Gallery.Date, sg.Gallery.DatePrecision))).ToList(),
+            s.RemoteIds.Select(remoteId => new VideoRemoteIdDto(remoteId.Endpoint, remoteId.RemoteId)).ToList(),
+            customFieldValues,
+            s.CreatedAt.ToString("o"), s.UpdatedAt.ToString("o"),
+            ParentVideoId: s.ParentVideoId,
+            ParentVideoTitle: GetVideoDisplayTitle(s.ParentVideo),
+            ClipStartSec: s.ClipStartSec,
+            ClipEndSec: s.ClipEndSec,
+            ChildVideoCount: s.ChildVideos.Count,
+            ImagePath: s.ImageBlobId != null ? EntityImageUrls.Video(context, s.Id, s.UpdatedAt, 1280) : null
+        )
+        {
+            PrimaryFileId = s.ParentVideo?.PrimaryFileId ?? s.PrimaryFileId,
+            Vr = ResolveVr(s),
+            ProductionDate = PartialDate.Format(s.ProductionDate, s.ProductionDatePrecision),
+            TagIds = tagIdsByVideoId?.GetValueOrDefault(s.Id) ?? [],
+            HandEditedFields = handEditedFields?.GetValueOrDefault(s.Id) ?? [],
+        };
     }
 
     private async Task<VideoDto> MapToDtoWithProvenanceAsync(Video video, UserEngagementSnapshot? engagement = null, bool preferUserSnapshot = false, CancellationToken cancellationToken = default)
@@ -1378,7 +1439,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         s.Captions,
         s.Urls.Select(u => u.Url).ToList(),
         GetEffectiveTags(s, favorites, effectiveTagsByVideoId),
-        s.VideoPerformers.Where(sp => sp.Performer != null).Select(sp => sp.Performer!).OrderForDisplay().Select(performer => MapPerformerSummary(performer, favorites, performerCounts)).ToList(),
+        s.VideoPerformers.Where(sp => sp.Performer != null).Select(sp => sp.Performer!).OrderForDisplay().Select(performer => MapPerformerSummary(performer, favorites, performerCounts, ControllerContext.HttpContext)).ToList(),
         EffectiveFiles(s).Select(f => new VideoFileDto(
             f.Id,
             CanReadFiles ? f.Path : string.Empty,
@@ -1418,59 +1479,12 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
         ProductionDate = PartialDate.Format(s.ProductionDate, s.ProductionDatePrecision),
     };
 
-    private VideoDto MapListToDto(Video s, CatalogFavorites favorites, Dictionary<string, object>? customFieldValues = null, IReadOnlyDictionary<int, List<int>>? tagIdsByVideoId = null, IReadOnlyDictionary<int, List<string>>? handEditedFields = null) => new(
-        s.Id, s.Title, s.Code, s.Details, s.Director,
-        PartialDate.Format(s.Date, s.DatePrecision),
-        s.Organized, s.IsVr, s.StudioId, s.Studio?.Name,
-        s.Captions,
-        s.Urls.Select(u => u.Url).ToList(),
-        [],
-        s.VideoPerformers.Where(sp => sp.Performer != null).Select(sp => sp.Performer!).OrderForDisplay().Select(performer => MapPerformerSummary(performer, favorites, null)).ToList(),
-        EffectiveFiles(s).Select(f => new VideoFileDto(
-            f.Id,
-            CanReadFiles ? f.Path : string.Empty,
-            GetVisibleBasename(f.Path, f.Basename),
-            f.Format,
-            f.Width,
-            f.Height,
-            f.Duration,
-            f.VideoCodec,
-            f.AudioCodec,
-            f.FrameRate,
-            f.BitRate,
-            f.Size,
-            [],
-            [])
-        {
-            SourceUnreadableReason = f.IsSourceKnownUnreadable ? f.SourceUnreadableReason : null,
-            Probe = MapProbe(f.ProbeMetadata, includeTracks: false),
-        }).ToList(),
-        MapWholeVideoGroups(s),
-        s.VideoGalleries.Where(sg => sg.Gallery != null).Select(sg => new GallerySummaryDto(sg.Gallery!.Id, sg.Gallery.Title, PartialDate.Format(sg.Gallery.Date, sg.Gallery.DatePrecision))).ToList(),
-        s.RemoteIds.Select(remoteId => new VideoRemoteIdDto(remoteId.Endpoint, remoteId.RemoteId)).ToList(),
-        customFieldValues,
-        s.CreatedAt.ToString("o"), s.UpdatedAt.ToString("o"),
-        ParentVideoId: s.ParentVideoId,
-        ParentVideoTitle: GetVideoDisplayTitle(s.ParentVideo),
-        ClipStartSec: s.ClipStartSec,
-        ClipEndSec: s.ClipEndSec,
-        ChildVideoCount: s.ChildVideos.Count,
-        ImagePath: s.ImageBlobId != null ? EntityImageUrls.Video(ControllerContext.HttpContext, s.Id, s.UpdatedAt, 1280) : null
-    )
-    {
-        PrimaryFileId = s.ParentVideo?.PrimaryFileId ?? s.PrimaryFileId,
-        Vr = ResolveVr(s),
-        ProductionDate = PartialDate.Format(s.ProductionDate, s.ProductionDatePrecision),
-        TagIds = tagIdsByVideoId?.GetValueOrDefault(s.Id) ?? [],
-        HandEditedFields = handEditedFields?.GetValueOrDefault(s.Id) ?? [],
-    };
-
     private static List<TagDto> GetEffectiveTags(Video video, CatalogFavorites favorites, IReadOnlyDictionary<int, List<TagDto>>? effectiveTagsByVideoId)
         => effectiveTagsByVideoId != null && effectiveTagsByVideoId.TryGetValue(video.Id, out var tags)
             ? tags
             : video.VideoTags.Where(videoTag => videoTag.Tag != null).Select(videoTag => MapTagDto(videoTag.Tag!, favorites)).OrderForDisplay().ToList();
 
-    private PerformerSummaryDto MapPerformerSummary(Performer performer, CatalogFavorites favorites, IReadOnlyDictionary<int, PerformerSummaryCounts>? performerCounts)
+    private static PerformerSummaryDto MapPerformerSummary(Performer performer, CatalogFavorites favorites, IReadOnlyDictionary<int, PerformerSummaryCounts>? performerCounts, HttpContext? context)
     {
         var counts = performerCounts != null && performerCounts.TryGetValue(performer.Id, out var summaryCounts)
             ? summaryCounts
@@ -1482,7 +1496,7 @@ public partial class VideosController(IVideoRepository videoRepo, Data.CoveConte
             performer.Gender?.ToString(),
             PartialDate.Format(performer.Birthdate, performer.BirthdatePrecision),
             favorites.IsPerformer(performer.Id),
-            EntityImageUrls.PerformerOrNull(ControllerContext.HttpContext, performer),
+            EntityImageUrls.PerformerOrNull(context, performer),
             counts?.VideoCount ?? performer.VideoCount,
             counts?.ImageCount ?? performer.ImageCount,
             counts?.GalleryCount ?? performer.GalleryCount,
