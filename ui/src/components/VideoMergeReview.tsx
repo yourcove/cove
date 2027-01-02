@@ -1,3 +1,4 @@
+import { dialogConfirmProps } from "../keyboard/dialog";
 import { useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ArrowLeftRight, ArrowRight, Check, GitMerge, Info, X } from "lucide-react";
@@ -1143,6 +1144,7 @@ export function VideoMergeReview({
             </button>
             <button
               disabled={mutation.isPending || awaitingAssessment || invalidEdits.length > 0}
+              {...dialogConfirmProps}
               onClick={() => mutation.mutate()}
               className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-50 ${
                 remove && fileHandling.deleteFiles ? "bg-red-600 hover:bg-red-500" : "bg-accent hover:bg-accent-hover"

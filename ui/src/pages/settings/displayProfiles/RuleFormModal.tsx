@@ -1,3 +1,4 @@
+import { dialogConfirmProps } from "../../../keyboard/dialog";
 import { useId, useState } from "react";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import type { SegmentDisplayRule, TagDetail } from "../../../api/types";
@@ -223,6 +224,7 @@ export function RuleFormModal({
           <p className="text-xs text-muted">Nothing is saved until you press Save changes on the profile.</p>
           <button
             type="button"
+            {...dialogConfirmProps}
             onClick={handleSave}
             className="rounded-lg bg-accent px-6 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover"
           >

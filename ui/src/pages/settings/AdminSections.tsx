@@ -1,3 +1,4 @@
+import { dialogConfirmProps } from "../../keyboard/dialog";
 import { useConfirmation } from "../../components/useConfirmation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -828,6 +829,7 @@ function CreateUserDialog({
         <div className="flex justify-end gap-2 pt-2">
           <Btn onClick={onClose}>Cancel</Btn>
           <Btn
+            {...dialogConfirmProps}
             variant="primary"
             onClick={() => m.mutate()}
             disabled={(credentialMode === "password" && (!username || !password)) || m.isPending}
@@ -917,7 +919,7 @@ function EditUserDialog({
         {err ? <p className="text-sm text-red-400">{err}</p> : null}
         <div className="flex justify-end gap-2 pt-2">
           <Btn onClick={onClose}>Cancel</Btn>
-          <Btn variant="primary" onClick={() => updateM.mutate()} disabled={updateM.isPending}>
+          <Btn {...dialogConfirmProps} variant="primary" onClick={() => updateM.mutate()} disabled={updateM.isPending}>
             Save
           </Btn>
         </div>
@@ -1180,7 +1182,12 @@ function RoleEditor({
         <div className="flex justify-end gap-2 pt-2">
           <Btn onClick={onClose}>{isReadOnly ? "Close" : "Cancel"}</Btn>
           {!isReadOnly ? (
-            <Btn variant="primary" onClick={() => m.mutate()} disabled={(!role && !name) || m.isPending}>
+            <Btn
+              {...dialogConfirmProps}
+              variant="primary"
+              onClick={() => m.mutate()}
+              disabled={(!role && !name) || m.isPending}
+            >
               {role ? "Save" : "Create"}
             </Btn>
           ) : null}
@@ -1876,6 +1883,7 @@ function CreateContentRuleDialog({ roles, onClose }: { roles: RoleRow[]; onClose
         <div className="flex justify-end gap-2 pt-2">
           <Btn onClick={onClose}>Cancel</Btn>
           <Btn
+            {...dialogConfirmProps}
             variant="primary"
             onClick={() => (mode === "rule" ? createRule.mutate() : createOverride.mutate())}
             disabled={
@@ -1998,7 +2006,12 @@ function CreateApiTokenDialog({
         {error ? <p className="text-sm text-red-400">{error}</p> : null}
         <div className="flex justify-end gap-2 pt-2">
           <Btn onClick={onClose}>Cancel</Btn>
-          <Btn variant="primary" onClick={() => create.mutate()} disabled={!name || create.isPending}>
+          <Btn
+            {...dialogConfirmProps}
+            variant="primary"
+            onClick={() => create.mutate()}
+            disabled={!name || create.isPending}
+          >
             Create
           </Btn>
         </div>
@@ -2169,7 +2182,12 @@ function CreateShareLinkDialog({
         {error ? <p className="text-sm text-red-400">{error}</p> : null}
         <div className="flex justify-end gap-2 pt-2">
           <Btn onClick={onClose}>Cancel</Btn>
-          <Btn variant="primary" onClick={() => create.mutate()} disabled={!ids.trim() || create.isPending}>
+          <Btn
+            {...dialogConfirmProps}
+            variant="primary"
+            onClick={() => create.mutate()}
+            disabled={!ids.trim() || create.isPending}
+          >
             Create
           </Btn>
         </div>

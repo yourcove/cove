@@ -1,3 +1,4 @@
+import { dialogConfirmProps } from "../../keyboard/dialog";
 import { useState } from "react";
 import { AlertTriangle, GitMerge, Loader2, Trash2 } from "lucide-react";
 import { formatFileSize } from "../shared";
@@ -83,6 +84,7 @@ export function DuplicateResolveDialog({
           <button
             type="button"
             data-autofocus
+            {...dialogConfirmProps}
             onClick={onConfirm}
             disabled={isPending || (needsAcknowledgement && !acknowledged) || summary.videoCount === 0}
             className={`inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50 ${

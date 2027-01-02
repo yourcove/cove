@@ -1,3 +1,4 @@
+import { dialogConfirmProps, handleDialogConfirm } from "../keyboard/dialog";
 import { useOverlayFocus } from "../hooks/useOverlayFocus";
 import { useCallback, useRef, useId, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -207,6 +208,7 @@ export function BulkEditDialog({
         ref={panelRef}
         tabIndex={-1}
         role="dialog"
+        onKeyDown={handleDialogConfirm}
         aria-modal="true"
         aria-labelledby={titleId}
         className="flex h-[100dvh] w-full flex-col overflow-hidden border-border bg-surface shadow-2xl md:h-auto md:max-h-[min(88dvh,52rem)] md:max-w-2xl md:rounded-2xl md:border"
@@ -284,6 +286,7 @@ export function BulkEditDialog({
             </button>
             <button
               type="button"
+              {...dialogConfirmProps}
               onClick={() => onApply(payload)}
               disabled={isPending || !hasChanges || hasInvalidCustomFieldJson}
               className="min-h-11 rounded-lg bg-accent px-5 text-sm font-bold text-white hover:bg-accent-hover disabled:opacity-50"

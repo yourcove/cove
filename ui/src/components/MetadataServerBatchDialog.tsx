@@ -1,3 +1,5 @@
+import { DialogPanel } from "./DialogPanel";
+import { dialogConfirmProps } from "../keyboard/dialog";
 import { useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Search, X } from "lucide-react";
@@ -154,7 +156,11 @@ export function MetadataServerBatchDialog({ open, entityType, selectedIds, onClo
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl">
+      <DialogPanel
+        label="Research metadata"
+        onClose={onClose}
+        className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl"
+      >
         <div className="flex items-start justify-between border-b border-border px-5 py-4">
           <div>
             <h2 className="flex items-center gap-2 text-lg font-bold text-foreground">
@@ -282,6 +288,7 @@ export function MetadataServerBatchDialog({ open, entityType, selectedIds, onClo
               Cancel
             </button>
             <button
+              {...dialogConfirmProps}
               onClick={() => {
                 setError(null);
                 mutation.mutate();
@@ -294,7 +301,7 @@ export function MetadataServerBatchDialog({ open, entityType, selectedIds, onClo
             </button>
           </div>
         </div>
-      </div>
+      </DialogPanel>
     </div>
   );
 }

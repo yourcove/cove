@@ -1,3 +1,4 @@
+import { dialogConfirmProps } from "../../keyboard/dialog";
 import { useState } from "react";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import type { FileHealthFixInfo } from "../../api/types";
@@ -68,6 +69,7 @@ export function FileHealthFixDialog({
             type="button"
             data-autofocus
             disabled={!canConfirm}
+            {...dialogConfirmProps}
             onClick={() => onConfirm(relink ? JSON.stringify({ newPath: newPath.trim() }) : undefined)}
             className={`inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-medium text-white disabled:opacity-60 ${
               fix.destructive ? "bg-red-600 hover:bg-red-500" : "bg-accent hover:bg-accent-hover"

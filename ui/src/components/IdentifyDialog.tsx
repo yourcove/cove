@@ -1,3 +1,5 @@
+import { DialogPanel } from "./DialogPanel";
+import { dialogConfirmProps } from "../keyboard/dialog";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { metadata, system } from "../api/client";
@@ -286,7 +288,11 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70">
-      <div className="bg-surface border border-border rounded-2xl shadow-2xl w-full max-w-2xl max-h-[85vh] overflow-hidden flex flex-col">
+      <DialogPanel
+        label="Identify"
+        onClose={onClose}
+        className="bg-surface border border-border rounded-2xl shadow-2xl w-full max-w-2xl max-h-[85vh] overflow-hidden flex flex-col"
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-border">
           <div>
@@ -553,6 +559,7 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
             Cancel
           </button>
           <button
+            {...dialogConfirmProps}
             onClick={() => identifyMut.mutate()}
             disabled={
               identifyMut.isPending ||
@@ -570,7 +577,7 @@ export function IdentifyDialog({ open, onClose, videoIds, list, onStarted }: Pro
             {startLabel}
           </button>
         </div>
-      </div>
+      </DialogPanel>
     </div>
   );
 }

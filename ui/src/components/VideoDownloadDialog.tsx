@@ -1,3 +1,5 @@
+import { DialogPanel } from "./DialogPanel";
+import { dialogConfirmProps } from "../keyboard/dialog";
 import { useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Download, Link2, Loader2, Search, X } from "lucide-react";
@@ -171,7 +173,11 @@ export function VideoDownloadDialog({ open, onClose, onNavigate, video }: Props)
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="w-full max-w-2xl overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl">
+      <DialogPanel
+        label="Download video"
+        onClose={onClose}
+        className="w-full max-w-2xl overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl"
+      >
         <div className="flex items-start justify-between border-b border-border px-5 py-4">
           <div>
             <h2 className="flex items-center gap-2 text-lg font-bold text-foreground">
@@ -340,6 +346,7 @@ export function VideoDownloadDialog({ open, onClose, onNavigate, video }: Props)
               </button>
             ) : null}
             <button
+              {...(video && dialogConfirmProps)}
               onClick={() => startDownloadMutation.mutate({ queueDownload: true })}
               disabled={!selectedMatch || startDownloadMutation.isPending || matchMutation.isPending}
               className="inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-60"
@@ -353,7 +360,7 @@ export function VideoDownloadDialog({ open, onClose, onNavigate, video }: Props)
             </button>
           </div>
         </div>
-      </div>
+      </DialogPanel>
     </div>
   );
 }

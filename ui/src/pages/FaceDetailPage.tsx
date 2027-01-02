@@ -1,3 +1,4 @@
+import { dialogConfirmProps } from "../keyboard/dialog";
 import { useConfirmation } from "../components/useConfirmation";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -1345,6 +1346,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
           <div className="flex justify-end">
             <button
               type="button"
+              {...dialogConfirmProps}
               onClick={() => updateMutation.mutate({ label: normalizedLabel })}
               disabled={!hasMetadataChanges || updateMutation.isPending}
               className="inline-flex items-center gap-2 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
@@ -1437,6 +1439,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
           <div className="flex justify-end">
             <button
               type="button"
+              {...dialogConfirmProps}
               onClick={() => createPerformerMutation.mutate()}
               disabled={!normalizedNewPerformerName || createPerformerMutation.isPending}
               className="inline-flex items-center gap-2 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"

@@ -1,3 +1,4 @@
+import { handleDialogConfirm } from "../keyboard/dialog";
 import { useOverlayFocus } from "../hooks/useOverlayFocus";
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
@@ -113,6 +114,7 @@ export function VideoMergeEditor({
         ref={panelRef}
         tabIndex={-1}
         role="dialog"
+        onKeyDown={handleDialogConfirm}
         aria-modal="true"
         aria-labelledby="video-merge-title"
         className="flex h-full w-full max-w-7xl flex-col overflow-hidden border-border bg-surface text-foreground shadow-xl sm:h-auto sm:max-h-[95vh] sm:rounded-2xl sm:border"

@@ -1,3 +1,4 @@
+import { dialogConfirmProps } from "../keyboard/dialog";
 import { useState, useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { videos } from "../api/client";
@@ -425,6 +426,7 @@ export function VideoCreateModal({
             </button>
             <button
               type="button"
+              {...dialogConfirmProps}
               onClick={handleSave}
               disabled={pending || !customFieldsValid}
               className="rounded bg-accent px-4 py-2 text-sm text-white disabled:opacity-50"

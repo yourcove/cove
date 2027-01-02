@@ -1,3 +1,4 @@
+import { dialogConfirmProps, handleDialogConfirm } from "../keyboard/dialog";
 import {
   useDashboardNavigation,
   useDashboardTrack,
@@ -1945,6 +1946,8 @@ function useDashboardDialog<T extends HTMLElement>(onClose: () => void) {
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
     event.stopPropagation();
+    handleDialogConfirm(event);
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     if (event.key === "Escape") {
       event.preventDefault();
       onClose();
@@ -2027,6 +2030,7 @@ function DuplicateDashboardDialog({
             Cancel
           </button>
           <button
+            {...dialogConfirmProps}
             type="submit"
             disabled={!trimmedName}
             className="rounded bg-accent px-3 py-2 text-sm text-white disabled:opacity-50"
@@ -2407,6 +2411,7 @@ function WidgetConfigurationDialog({
               Cancel
             </button>
             <button
+              {...dialogConfirmProps}
               disabled={disabled || !valid || !!configurationError}
               onClick={() => onSave(configuration, coreContent?.type === "custom" ? coreContent.header : undefined)}
               className="rounded bg-accent px-4 py-2 text-sm text-white disabled:opacity-50"

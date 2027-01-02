@@ -1,3 +1,4 @@
+import { dialogConfirmProps, handleDialogConfirm } from "../keyboard/dialog";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -101,6 +102,7 @@ export function SavedFilterTransferDialog({ onClose, mode, filters, criteria }: 
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     event.stopPropagation();
+    handleDialogConfirm(event);
     if (event.key === "Escape" && !event.nativeEvent.isComposing) {
       event.preventDefault();
       onClose();
@@ -430,6 +432,7 @@ function ExportPanel({
         </button>
         <button
           type="button"
+          {...dialogConfirmProps}
           onClick={() => void copy()}
           disabled={!result}
           className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm text-white hover:bg-accent-hover disabled:opacity-60"
@@ -702,6 +705,7 @@ function ImportPanel({
         </button>
         <button
           type="button"
+          {...dialogConfirmProps}
           onClick={() => importMut.mutate()}
           disabled={!canImport}
           className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm text-white hover:bg-accent-hover disabled:opacity-60"

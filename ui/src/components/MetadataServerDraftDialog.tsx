@@ -1,3 +1,4 @@
+import { dialogConfirmProps, handleDialogConfirm } from "../keyboard/dialog";
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { CloudUpload, ExternalLink, Loader2, X } from "lucide-react";
 import type { MetadataServer } from "../api/types";
@@ -54,6 +55,8 @@ export function MetadataServerDraftDialog({
   };
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     event.stopPropagation();
+    handleDialogConfirm(event);
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     if (event.key === "Escape") {
       event.preventDefault();
       close();
@@ -184,6 +187,7 @@ export function MetadataServerDraftDialog({
             <button
               type="button"
               ref={submitButtonRef}
+              {...dialogConfirmProps}
               onClick={() => draft.submitDraft(endpoint || undefined)}
               disabled={draft.isPending || !endpoint}
               className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2 text-sm text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60"

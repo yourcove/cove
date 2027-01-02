@@ -1,3 +1,5 @@
+import { DialogPanel } from "./DialogPanel";
+import { dialogConfirmProps } from "../keyboard/dialog";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Loader2, Search, Sparkles, X } from "lucide-react";
@@ -696,7 +698,11 @@ export function MediaScrapeDialog({ open, onClose, entityType, entity }: Props) 
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="flex max-h-[92vh] w-full max-w-7xl flex-col overflow-hidden rounded-[28px] border border-border bg-surface shadow-2xl">
+      <DialogPanel
+        label="Scrape metadata"
+        onClose={onClose}
+        className="flex max-h-[92vh] w-full max-w-7xl flex-col overflow-hidden rounded-[28px] border border-border bg-surface shadow-2xl"
+      >
         <div className="flex items-start justify-between border-b border-border px-5 py-4">
           <div>
             <h2 className="flex items-center gap-2 text-lg font-bold text-foreground">
@@ -1247,6 +1253,7 @@ export function MediaScrapeDialog({ open, onClose, entityType, entity }: Props) 
                     Close
                   </button>
                   <button
+                    {...dialogConfirmProps}
                     onClick={() => applyMutation.mutate()}
                     ref={applyButtonRef}
                     // Until the library answers, the review cannot tell which scraped names it has, and Apply
@@ -1268,7 +1275,7 @@ export function MediaScrapeDialog({ open, onClose, entityType, entity }: Props) 
             )}
           </div>
         </div>
-      </div>
+      </DialogPanel>
     </div>
   );
 }

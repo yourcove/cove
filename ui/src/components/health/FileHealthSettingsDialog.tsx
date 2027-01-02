@@ -1,3 +1,4 @@
+import { dialogConfirmProps } from "../../keyboard/dialog";
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import type { FileHealthCheckInfo, FileHealthSettings, FileHealthSettingsUpdate } from "../../api/types";
@@ -55,6 +56,7 @@ export function FileHealthSettingsDialog({
             type="button"
             data-autofocus
             disabled={!canEdit || isPending}
+            {...dialogConfirmProps}
             title={canEdit ? undefined : "Needs the system.settings.write permission"}
             onClick={() =>
               onSave({
