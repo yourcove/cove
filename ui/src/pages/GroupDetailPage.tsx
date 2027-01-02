@@ -1,3 +1,4 @@
+import { resultListProps } from "../keyboard/resultNavigation";
 import { listSelectionScope } from "../components/listSelectionScope";
 import { ListSelectionCheckbox } from "../components/ListSelectionCheckbox";
 import {
@@ -1307,7 +1308,7 @@ function GroupItemsPanel({
     );
   if (viewMode === "list") {
     return (
-      <div>
+      <div {...resultListProps}>
         {selectionDialogs}
         {toolbar}
         {infinitePageSize ? (
@@ -2807,7 +2808,7 @@ function GroupItemRow({
 
         <button
           type="button"
-          data-result-open
+          data-result-open={selecting || host.route ? true : undefined}
           disabled={!selecting && !host.route}
           onClick={(event) =>
             selecting ? onToggleSelect(toggleOptionsFromEvent(event)) : host.route && onNavigate(host.route)

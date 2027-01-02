@@ -659,7 +659,7 @@ function ReviewBar({
               <span className="font-medium text-foreground">{selectedCount} selected</span>
               {!individualOnly && selectedCount - selectedMarkedCount < candidateCount ? (
                 <button type="button" onClick={onSelectAll} disabled={locked} className={textButtonClass}>
-                  Select all
+                  {endless ? `Select all ${candidateCount} loaded` : "Select all on this page"}
                 </button>
               ) : null}
               {!individualOnly && (

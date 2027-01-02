@@ -1,3 +1,4 @@
+import { listSelectionScope } from "../components/listSelectionScope";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -17,6 +18,7 @@ function SelectionProbe({ infinitePageSize, resetToken, fetchAllIds }: ProbeProp
     fetchAllIds,
   });
 
+  const scope = listSelectionScope(selection.selectShown);
   return (
     <div>
       <div data-testid="selected">{[...selection.selectedIds].join(",")}</div>
@@ -26,11 +28,11 @@ function SelectionProbe({ infinitePageSize, resetToken, fetchAllIds }: ProbeProp
           void selection.selectAll();
         }}
       >
-        Select all
+        {scope.selectAllLabel}
       </button>
-      {selection.selectShown ? (
-        <button type="button" onClick={selection.selectShown}>
-          Select shown
+      {scope.onSelectAllMatching ? (
+        <button type="button" onClick={scope.onSelectAllMatching}>
+          {scope.selectAllMatchingLabel}
         </button>
       ) : null}
       <div data-testid="pending">{selection.selectAllPending ? "pending" : "idle"}</div>
@@ -45,14 +47,14 @@ describe("useDetailListSelection", () => {
 
     render(<SelectionProbe infinitePageSize resetToken="initial" fetchAllIds={fetchAllIds} />);
 
-    await user.click(screen.getByRole("button", { name: "Select all" }));
+    await user.click(screen.getByRole("button", { name: "Select all matching" }));
 
     await waitFor(() => {
       expect(screen.getByTestId("selected")).toHaveTextContent("1,2,3,4");
     });
     expect(fetchAllIds).toHaveBeenCalledTimes(1);
 
-    await user.click(screen.getByRole("button", { name: "Select shown" }));
+    await user.click(screen.getByRole("button", { name: "Select loaded" }));
 
     await waitFor(() => {
       expect(screen.getByTestId("selected")).toHaveTextContent("1,2");
@@ -65,11 +67,11 @@ describe("useDetailListSelection", () => {
 
     render(<SelectionProbe infinitePageSize={false} resetToken="initial" fetchAllIds={fetchAllIds} />);
 
-    await user.click(screen.getByRole("button", { name: "Select all" }));
+    await user.click(screen.getByRole("button", { name: "Select page" }));
 
     expect(screen.getByTestId("selected")).toHaveTextContent("1,2");
     expect(fetchAllIds).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: "Select shown" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Select loaded" })).not.toBeInTheDocument();
   });
 
   it("clears selection when the infinite query identity changes", async () => {
@@ -77,7 +79,7 @@ describe("useDetailListSelection", () => {
     const fetchAllIds = vi.fn(async () => [1, 2, 3, 4]);
     const { rerender } = render(<SelectionProbe infinitePageSize resetToken="initial" fetchAllIds={fetchAllIds} />);
 
-    await user.click(screen.getByRole("button", { name: "Select all" }));
+    await user.click(screen.getByRole("button", { name: "Select all matching" }));
 
     await waitFor(() => {
       expect(screen.getByTestId("selected")).toHaveTextContent("1,2,3,4");

@@ -1,3 +1,4 @@
+import { resultListProps } from "../keyboard/resultNavigation";
 import { ListSelectionCheckbox } from "./ListSelectionCheckbox";
 import { listFrameClass, listGridRowClass, listRowPadding, listRowStateClass, listTitleClass } from "./listRowStyles";
 import { Fingerprint, UserX } from "lucide-react";
@@ -116,7 +117,7 @@ export function FaceMatchesView({
 
   if (displayMode === "list") {
     return (
-      <div className={listFrameClass}>
+      <div {...resultListProps} className={listFrameClass}>
         <div className="divide-y divide-border">
           {faceItems.map((face) => {
             const title = faceDisplayName(face);

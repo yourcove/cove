@@ -1386,7 +1386,7 @@ function FaceListRow({
         <div className="hidden text-xs text-secondary lg:block">
           {face.videoCount} / {face.imageCount}
         </div>
-        <div className="hidden lg:block">
+        <div className={face.performerId || !face.topSuggestion ? "hidden lg:block" : "min-w-0"}>
           {face.performerId ? (
             <LinkedPerformerSummary face={face} onNavigate={onNavigate} canReadPerformers={canReadPerformers} compact />
           ) : (
@@ -1409,7 +1409,6 @@ function FaceListRow({
           <span>{face.detectionCount} detections</span>
           <span>{face.videoCount} videos</span>
           <span>{face.imageCount} images</span>
-          {face.topSuggestion ? <span>Top match: {face.topSuggestion.performerName}</span> : null}
         </div>
       </div>
     </div>
@@ -1480,7 +1479,11 @@ export function TopSuggestionFooter({
         )}
       </div>
       <div className="min-w-0 flex-1 space-y-1">
-        {!compact && <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">Top suggestion</div>}
+        {compact ? (
+          <div className="text-[11px] font-medium text-muted lg:hidden">Top match</div>
+        ) : (
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">Top suggestion</div>
+        )}
         {performerLinkProps ? (
           <a
             {...performerLinkProps}
@@ -1492,6 +1495,7 @@ export function TopSuggestionFooter({
         ) : suggestion.externalUrl ? (
           <a
             href={suggestion.externalUrl}
+            onClick={(event) => event.stopPropagation()}
             target="_blank"
             rel="noopener noreferrer"
             className="block truncate text-sm font-medium text-accent hover:underline"

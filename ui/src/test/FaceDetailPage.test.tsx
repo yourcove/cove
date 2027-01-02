@@ -1081,12 +1081,17 @@ describe("FaceDetailPage", () => {
   });
 
   it("says Select all covers the loaded faces with endless scrolling, in list view", async () => {
-    mockLinkedFaceWithSimilar([similarFace({ id: 17, label: "Lookalike A" })]);
+    mockLinkedFaceWithSimilar([
+      similarFace({ id: 17, label: "Lookalike A" }),
+      similarFace({ id: 18, label: "Lookalike B" }),
+    ]);
     window.history.replaceState(null, "", "/face/7?tab=review&view=list&perPage=0");
 
     renderPage();
     const bar = await screen.findByRole("region", { name: "Link faces to Jane Doe" });
-    expect(await within(bar).findByRole("button", { name: "Select all 1 loaded" })).toBeInTheDocument();
+    expect(await within(bar).findByRole("button", { name: "Select all 2 loaded" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select face Lookalike A" }));
+    expect(within(bar).getByRole("button", { name: "Select all 2 loaded" })).toBeInTheDocument();
   });
 
   it.each(["review", "similar"])("loads the next page of %s in endless list mode", async (tab) => {
@@ -1882,7 +1887,7 @@ describe("FaceDetailPage", () => {
       expect(screen.queryByRole("button", { name: /Select all|^Invert$/ })).toBeNull();
 
       await capabilities.answer({ canGroupSuggestions: false });
-      expect(await screen.findByRole("button", { name: "Select all" })).toBeInTheDocument();
+      expect(await screen.findByRole("button", { name: "Select all on this page" })).toBeInTheDocument();
     });
   });
 

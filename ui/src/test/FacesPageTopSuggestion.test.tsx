@@ -116,6 +116,21 @@ describe("FacesPage", () => {
     );
   }
 
+  it("opens an external suggestion without changing the selected row", async () => {
+    window.history.replaceState(null, "", "/faces?view=list");
+    const external = { ...suggestion, performerId: 0, externalUrl: "https://example.org/person" };
+    api.list
+      .mockReset()
+      .mockResolvedValue({ items: [{ ...face, topSuggestion: external }], totalCount: 1, page: 1, perPage: 40 });
+    renderPage();
+    const box = await screen.findByRole("checkbox");
+    fireEvent.click(box);
+    expect(box).toBeChecked();
+    const link = screen.getByRole("link", { name: "Sample Person" });
+    expect(fireEvent.click(link, { ctrlKey: true })).toBe(true);
+    expect(box).toBeChecked();
+  });
+
   it("selects a range with named list checkboxes", async () => {
     window.history.replaceState(null, "", "/faces?view=list");
     renderPage();

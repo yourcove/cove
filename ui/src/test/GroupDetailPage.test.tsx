@@ -513,7 +513,10 @@ describe("GroupDetailPage", () => {
     const first = screen.getByRole("checkbox", { name: "Select group item Clip One" });
     fireEvent.click(first);
     expect(screen.getByRole("checkbox", { name: "Select group item Clip One" })).toBeChecked();
-    fireEvent.click(screen.getByText("Clip Two"));
+    fireEvent.keyDown(first, { key: "End" });
+    const second = screen.getByRole("button", { name: /Clip Two/ });
+    expect(second).toHaveFocus();
+    fireEvent.keyDown(second, { key: " " });
     expect(screen.getByRole("checkbox", { name: "Select group item Clip Two" })).toBeChecked();
   });
 
