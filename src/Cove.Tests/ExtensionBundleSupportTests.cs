@@ -804,6 +804,21 @@ public class ExtensionBundleSupportTests
     }
 
     [Fact]
+    public void MyActivityGroupsOnlyEnclosedContributions()
+    {
+        var manifest = new UIManifestBuilder("example")
+            .AddListSort("videos", "title", "Title", "title")
+            .AddMyActivity(activity => activity
+                .AddListFilter("videos", "score", "Score", "number", "ratingCriterion")
+                .AddListSort("videos", "score", "Score", "rating"))
+            .AddListFilter("videos", "title", "Title", "string", "titleCriterion")
+            .Build();
+
+        Assert.Equal(["activity", null], manifest.ListFilters.Select(filter => filter.Category));
+        Assert.Equal([null, "activity"], manifest.ListSorts.Select(sort => sort.Category));
+    }
+
+    [Fact]
     public void AggregatedManifest_IncludesListFiltersAndSorts()
     {
         var manager = new ExtensionManager(new ExtensionContext
@@ -822,6 +837,8 @@ public class ExtensionBundleSupportTests
         Assert.Equal("quality_score", listFilter.CustomFieldKey);
         Assert.Equal("number", listFilter.CustomFieldType);
         Assert.Equal(ListContributionExtension.ExtensionId, listFilter.ExtensionId);
+        Assert.Equal("List Contribution Extension", listFilter.ExtensionName);
+        Assert.Null(listFilter.Category);
 
         var listSort = Assert.Single(manifest.ListSorts);
         Assert.Equal("video-quality-sort", listSort.Id);
@@ -829,6 +846,8 @@ public class ExtensionBundleSupportTests
         Assert.Equal("quality_score", listSort.CustomFieldKey);
         Assert.Equal("number", listSort.CustomFieldType);
         Assert.Equal(ListContributionExtension.ExtensionId, listSort.ExtensionId);
+        Assert.Equal("List Contribution Extension", listSort.ExtensionName);
+        Assert.Equal("activity", listSort.Category);
     }
 
     [Fact]
@@ -2122,10 +2141,15 @@ public class ExtensionBundleSupportTests
         public override string Version => "1.0.0";
 
         public override UIManifest GetUIManifest()
-            => ManifestBuilder()
+        {
+            var manifest = ManifestBuilder()
                 .AddCustomFieldListFilter("videos", "video-quality-filter", "Quality Score", "quality_score", "number", order: 10)
-                .AddCustomFieldListSort("videos", "video-quality-sort", "Quality Score", "quality_score", "number", order: 10)
+                .AddMyActivity(activity => activity
+                    .AddCustomFieldListSort("videos", "video-quality-sort", "Quality Score", "quality_score", "number", order: 10))
                 .Build();
+            manifest.ListSorts[0] = manifest.ListSorts[0] with { ExtensionName = "Spoofed" };
+            return manifest;
+        }
     }
 
     private sealed class SpoofedExecutableFilterExtension : CoveExtensionBase

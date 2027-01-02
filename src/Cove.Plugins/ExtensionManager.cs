@@ -1899,9 +1899,10 @@ public class ExtensionManager : IExtensionContributionRuntime
             manifest.ListFilters.AddRange(extManifest.ListFilters.Select(filter => filter with
             {
                 ExtensionId = ext.Id,
+                ExtensionName = ext.Name,
                 FilterId = string.IsNullOrWhiteSpace(filter.FilterId) ? null : filter.FilterId.Trim(),
             }));
-            manifest.ListSorts.AddRange(extManifest.ListSorts.Select(sort => sort with { ExtensionId = ext.Id }));
+            manifest.ListSorts.AddRange(extManifest.ListSorts.Select(sort => sort with { ExtensionId = ext.Id, ExtensionName = ext.Name }));
             manifest.DashboardWidgets.AddRange(extManifest.DashboardWidgets.Select(widget => widget with { ExtensionId = ext.Id }));
         }
 

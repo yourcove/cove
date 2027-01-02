@@ -1066,6 +1066,12 @@ public record UIListFilterContribution(
     /// same constructor and deconstructor ABI.
     /// </summary>
     public string? FilterId { get; init; }
+
+    /// <summary>Use "activity" for personal data. Other values appear under Library.</summary>
+    public string? Category { get; init; }
+
+    /// <summary>Set by the host when it aggregates contributions.</summary>
+    public string? ExtensionName { get; init; }
 }
 
 /// <summary>Static option for an extension-contributed enum/multi-select list filter.</summary>
@@ -1081,7 +1087,14 @@ public record UIListSortContribution(
     string? CustomFieldKey = null,
     string? CustomFieldType = null,
     int Order = 100
-);
+)
+{
+    /// <summary>Use "activity" for personal data. Other values appear under Library.</summary>
+    public string? Category { get; init; }
+
+    /// <summary>Set by the host when it aggregates contributions.</summary>
+    public string? ExtensionName { get; init; }
+}
 
 // ============================================================================
 // UI REGISTRY — Aggregates contributions before serialization
