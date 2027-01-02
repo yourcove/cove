@@ -721,6 +721,8 @@ public class GalleryFilter
     public MultiIdCriterion? VideosCriterion { get; set; }
     public MultiIdCriterion? PerformerTagsCriterion { get; set; }
     public RelatedFilterCriterion<PerformerFilter>? PerformerFilterCriterion { get; set; }
+    public RelatedFilterCriterion<ImageFilter>? ImageFilterCriterion { get; set; }
+    public RelatedFilterCriterion<VideoFilter>? VideoFilterCriterion { get; set; }
     public CustomFieldCriterion? CustomFieldCriterion { get; set; }
     public List<CustomFieldCriterion> CustomFieldCriteria { get; set; } = [];
 }
