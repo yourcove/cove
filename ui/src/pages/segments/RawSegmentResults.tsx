@@ -1,10 +1,18 @@
+import {
+  listFrameClass,
+  listGridHeaderClass,
+  listGridRowClass,
+  listTitleClass,
+  listRowStateClass,
+} from "../../components/listRowStyles";
 import { createNestedRouteLinkProps } from "../../components/cardNavigation";
 import { useMemo } from "react";
 import { Fingerprint, FolderOpen } from "lucide-react";
 import { VirtualizedEntityGrid } from "../../components/VirtualizedEntityLayouts";
 import { SegmentTile, SuggestedNameMarker } from "../../components/EntityCards";
 import type { DisplayMode } from "../../components/ListPage";
-import { CardSelectionToggle, RouteCardLinkOverlay } from "../../components/RouteCardLinkOverlay";
+import { ListSelectionCheckbox } from "../../components/ListSelectionCheckbox";
+import { RouteCardLinkOverlay } from "../../components/RouteCardLinkOverlay";
 import {
   toggleOptionsFromEvent,
   type BoundMultiSelectToggleHandler,
@@ -41,6 +49,8 @@ interface Props {
   isFetchingNextPage?: boolean;
   loadMore: () => void;
 }
+
+const segmentColumns = "lg:grid-cols-[minmax(0,1.3fr)_140px_minmax(0,1fr)_120px_120px]";
 
 export function RawSegmentResults({
   displayMode,
@@ -99,7 +109,7 @@ export function RawSegmentResults({
   }
 
   return (
-    <div className="overflow-hidden rounded-xl border border-border bg-card">
+    <div className={listFrameClass}>
       <RawSegmentListHeader />
       <div className="divide-y divide-border">
         {items.map((item) => (
@@ -124,12 +134,15 @@ export function RawSegmentResults({
 /** The column headings of the raw segment list; extensions that list segments as rows share it. */
 export function RawSegmentListHeader() {
   return (
-    <div className="hidden grid-cols-[minmax(0,1.3fr)_140px_minmax(0,1fr)_120px_120px] gap-3 border-b border-border bg-surface/70 px-4 py-2 text-[11px] font-medium uppercase tracking-wide text-muted lg:grid">
-      <span>Segment</span>
-      <span>Range</span>
-      <span>Video</span>
-      <span>Source</span>
-      <span>Updated</span>
+    <div className={listGridHeaderClass}>
+      <span aria-hidden="true" className="w-8 shrink-0 pointer-coarse:w-11" />
+      <div className={`grid flex-1 min-w-0 items-center gap-3 ${segmentColumns}`}>
+        <span>Segment</span>
+        <span>Range</span>
+        <span>Video</span>
+        <span>Source</span>
+        <span>Updated</span>
+      </div>
     </div>
   );
 }
@@ -163,48 +176,49 @@ export function RawSegmentListRow({
     <div
       data-result-item
       onClick={selecting ? (event) => onToggle(toggleOptionsFromEvent(event)) : undefined}
-      className={`video-card group relative cursor-pointer px-4 ${density.rowPaddingClassName} transition-colors ${selected ? "bg-accent/10" : "hover:bg-surface/40"}`}
+      className={`video-card group ${listGridRowClass} ${density.rowPaddingClassName} ${listRowStateClass(selected)}`}
     >
       <RouteCardLinkOverlay
         route={{ page: "segment", id: item.id }}
         onClick={() => onNavigate({ page: "segment", id: item.id })}
         label={`Open raw segment ${formatShownTitle(title, faceName?.suggested)}`}
         disabled={selecting}
-        selectionSafeZone
       />
-      <div className="flex items-start gap-3 lg:grid lg:grid-cols-[minmax(0,1.3fr)_140px_minmax(0,1fr)_120px_120px] lg:items-center">
-        <div className="relative min-w-0 pl-8">
-          <CardSelectionToggle selected={selected} selecting={selecting} onToggle={onToggle} />
-          <div className="flex items-start gap-3">
-            {density.showPreview ? (
-              <div
-                className="hidden shrink-0 overflow-hidden rounded-lg bg-surface sm:block"
-                style={{ height: density.previewHeight, width: density.previewWidth }}
-              >
-                <SegmentVideoPreview
-                  hostId={item.hostId}
-                  segmentId={item.id}
-                  updatedAt={item.updatedAt}
-                  startSec={item.startSec}
-                  endSec={item.endSec}
-                  title={formatShownTitle(title, faceName?.suggested)}
-                  imgClassName="h-full w-full object-cover"
-                />
+      <ListSelectionCheckbox
+        label={`Select segment ${formatShownTitle(title, faceName?.suggested)}`}
+        checked={selected}
+        onToggle={onToggle}
+      />
+      <div className={`grid min-w-0 flex-1 grid-cols-1 items-center gap-x-3 gap-y-2 ${segmentColumns}`}>
+        <div className="flex min-w-0 items-center gap-3">
+          {density.showPreview ? (
+            <div
+              className="hidden shrink-0 overflow-hidden rounded-lg bg-surface sm:block"
+              style={{ height: density.previewHeight, width: density.previewWidth }}
+            >
+              <SegmentVideoPreview
+                hostId={item.hostId}
+                segmentId={item.id}
+                updatedAt={item.updatedAt}
+                startSec={item.startSec}
+                endSec={item.endSec}
+                title={formatShownTitle(title, faceName?.suggested)}
+                imgClassName="h-full w-full object-cover"
+              />
+            </div>
+          ) : null}
+          <div className="min-w-0">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <div className={listTitleClass} title={title}>
+                {title}
               </div>
-            ) : null}
-            <div className="min-w-0">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <div className="truncate text-sm font-medium text-foreground" title={title}>
-                  {title}
-                </div>
-                {faceName?.suggested ? <SuggestedNameMarker /> : null}
-              </div>
-              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-secondary">
-                {item.tagName ? <Pill>{item.tagName}</Pill> : null}
-                {item.kind ? <Pill>{item.kind}</Pill> : null}
-                {item.performerName || item.refLabel ? <Pill>{item.performerName || item.refLabel}</Pill> : null}
-                {item.confidence != null ? <Pill>{Math.round(item.confidence * 100)}%</Pill> : null}
-              </div>
+              {faceName?.suggested ? <SuggestedNameMarker /> : null}
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-secondary">
+              {item.tagName ? <Pill>{item.tagName}</Pill> : null}
+              {item.kind ? <Pill>{item.kind}</Pill> : null}
+              {item.performerName || item.refLabel ? <Pill>{item.performerName || item.refLabel}</Pill> : null}
+              {item.confidence != null ? <Pill>{Math.round(item.confidence * 100)}%</Pill> : null}
             </div>
           </div>
         </div>
@@ -241,11 +255,11 @@ export function RawSegmentListRow({
         </div>
         <div className="hidden text-xs text-secondary lg:block">{formatSourceLabel(item.sourceKey)}</div>
         <div className="hidden text-xs text-secondary lg:block">{formatDate(item.updatedAt)}</div>
-      </div>
-      <div className="mt-2 flex flex-wrap items-center gap-3 pl-8 text-[11px] text-secondary lg:hidden">
-        <span>{formatSegmentRange(item.startSec, item.endSec)}</span>
-        <span>{formatSourceLabel(item.sourceKey)}</span>
-        <span>{formatDate(item.updatedAt)}</span>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-secondary lg:hidden">
+          <span>{formatSegmentRange(item.startSec, item.endSec)}</span>
+          <span>{formatSourceLabel(item.sourceKey)}</span>
+          <span>{formatDate(item.updatedAt)}</span>
+        </div>
       </div>
     </div>
   );

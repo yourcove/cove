@@ -1,3 +1,4 @@
+import { listHeaderClass, listRowPadding, listRowStateClass } from "./listRowStyles";
 import { ListSelectionCheckbox } from "./ListSelectionCheckbox";
 import { resultListProps } from "../keyboard/resultNavigation";
 import {
@@ -121,6 +122,7 @@ export function VideoListTable({
   const columns = useMemo(() => resolveVideoListColumnDefinitions(columnIds), [columnIds]);
   const zoomLevel = useListPageCardSizeContext()?.zoomLevel;
   const thumbnailHeightPx = getVideoListThumbnailHeightPx(zoomLevel);
+  const rowPadding = listRowPadding(zoomLevel ?? 1);
   const { lookup: tagLookup } = useTagLookup();
   const cellContext = useMemo<VideoListCellContext>(
     () => ({ onNavigate, thumbnailHeightPx, tagsOf: (video) => resolveEntityTags(video, tagLookup) }),
@@ -218,9 +220,9 @@ export function VideoListTable({
 
   return (
     <div className="w-full px-1">
-      <div className="overflow-x-auto rounded-lg border border-border bg-card/40">
+      <div className="overflow-x-auto rounded-xl border border-border bg-card">
         <table className="w-full border-collapse text-sm" style={tableStyle} aria-label="Videos">
-          <thead className="bg-card text-[11px] uppercase tracking-wide text-muted">
+          <thead className={listHeaderClass}>
             <tr className="border-b border-border">
               {showSelection && (
                 <th scope="col" className="py-1" style={{ width: VIDEO_LIST_SELECTION_COLUMN_WIDTH_PX }}>
@@ -239,7 +241,7 @@ export function VideoListTable({
                 <th
                   key={column.id}
                   scope="col"
-                  className={`relative px-3 py-2 font-semibold ${alignmentClass(column.align)}`}
+                  className={`relative px-3 py-2 font-medium ${alignmentClass(column.align)}`}
                   style={{ width: getVideoListColumnWidthPx(column, thumbnailHeightPx, effectiveWidths) }}
                 >
                   {column.id === "thumbnail" ? <span className="sr-only">{column.label}</span> : column.label}
@@ -312,12 +314,10 @@ export function VideoListTable({
                       ? onToggle?.(video.id, toggleOptionsFromEvent(event, videoIds))
                       : onNavigate({ page: "video", id: video.id })
                   }
-                  className={`cursor-pointer border-b border-border/60 transition-colors last:border-b-0 hover:bg-card ${
-                    selected ? "bg-accent/10" : ""
-                  }`}
+                  className={`border-b border-border last:border-b-0 ${listRowStateClass(selected)}`}
                 >
                   {showSelection && (
-                    <td className="py-1 align-middle">
+                    <td className={`${rowPadding} align-middle`}>
                       <ListSelectionCheckbox
                         checked={selected}
                         label={`Select ${getVideoListTitle(video)}`}
@@ -328,7 +328,7 @@ export function VideoListTable({
                   {columns.map((column) => (
                     <td
                       key={column.id}
-                      className={`overflow-hidden px-3 py-2 align-middle ${alignmentClass(column.align)} ${column.cellClassName ?? ""}`}
+                      className={`overflow-hidden px-3 ${rowPadding} align-middle ${alignmentClass(column.align)} ${column.cellClassName ?? ""}`}
                     >
                       {column.render(video, engagement, cellContext)}
                     </td>

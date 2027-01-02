@@ -421,6 +421,26 @@ describe("RawSegmentListRow", () => {
     sourceKey: "ext:ai.faces",
   } as RawSegmentItem;
 
+  it("forwards range selection without opening the segment", () => {
+    const onToggle = vi.fn();
+    const onNavigate = vi.fn();
+    render(
+      <RawSegmentListRow
+        item={faceSegment}
+        canReadVideos
+        canReadFaces
+        onNavigate={onNavigate}
+        selected={false}
+        onToggle={onToggle}
+        selecting={false}
+        density={density}
+      />,
+    );
+    fireEvent.click(screen.getByRole("checkbox", { name: /^Select segment / }), { shiftKey: true });
+    expect(onToggle).toHaveBeenCalledExactlyOnceWith({ range: true });
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
   it("offers the face on its own when the video cannot be read", () => {
     const onNavigate = vi.fn();
     render(

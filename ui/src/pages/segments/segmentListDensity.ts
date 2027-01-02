@@ -1,3 +1,4 @@
+import { listRowPadding } from "../../components/listRowStyles";
 import { useListPageCardSizeContext } from "../../components/ListPageCardSizeContext";
 
 export interface SegmentListDensity {
@@ -14,7 +15,7 @@ export function useSegmentListDensity(): SegmentListDensity {
 
   if (level <= 0.25) {
     return {
-      rowPaddingClassName: "py-1.5",
+      rowPaddingClassName: listRowPadding(level),
       previewHeight: 0,
       previewWidth: 0,
       showPreview: false,
@@ -24,7 +25,7 @@ export function useSegmentListDensity(): SegmentListDensity {
 
   if (level <= 0.75) {
     return {
-      rowPaddingClassName: "py-2",
+      rowPaddingClassName: listRowPadding(level),
       previewHeight: 0,
       previewWidth: 0,
       showPreview: false,
@@ -35,7 +36,7 @@ export function useSegmentListDensity(): SegmentListDensity {
   const previewHeight = Math.round(Math.min(128, 48 + level * 10));
 
   return {
-    rowPaddingClassName: level >= 3 ? "py-4" : "py-3",
+    rowPaddingClassName: listRowPadding(level),
     previewHeight,
     previewWidth: Math.round(previewHeight * 1.5),
     showPreview: true,
