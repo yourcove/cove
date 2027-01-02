@@ -39,8 +39,15 @@ function renderFooter(props: Partial<React.ComponentProps<typeof TopSuggestionFo
 }
 
 describe("TopSuggestionFooter", () => {
+  it("leaves the suggestion heading to the list column", () => {
+    renderFooter({ compact: true });
+    expect(screen.queryByText("Top suggestion")).not.toBeInTheDocument();
+    expect(screen.getByText("Sample Person")).toBeInTheDocument();
+  });
+
   it("offers Link, Compare and Reject in that order", () => {
     renderFooter();
+    expect(screen.getByText("Top suggestion")).toBeInTheDocument();
     expect(screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
       "Link top suggestion",
       "Compare top suggestion",

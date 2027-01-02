@@ -1333,10 +1333,10 @@ function FaceListRow({
         disabled={selecting}
         selectionSafeZone
       />
-      <div className="relative z-10 flex items-start gap-3 lg:grid lg:grid-cols-[minmax(0,1.1fr)_110px_130px_minmax(0,1fr)_120px] lg:items-center">
-        <div className="relative min-w-0 pl-8">
+      <div className="relative z-10 flex items-center gap-3 lg:grid lg:grid-cols-[minmax(0,1.1fr)_110px_130px_minmax(0,1fr)_120px]">
+        <div className="relative min-w-0 pl-8 [&>[data-result-select]]:top-1/2 [&>[data-result-select]]:-translate-y-1/2">
           <CardSelectionToggle selected={selected} selecting={selecting} onToggle={onToggle} />
-          <div className="flex items-start gap-3">
+          <div className="flex items-center gap-3">
             {density.showPreview ? (
               <div
                 className="hidden shrink-0 overflow-hidden rounded-full bg-surface sm:block"
@@ -1360,14 +1360,12 @@ function FaceListRow({
               <div className="truncate text-sm font-medium text-foreground" title={title}>
                 {title}
               </div>
-              {density.showMeta ? (
+              {density.showMeta && face.performerId ? (
                 <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-secondary">
-                  {face.performerId ? (
-                    <Badge
-                      icon={<Link2 className="h-3 w-3" />}
-                      label={face.performerName || `Performer #${face.performerId}`}
-                    />
-                  ) : null}
+                  <Badge
+                    icon={<Link2 className="h-3 w-3" />}
+                    label={face.performerName || `Performer #${face.performerId}`}
+                  />
                 </div>
               ) : null}
             </div>
@@ -1471,7 +1469,7 @@ export function TopSuggestionFooter({
         )}
       </div>
       <div className="min-w-0 flex-1 space-y-1">
-        <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">Top suggestion</div>
+        {!compact && <div className="text-[11px] font-semibold uppercase tracking-wide text-muted">Top suggestion</div>}
         {performerLinkProps ? (
           <a
             {...performerLinkProps}
@@ -1495,12 +1493,16 @@ export function TopSuggestionFooter({
             {suggestion.performerName}
           </div>
         )}
-        <div className={canWriteFaces ? "truncate pr-24 text-xs text-secondary" : "text-xs text-secondary"}>
+        <div
+          className={
+            canWriteFaces && !compact ? "truncate pr-24 text-xs text-secondary" : "truncate text-xs text-secondary"
+          }
+        >
           {formatPercent(suggestion.confidence)}% confidence
         </div>
       </div>
       {canWriteFaces ? (
-        <div className="absolute bottom-0 right-0 z-20 flex shrink-0 items-center gap-1.5">
+        <div className={`z-20 flex shrink-0 items-center gap-1.5 ${compact ? "" : "absolute bottom-0 right-0"}`}>
           <button
             type="button"
             onClick={(event) => {
