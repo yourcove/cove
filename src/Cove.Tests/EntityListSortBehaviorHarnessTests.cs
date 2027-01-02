@@ -635,6 +635,46 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
     }
 
     [Fact]
+    public async Task LastFavoritedUsesCurrentUserAndPlacesClearedFavoritesLast()
+    {
+        await using var fixture = await seeded.CreateRolledBackFixtureAsync();
+        fixture.ActivatePrincipal();
+        var db = fixture.Context;
+        var ids = fixture.Videos.Select(video => video.Id).ToArray();
+        var ct = TestContext.Current.CancellationToken;
+        var favorites = await db.UserEntityAffinities
+            .Where(a => a.UserId == TestUserId && a.HostType == AffinityHostType.Video)
+            .ToDictionaryAsync(a => a.HostId, ct);
+        favorites[ids[0]].IsFavorite = false;
+        favorites[ids[0]].FavoritedAt = null;
+        favorites[ids[1]].IsFavorite = true;
+        favorites[ids[1]].FavoritedAt = fixture.Now.AddDays(-1);
+        favorites[ids[2]].IsFavorite = true;
+        favorites[ids[2]].FavoritedAt = fixture.Now.AddDays(-6);
+        db.Users.Add(new User { Id = TestUserId + 1, Username = "other-user", PasswordHash = "test" });
+        db.UserEntityAffinities.Add(new UserEntityAffinity
+        {
+            UserId = TestUserId + 1, HostType = AffinityHostType.Video, HostId = ids[0],
+            IsFavorite = true, FavoritedAt = fixture.Now,
+        });
+        await db.SaveChangesAsync(ct);
+
+        Assert.Equal([ids[1], ids[2], ids[0]], await QueryIdsAsync(db, "videos", "favorited_at", CoveSortDirection.Desc));
+        Assert.Equal([ids[2], ids[1], ids[0]], await QueryIdsAsync(db, "videos", "favorited_at", CoveSortDirection.Asc));
+        var find = new FindFilter
+        {
+            Sorts = [new SortClause("favorited_at", CoveSortDirection.Desc), new SortClause("title", CoveSortDirection.Asc)],
+        };
+        var result = await new VideoRepository(db).FindAsync(new VideoFilter(), find, ct);
+        Assert.Equal([ids[1], ids[2], ids[0]], result.Items.Select(video => video.Id));
+
+        favorites[ids[2]].FavoritedAt = null;
+        await db.SaveChangesAsync(ct);
+        Assert.Equal([ids[1], ids[2], ids[0]], await QueryIdsAsync(db, "videos", "favorited_at", CoveSortDirection.Asc));
+        Assert.Equal([ids[1], ids[2], ids[0]], await QueryIdsAsync(db, "videos", "favorited_at", CoveSortDirection.Desc));
+    }
+
+    [Fact]
     public async Task LastRatedUsesOnlyCurrentOverallScoreAndPlacesClearedRatingsLast()
     {
         await using var fixture = await seeded.CreateRolledBackFixtureAsync();
@@ -1161,6 +1201,7 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
             "production_date" => Order(fixture.Videos, video => video.ProductionDate ?? DateOnly.MinValue, descending),
             "rating" => Order(fixture.Videos, video => fixture.Rating(RatingHostType.Video, video.Id), descending),
             "last_rated_at" => Order(fixture.Videos, video => fixture.LastRated(RatingHostType.Video, video.Id), descending),
+            "favorited_at" => Order(fixture.Videos, video => fixture.FavoriteSortDate(AffinityHostType.Video, video.Id, descending), descending),
             "play_count" => Order(fixture.Videos, video => fixture.Affinity(AffinityHostType.Video, video.Id).ViewCount, descending),
             "like_counter" => Order(fixture.Videos, video => fixture.Affinity(AffinityHostType.Video, video.Id).LikeCount, descending),
             "last_like_at" => Order(fixture.Videos, video => fixture.LastLike(InteractionHostType.Video, video.Id), descending),
@@ -1198,6 +1239,7 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
             "title" => Order(fixture.Images, image => image.Title, descending),
             "rating" => Order(fixture.Images, image => fixture.Rating(RatingHostType.Image, image.Id), descending),
             "last_rated_at" => Order(fixture.Images, image => fixture.LastRated(RatingHostType.Image, image.Id), descending),
+            "favorited_at" => Order(fixture.Images, image => fixture.FavoriteSortDate(AffinityHostType.Image, image.Id, descending), descending),
             "like_counter" => Order(fixture.Images, image => fixture.Affinity(AffinityHostType.Image, image.Id).LikeCount, descending),
             "performer_count" => Order(fixture.Images, image => image.ImagePerformers.Count, descending),
             "face_count" => Order(fixture.Images, image => fixture.Faces
@@ -1215,6 +1257,7 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
             "duration" => OrderWithDirectionalIdTieBreaker(fixture.Audios, audio => audio.MaxDuration, descending),
             "rating" => OrderWithDirectionalIdTieBreaker(fixture.Audios, audio => fixture.Rating(RatingHostType.Audio, audio.Id), descending),
             "lastratedat" => OrderWithDirectionalIdTieBreaker(fixture.Audios, audio => fixture.LastRated(RatingHostType.Audio, audio.Id), descending),
+            "favoritedat" => OrderWithDirectionalIdTieBreaker(fixture.Audios, audio => fixture.FavoriteSortDate(AffinityHostType.Audio, audio.Id, descending), descending),
             "playcount" => OrderWithDirectionalIdTieBreaker(fixture.Audios, audio => fixture.Affinity(AffinityHostType.Audio, audio.Id).ViewCount, descending),
             "likecounter" => OrderWithDirectionalIdTieBreaker(fixture.Audios, audio => fixture.Affinity(AffinityHostType.Audio, audio.Id).LikeCount, descending),
             "playduration" => OrderWithDirectionalIdTieBreaker(fixture.Audios, audio => fixture.Affinity(AffinityHostType.Audio, audio.Id).TotalConsumedSec, descending),
@@ -1242,6 +1285,7 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
             "pages" => OrderWithDirectionalIdTieBreaker(fixture.Texts, text => text.MaxPageCount, descending),
             "rating" => OrderWithDirectionalIdTieBreaker(fixture.Texts, text => fixture.Rating(RatingHostType.Text, text.Id), descending),
             "lastratedat" => OrderWithDirectionalIdTieBreaker(fixture.Texts, text => fixture.LastRated(RatingHostType.Text, text.Id), descending),
+            "favoritedat" => OrderWithDirectionalIdTieBreaker(fixture.Texts, text => fixture.FavoriteSortDate(AffinityHostType.Text, text.Id, descending), descending),
             "readcount" => OrderWithDirectionalIdTieBreaker(fixture.Texts, text => fixture.Affinity(AffinityHostType.Text, text.Id).ViewCount, descending),
             "likecounter" => OrderWithDirectionalIdTieBreaker(fixture.Texts, text => fixture.Affinity(AffinityHostType.Text, text.Id).LikeCount, descending),
             "readduration" => OrderWithDirectionalIdTieBreaker(fixture.Texts, text => fixture.Affinity(AffinityHostType.Text, text.Id).TotalConsumedSec, descending),
@@ -1272,6 +1316,7 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
             "organized" => OrderWithDirectionalIdTieBreaker(fixture.Galleries, gallery => gallery.Organized, descending),
             "rating" => Order(fixture.Galleries, gallery => fixture.Rating(RatingHostType.Gallery, gallery.Id), descending),
             "last_rated_at" => Order(fixture.Galleries, gallery => fixture.LastRated(RatingHostType.Gallery, gallery.Id), descending),
+            "favorited_at" => Order(fixture.Galleries, gallery => fixture.FavoriteSortDate(AffinityHostType.Gallery, gallery.Id, descending), descending),
             "like_counter" => Order(fixture.Galleries, gallery => gallery.ImageGalleries.Sum(link => fixture.Affinity(AffinityHostType.Image, link.ImageId).LikeCount) + gallery.VideoGalleries.Sum(link => fixture.Affinity(AffinityHostType.Video, link.VideoId).LikeCount), descending),
             "last_like_at" => Order(fixture.Galleries, gallery => gallery.ImageGalleries.Select(link => fixture.LastLike(InteractionHostType.Image, link.ImageId)).Concat(gallery.VideoGalleries.Select(link => fixture.LastLike(InteractionHostType.Video, link.VideoId))).Max(), descending),
             "image_count" => Order(fixture.Galleries, gallery => gallery.ImageGalleries.Count, descending),
@@ -1290,6 +1335,7 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
             "date" => Order(fixture.Groups, group => group.Date ?? DateOnly.MinValue, descending),
             "rating" => Order(fixture.Groups, group => fixture.Rating(RatingHostType.Group, group.Id), descending),
             "last_rated_at" => Order(fixture.Groups, group => fixture.LastRated(RatingHostType.Group, group.Id), descending),
+            "favorited_at" => Order(fixture.Groups, group => fixture.FavoriteSortDate(AffinityHostType.Group, group.Id, descending), descending),
             "created_at" => Order(fixture.Groups, group => group.CreatedAt, descending),
             "updated_at" => OrderWithDirectionalIdTieBreaker(fixture.Groups, group => group.UpdatedAt, descending),
             "item_count" => OrderWithDirectionalIdTieBreaker(fixture.Groups, group => group.GroupItems.Count, descending),
@@ -1351,6 +1397,7 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
             "name" => Order(fixture.Performers, performer => performer.Name, descending),
             "rating" => Order(fixture.Performers, performer => fixture.Rating(RatingHostType.Performer, performer.Id), descending),
             "last_rated_at" => Order(fixture.Performers, performer => fixture.LastRated(RatingHostType.Performer, performer.Id), descending),
+            "favorited_at" => Order(fixture.Performers, performer => fixture.FavoriteSortDate(AffinityHostType.Performer, performer.Id, descending), descending),
             "video_count" => Order(fixture.Performers, performer => performer.VideoPerformers.Count, descending),
             "audio_count" => OrderWithDirectionalIdTieBreaker(fixture.Performers, performer => fixture.Audios.Count(audio => audio.AudioPerformers.Any(link => link.PerformerId == performer.Id)), descending),
             "text_count" => OrderWithDirectionalIdTieBreaker(fixture.Performers, performer => fixture.Texts.Count(text => text.TextPerformers.Any(link => link.PerformerId == performer.Id)), descending),
@@ -1381,6 +1428,7 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
             "name" => Order(fixture.Studios, studio => studio.Name, descending),
             "rating" => Order(fixture.Studios, studio => fixture.Rating(RatingHostType.Studio, studio.Id), descending),
             "last_rated_at" => Order(fixture.Studios, studio => fixture.LastRated(RatingHostType.Studio, studio.Id), descending),
+            "favorited_at" => Order(fixture.Studios, studio => fixture.FavoriteSortDate(AffinityHostType.Studio, studio.Id, descending), descending),
             "video_count" => Order(fixture.Studios, studio => studio.VideoCount, descending),
             "gallery_count" => Order(fixture.Studios, studio => studio.GalleryCount, descending),
             "image_count" => Order(fixture.Studios, studio => studio.ImageCount, descending),
@@ -1400,6 +1448,7 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
             "name" => Order(fixture.Tags, tag => tag.Name, descending),
             "rating" => Order(fixture.Tags, tag => fixture.Rating(RatingHostType.Tag, tag.Id), descending),
             "last_rated_at" => Order(fixture.Tags, tag => fixture.LastRated(RatingHostType.Tag, tag.Id), descending),
+            "favorited_at" => Order(fixture.Tags, tag => fixture.FavoriteSortDate(AffinityHostType.Tag, tag.Id, descending), descending),
             "tag_group" => Order(fixture.Tags, tag => tag.TagGroup!.Name, descending),
             "video_count" => Order(fixture.Tags, tag => tag.VideoTags.Select(link => link.VideoId).Distinct().Count(), descending),
             "gallery_count" => Order(fixture.Tags, tag => tag.GalleryTags.Select(link => link.GalleryId).Distinct().Count(), descending),
@@ -1749,6 +1798,9 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
         public int Rating(RatingHostType hostType, int hostId) => Ratings[(hostType, hostId)];
 
         public UserEntityAffinity Affinity(AffinityHostType hostType, int hostId) => Affinities[(hostType, hostId)];
+
+        public DateTime FavoriteSortDate(AffinityHostType hostType, int hostId, bool descending)
+            => Affinities.GetValueOrDefault((hostType, hostId))?.FavoritedAt ?? (descending ? DateTime.MinValue : DateTime.MaxValue);
 
         public void AddFavorite(AffinityHostType hostType, int hostId)
             => AddAffinity(hostType, hostId, viewCount: 0, likeCount: 0, totalConsumedSec: 0, lastPositionSec: null, lastConsumedAt: null, favoritedAt: Now);
@@ -2143,10 +2195,8 @@ public class EntityListSortBehaviorHarnessTests(EntityListSortBehaviorHarnessTes
             AddRating(RatingHostType.Tag, tags[2].Id, 9);
 
             AddAffinity(AffinityHostType.Video, videos[0].Id, viewCount: 1, likeCount: 10, totalConsumedSec: 100, lastPositionSec: 11, lastConsumedAt: now.AddDays(-30), favoritedAt: now.AddDays(-10));
-            AddAffinity(AffinityHostType.Video, videos[1].Id, viewCount: 3, likeCount: 20, totalConsumedSec: 200, lastPositionSec: 22, lastConsumedAt: now.AddDays(-20), favoritedAt: now.AddDays(-8));
-            AddAffinity(AffinityHostType.Video, videos[2].Id, viewCount: 9, likeCount: 30, totalConsumedSec: 300, lastPositionSec: 33, lastConsumedAt: now.AddDays(-10), favoritedAt: now.AddDays(-6));
-            Affinity(AffinityHostType.Video, videos[1].Id).IsFavorite = false;
-            Affinity(AffinityHostType.Video, videos[2].Id).IsFavorite = false;
+            AddAffinity(AffinityHostType.Video, videos[1].Id, viewCount: 3, likeCount: 20, totalConsumedSec: 200, lastPositionSec: 22, lastConsumedAt: now.AddDays(-20));
+            AddAffinity(AffinityHostType.Video, videos[2].Id, viewCount: 9, likeCount: 30, totalConsumedSec: 300, lastPositionSec: 33, lastConsumedAt: now.AddDays(-10));
             AddAffinity(AffinityHostType.Image, images[0].Id, viewCount: 1, likeCount: 5, totalConsumedSec: 0, lastPositionSec: null, lastConsumedAt: now.AddDays(-30), favoritedAt: now.AddDays(-10));
             AddAffinity(AffinityHostType.Image, images[1].Id, viewCount: 1, likeCount: 15, totalConsumedSec: 0, lastPositionSec: null, lastConsumedAt: now.AddDays(-20));
             AddAffinity(AffinityHostType.Image, images[2].Id, viewCount: 1, likeCount: 25, totalConsumedSec: 0, lastPositionSec: null, lastConsumedAt: now.AddDays(-10));

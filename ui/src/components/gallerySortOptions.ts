@@ -13,6 +13,7 @@ export const GALLERY_SORT_OPTIONS = [
   { value: "organized", label: "Organized" },
   activitySorts.rating,
   activitySorts.lastRated,
+  activitySorts.lastFavorited,
   activitySorts.likes,
   activitySorts.lastLiked,
   { value: "image_count", label: "Image Count" },

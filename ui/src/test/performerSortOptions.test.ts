@@ -23,6 +23,7 @@ describe("PERFORMER_SORT_OPTIONS", () => {
       expect.arrayContaining([
         "rating",
         "last_rated_at",
+        "favorited_at",
         "like_counter",
         "play_count",
         "last_like_at",

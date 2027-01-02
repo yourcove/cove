@@ -12,6 +12,7 @@ public class TextDocumentRepository : ITextDocumentRepository
 
     private static readonly HashSet<string> AffinityMultiSortKeys = new(StringComparer.OrdinalIgnoreCase)
     {
+        "favorited_at",
         "read_count", "like_counter", "read_duration", "last_read_at",
     };
 
@@ -168,6 +169,7 @@ public class TextDocumentRepository : ITextDocumentRepository
             "pages" => descending ? query.OrderByDescending(text => text.MaxPageCount).ThenByDescending(text => text.Id) : query.OrderBy(text => text.MaxPageCount).ThenBy(text => text.Id),
             "rating" => EngagementQueryHelpers.ApplyRatingSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Text, descending),
             "last_rated_at" => EngagementQueryHelpers.ApplyLastRatedSort(_db, query, RatingHostType.Text, descending),
+            "favorited_at" => EngagementQueryHelpers.ApplyLastFavoritedSort(_db, query, AffinityHostType.Text, descending),
             "play_count" or "read_count" => EngagementQueryHelpers.ApplyAffinityIntSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Text, nameof(UserEntityAffinity.ViewCount), descending),
             "like_counter" => EngagementQueryHelpers.ApplyAffinityIntSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Text, nameof(UserEntityAffinity.LikeCount), descending),
             "play_duration" or "read_duration" => EngagementQueryHelpers.ApplyAffinityDoubleSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Text, nameof(UserEntityAffinity.TotalConsumedSec), descending),
@@ -195,6 +197,7 @@ public class TextDocumentRepository : ITextDocumentRepository
             },
             ["rating"] = (compound, desc) => compound.AppendRating(desc),
             ["last_rated_at"] = (compound, desc) => compound.AppendLastRated(desc),
+            ["favorited_at"] = (compound, desc) => compound.AppendLastFavorited(desc),
             ["read_count"] = (compound, desc) => compound.AppendAffinityInt(nameof(UserEntityAffinity.ViewCount), desc),
             ["like_counter"] = (compound, desc) => compound.AppendAffinityInt(nameof(UserEntityAffinity.LikeCount), desc),
             ["read_duration"] = (compound, desc) => compound.AppendAffinityDouble(nameof(UserEntityAffinity.TotalConsumedSec), desc),

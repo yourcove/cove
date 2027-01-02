@@ -233,6 +233,14 @@ public sealed class CompoundSortQuery<TEntity> where TEntity : class
         _ordered = CompoundSortOrdering.Append(_query, _ordered, rowSelector, descending);
     }
 
+    public void AppendLastFavorited(bool descending)
+    {
+        if (!_hasAffinity) return;
+        // Imported favorites may have no date. Keep them ahead of non-favorites.
+        _ordered = CompoundSortOrdering.Append(_query, _ordered, row => row.Affinity != null && row.Affinity.IsFavorite, true);
+        AppendAffinityTimestamp(nameof(UserEntityAffinity.FavoritedAt), descending);
+    }
+
     public void AppendLastRated(bool descending)
     {
         if (!_hasRating) return;

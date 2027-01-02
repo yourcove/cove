@@ -7,6 +7,7 @@ export const TEXT_SORT_OPTIONS: ListSortOption[] = [
   { value: "pages", label: "Pages" },
   activitySorts.rating,
   activitySorts.lastRated,
+  activitySorts.lastFavorited,
   activitySorts.readCount,
   activitySorts.likes,
   activitySorts.readDuration,

@@ -250,6 +250,14 @@ public static class EngagementQueryHelpers
                 .Select(r => (DateTime?)r.UpdatedAt).FirstOrDefault());
     }
 
+    public static IQueryable<T> ApplyLastFavoritedSort<T>(CoveContext db, IQueryable<T> query, AffinityHostType hostType, bool descending)
+        where T : BaseEntity
+    {
+        var sort = CompoundSortQuery<T>.Create(db, query, CurrentUserId(db), hostType, null, includeAffinity: true, includeRating: false);
+        sort.AppendLastFavorited(descending);
+        return sort.Finish(entity => entity.Id, descending);
+    }
+
     public static IQueryable<T> ApplyLastRatedSort<T>(CoveContext db, IQueryable<T> query, RatingHostType hostType, bool descending)
         where T : BaseEntity
     {

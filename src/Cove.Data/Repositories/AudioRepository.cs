@@ -12,6 +12,7 @@ public class AudioRepository : IAudioRepository
 
     private static readonly HashSet<string> AffinityMultiSortKeys = new(StringComparer.OrdinalIgnoreCase)
     {
+        "favorited_at",
         "play_count", "like_counter", "play_duration", "last_played_at",
     };
 
@@ -169,6 +170,7 @@ public class AudioRepository : IAudioRepository
             "duration" => descending ? query.OrderByDescending(audio => audio.MaxDuration).ThenByDescending(audio => audio.Id) : query.OrderBy(audio => audio.MaxDuration).ThenBy(audio => audio.Id),
             "rating" => EngagementQueryHelpers.ApplyRatingSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Audio, descending),
             "last_rated_at" => EngagementQueryHelpers.ApplyLastRatedSort(_db, query, RatingHostType.Audio, descending),
+            "favorited_at" => EngagementQueryHelpers.ApplyLastFavoritedSort(_db, query, AffinityHostType.Audio, descending),
             "play_count" => EngagementQueryHelpers.ApplyAffinityIntSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Audio, nameof(UserEntityAffinity.ViewCount), descending),
             "like_counter" => EngagementQueryHelpers.ApplyAffinityIntSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Audio, nameof(UserEntityAffinity.LikeCount), descending),
             "play_duration" => EngagementQueryHelpers.ApplyAffinityDoubleSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Audio, nameof(UserEntityAffinity.TotalConsumedSec), descending),
@@ -199,6 +201,7 @@ public class AudioRepository : IAudioRepository
             },
             ["rating"] = (compound, desc) => compound.AppendRating(desc),
             ["last_rated_at"] = (compound, desc) => compound.AppendLastRated(desc),
+            ["favorited_at"] = (compound, desc) => compound.AppendLastFavorited(desc),
             ["play_count"] = (compound, desc) => compound.AppendAffinityInt(nameof(UserEntityAffinity.ViewCount), desc),
             ["like_counter"] = (compound, desc) => compound.AppendAffinityInt(nameof(UserEntityAffinity.LikeCount), desc),
             ["play_duration"] = (compound, desc) => compound.AppendAffinityDouble(nameof(UserEntityAffinity.TotalConsumedSec), desc),

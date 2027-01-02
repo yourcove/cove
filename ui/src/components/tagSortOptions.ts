@@ -5,6 +5,7 @@ export const TAG_SORT_OPTIONS: ListSortOption[] = [
   { value: "name", label: "Name" },
   activitySorts.rating,
   activitySorts.lastRated,
+  activitySorts.lastFavorited,
   { value: "tag_group", label: "Tag Group" },
   { value: "video_count", label: "Video Count" },
   { value: "gallery_count", label: "Gallery Count" },

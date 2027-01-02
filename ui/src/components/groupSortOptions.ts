@@ -5,6 +5,7 @@ export const GROUP_SORT_OPTIONS: ListSortOption[] = [
   { value: "date", label: "Date" },
   activitySorts.rating,
   activitySorts.lastRated,
+  activitySorts.lastFavorited,
   { value: "random", label: "Random" },
   { value: "created_at", label: "Created At" },
   { value: "updated_at", label: "Updated At" },

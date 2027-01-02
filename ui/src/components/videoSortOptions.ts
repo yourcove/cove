@@ -7,6 +7,7 @@ export const VIDEO_SORT_OPTIONS: ListSortOption[] = [
   { value: "production_date", label: "Production Date" },
   activitySorts.rating,
   activitySorts.lastRated,
+  activitySorts.lastFavorited,
   activitySorts.playCount,
   activitySorts.likes,
   activitySorts.lastLiked,

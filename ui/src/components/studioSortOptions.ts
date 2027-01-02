@@ -3,6 +3,7 @@ export const STUDIO_SORT_OPTIONS: ListSortOption[] = [
   { value: "name", label: "Name" },
   activitySorts.rating,
   activitySorts.lastRated,
+  activitySorts.lastFavorited,
   { value: "video_count", label: "Video Count" },
   { value: "gallery_count", label: "Gallery Count" },
   { value: "image_count", label: "Image Count" },

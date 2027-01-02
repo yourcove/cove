@@ -6,6 +6,7 @@ export const AUDIO_SORT_OPTIONS: ListSortOption[] = [
   { value: "duration", label: "Duration" },
   activitySorts.rating,
   activitySorts.lastRated,
+  activitySorts.lastFavorited,
   activitySorts.playCount,
   activitySorts.likes,
   activitySorts.playDuration,

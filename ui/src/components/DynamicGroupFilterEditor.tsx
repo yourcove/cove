@@ -32,6 +32,7 @@ const VIDEO_SORT_OPTIONS = [
   { value: "title", label: "Title" },
   activitySorts.rating,
   activitySorts.lastRated,
+  activitySorts.lastFavorited,
   { value: "duration", label: "Duration" },
   { value: "path", label: "Path" },
 ];
@@ -45,6 +46,7 @@ const SORT_OPTIONS_BY_ENTITY: Record<string, ListSortOption[]> = {
     { value: "title", label: "Title" },
     activitySorts.rating,
     activitySorts.lastRated,
+    activitySorts.lastFavorited,
     { value: "path", label: "Path" },
   ],
   audio: [
@@ -55,6 +57,7 @@ const SORT_OPTIONS_BY_ENTITY: Record<string, ListSortOption[]> = {
     { value: "duration", label: "Duration" },
     activitySorts.rating,
     activitySorts.lastRated,
+    activitySorts.lastFavorited,
     { value: "file_size", label: "File Size" },
     { value: "file_mod_time", label: "File Modified" },
     { value: "file_count", label: "File Count" },
@@ -73,6 +76,7 @@ const SORT_OPTIONS_BY_ENTITY: Record<string, ListSortOption[]> = {
     { value: "pages", label: "Page Count" },
     activitySorts.rating,
     activitySorts.lastRated,
+    activitySorts.lastFavorited,
     { value: "file_size", label: "File Size" },
     { value: "file_mod_time", label: "File Modified" },
     { value: "file_count", label: "File Count" },

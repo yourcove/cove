@@ -3,6 +3,7 @@ export const PERFORMER_SORT_OPTIONS: ListSortOption[] = [
   { value: "name", label: "Name" },
   activitySorts.rating,
   activitySorts.lastRated,
+  activitySorts.lastFavorited,
   { value: "video_count", label: "Video Count" },
   { value: "audio_count", label: "Audio Count" },
   { value: "text_count", label: "Text Count" },

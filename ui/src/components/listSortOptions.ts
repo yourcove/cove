@@ -13,6 +13,7 @@ function activity(value: string, label: string, activityOrder: number): ListSort
 }
 
 export const activitySorts = {
+  lastFavorited: activity("favorited_at", "Last Favorited", 0),
   rating: activity("rating", "Rating", 1),
   lastRated: activity("last_rated_at", "Last Rated", 2),
   likes: activity("like_counter", "Likes", 3),
