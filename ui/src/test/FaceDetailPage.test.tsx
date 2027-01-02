@@ -1090,6 +1090,7 @@ describe("FaceDetailPage", () => {
     renderPage();
     const bar = await screen.findByRole("region", { name: "Link faces to Jane Doe" });
     expect(await within(bar).findByRole("button", { name: "Select all 2 loaded" })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "Select all visible" })).toBeNull();
     fireEvent.click(screen.getByRole("checkbox", { name: "Select face Lookalike A" }));
     expect(within(bar).getByRole("button", { name: "Select all 2 loaded" })).toBeInTheDocument();
   });

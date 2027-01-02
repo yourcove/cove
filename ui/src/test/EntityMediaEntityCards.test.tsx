@@ -1,4 +1,4 @@
-import type { Group } from "../api/types";
+import type { Gallery, Group, Image } from "../api/types";
 import { faces } from "../api/client";
 import userEvent from "@testing-library/user-event";
 import { focusResults } from "../keyboard/resultNavigation";
@@ -20,7 +20,9 @@ const { overrideRendererCalls, overrideRenderState } = vi.hoisted(() => ({
 
 // Cards render BookmarkButton, which needs a QueryClientProvider. The wrapper also applies on rerender.
 function render(ui: ReactElement, options?: RenderOptions) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
   return renderWithoutProviders(ui, {
     wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
     ...options,
@@ -43,7 +45,7 @@ vi.mock("../extensions/ExtensionLoader", () => ({
 
 vi.mock("../components/Rating", () => ({
   RatingBanner: () => null,
-  RatingBadge: () => null,
+  RatingBadge: ({ rating }: { rating: number }) => <span>Rating {rating}</span>,
 }));
 
 import {
@@ -66,7 +68,16 @@ const video = {
   primaryFileId: 1,
   imagePath: "/video-source.jpg",
   updatedAt: "2026-07-11T00:00:00Z",
-  files: [{ id: 1, basename: "sample.mp4", size: 1000, duration: 120, width: 1920, height: 1080 }],
+  files: [
+    {
+      id: 1,
+      basename: "sample.mp4",
+      size: 1000,
+      duration: 120,
+      width: 1920,
+      height: 1080,
+    },
+  ],
   performers: [],
   groups: [],
   galleries: [],
@@ -204,7 +215,12 @@ describe("entity card media contexts", () => {
       name: "PerformerTile",
       renderCard: () => (
         <PerformerTile
-          performer={{ id: 8, name: "Sample Performer", imagePath: "/performer.jpg", tags: [] }}
+          performer={{
+            id: 8,
+            name: "Sample Performer",
+            imagePath: "/performer.jpg",
+            tags: [],
+          }}
           onClick={vi.fn()}
         />
       ),
@@ -354,7 +370,10 @@ describe("entity card media contexts", () => {
 
     expect(overrideRendererCalls).toHaveLength(1);
     expect(overrideRendererCalls[0]?.targetComponent).toBe("entity.media");
-    expect(overrideRendererCalls[0]?.componentProps).toMatchObject({ surface: "card", ...expected });
+    expect(overrideRendererCalls[0]?.componentProps).toMatchObject({
+      surface: "card",
+      ...expected,
+    });
     expect(overrideRendererCalls[0]?.componentProps.imageUrl).toEqual(expect.any(String));
   });
 });
@@ -474,9 +493,15 @@ describe("entity list media contexts", () => {
   it("keeps list selection separate from opening an item and respects eligibility", () => {
     const onToggle = vi.fn();
     const onNavigate = vi.fn();
-    const props = { entityType: "groups" as const, item: { id: 8, name: "Collection" } as Group, onNavigate };
+    const props = {
+      entityType: "groups" as const,
+      item: { id: 8, name: "Collection" } as Group,
+      onNavigate,
+    };
     const view = render(<RelatedEntityListRow {...props} onToggle={onToggle} selected />);
-    const checkbox = screen.getByRole("checkbox", { name: "Select group Collection" });
+    const checkbox = screen.getByRole("checkbox", {
+      name: "Select group Collection",
+    });
     expect(checkbox).toBeChecked();
     fireEvent.click(checkbox, { shiftKey: true });
     expect(onToggle).toHaveBeenCalledExactlyOnceWith(8, { range: true });
@@ -509,7 +534,9 @@ describe("entity list media contexts", () => {
         createdAt: "",
         updatedAt: "",
       }));
-      const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+      const client = new QueryClient({
+        defaultOptions: { queries: { staleTime: Infinity } },
+      });
       client.setQueryData(["engagement", "image", "batch", [31, 42]], []);
       const { container } = render(
         <QueryClientProvider client={client}>
@@ -540,7 +567,11 @@ describe("entity list media contexts", () => {
         { metaKey: true },
         { altKey: true },
       ]) {
-        fireEvent.keyDown(document.activeElement!, { key: "Enter", shiftKey: true, ...extra });
+        fireEvent.keyDown(document.activeElement!, {
+          key: "Enter",
+          shiftKey: true,
+          ...extra,
+        });
       }
       expect(onImagePreview).toHaveBeenCalledOnce();
     },
@@ -553,7 +584,9 @@ describe("entity list media contexts", () => {
       id: index + 1,
       title: `Wall Video ${index + 1}`,
     }));
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     queryClient.setQueryData(["engagement", "video", "batch", items.map((item) => item.id)], []);
 
     const view = render(
@@ -620,6 +653,219 @@ describe("entity list media contexts", () => {
     expect(nativeFallback.querySelector("svg")).toBeInTheDocument();
   });
 
+  it.each([0, 0.5, 1])("shows both gallery counts once at size %s", (zoomLevel) => {
+    const gallery: Gallery = {
+      id: 42,
+      title: "Gallery",
+      organized: false,
+      urls: [],
+      tags: [],
+      performers: [{ id: 7, name: "Example Artist", favorite: false }],
+      imageCount: 1,
+      videoCount: 0,
+      videoIds: [],
+      files: [],
+      createdAt: "",
+      updatedAt: "",
+    };
+    const client = new QueryClient();
+    client.setQueryData(["engagement", "gallery", "batch", [42]], []);
+    renderWithoutProviders(
+      <QueryClientProvider client={client}>
+        <RelatedEntityListView
+          entityType="galleries"
+          displayMode="list"
+          zoomLevel={zoomLevel}
+          items={[gallery]}
+          onNavigate={vi.fn()}
+          infinitePageSize={false}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole("columnheader", { name: "Performers" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Example Artist" })).toHaveAttribute("href", "/performer/7");
+    const cells = screen.getAllByRole("cell");
+    expect(cells[4]).toHaveTextContent("Images1");
+    expect(cells[5]).toHaveTextContent("Videos0");
+  });
+
+  it("renders gallery tag chips with group markers and the video list overflow limits", () => {
+    const onNavigate = vi.fn(),
+      onToggle = vi.fn();
+    const item = {
+      ...gallery,
+      tags: Array.from({ length: 5 }, (_, id) => ({
+        id: id + 1,
+        name: "Label " + id,
+        tagGroupName: "Genre",
+        favorite: false,
+        organized: false,
+        aliases: [],
+        tagGroupColor: "#cc8855",
+      })),
+      performers: Array.from({ length: 4 }, (_, id) => ({ id: id + 1, name: "Artist " + id, favorite: false })),
+    } satisfies Gallery;
+    render(
+      <RelatedEntityListRow entityType="galleries" item={item} selecting onNavigate={onNavigate} onToggle={onToggle} />,
+    );
+    expect(screen.getAllByTitle("Tag group: Genre")).toHaveLength(4);
+    expect(screen.queryByText("Artist 3")).toBeNull();
+    expect(screen.getAllByText("+1")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("link", { name: /Label 0/ }));
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith({ page: "tag", id: 1 });
+    expect(onToggle).not.toHaveBeenCalled();
+  });
+  it("resizes gallery columns from the keyboard and selects only eligible rows while preserving other selections", () => {
+    const selectIds = vi.fn();
+    const items = [1, 2, 3].map((id) => ({ ...gallery, id }) as Gallery);
+    const client = new QueryClient();
+    client.setQueryData(["engagement", "gallery", "batch", [1, 2, 3]], []);
+    renderWithoutProviders(
+      <QueryClientProvider client={client}>
+        <RelatedEntityListView
+          entityType="galleries"
+          displayMode="list"
+          items={items}
+          selectedIds={new Set([1, 99])}
+          onToggle={vi.fn()}
+          onSelectIds={selectIds}
+          isSelectable={(item) => item.id !== 3}
+          onNavigate={vi.fn()}
+          infinitePageSize={false}
+        />
+      </QueryClientProvider>,
+    );
+    const checkbox = screen.getByRole("checkbox", { name: "Select all visible" });
+    expect(checkbox).toBePartiallyChecked();
+    fireEvent.click(checkbox);
+    expect(selectIds).toHaveBeenCalledWith([1, 99, 2]);
+    expect(screen.getByText("Thumbnail")).toHaveClass("sr-only");
+    expect(screen.queryByRole("separator", { name: "Resize Rating column" })).toBeNull();
+    const handle = screen.getByRole("separator", { name: "Resize Title column" });
+    const table = screen.getByRole("table");
+    const defaults = table.style.getPropertyValue("--fields");
+    for (const cell of Array.from(handle.parentElement!.parentElement!.children))
+      vi.spyOn(cell, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 120, 28));
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    expect(table.style.getPropertyValue("--fields")).toContain("minmax(0,130fr) minmax(0,110fr)");
+    fireEvent.keyDown(handle, { key: "Enter" });
+    expect(table.style.getPropertyValue("--fields")).toBe(defaults);
+  });
+  it("keeps image previews and file metadata at minimum list density", () => {
+    const image: Image = {
+      id: 12,
+      organized: false,
+      urls: [],
+      galleryIds: [2],
+      createdAt: "",
+      updatedAt: "",
+      files: [
+        {
+          id: 1,
+          path: "/photos/example.jpg",
+          basename: "example.jpg",
+          format: "jpg",
+          width: 1600,
+          height: 900,
+          size: 2097152,
+        },
+      ],
+      galleryCount: 1,
+      galleries: [{ id: 2, title: "Album" }],
+      performers: [],
+      tags: [],
+      tagIds: [88],
+      date: "2025-01-03",
+    };
+    const onNavigate = vi.fn();
+    const onImagePreview = vi.fn();
+    const onToggle = vi.fn();
+    const client = new QueryClient();
+    client.setQueryData(
+      ["tags", "lookup"],
+      [{ id: 88, name: "Image label", tagGroupName: "Genre", tagGroupColor: "#cc8855" }],
+    );
+    client.setQueryData(
+      ["engagement", "image", "batch", [image.id]],
+      [{ hostId: image.id, isFavorite: true, rating: 80 }],
+    );
+    renderWithoutProviders(
+      <QueryClientProvider client={client}>
+        <RelatedEntityListView
+          entityType="images"
+          displayMode="list"
+          zoomLevel={0}
+          items={[image]}
+          onNavigate={onNavigate}
+          onToggle={onToggle}
+          onImagePreview={onImagePreview}
+          infinitePageSize={false}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole("columnheader", { name: "Tags" })).toBeInTheDocument();
+    expect(screen.getByText("2025-01-03")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Image label/ })).toHaveAttribute("href", "/tag/88");
+    expect(screen.getByTitle("Tag group: Genre")).toBeInTheDocument();
+    const preview = screen.getByRole("button", { name: "Preview example.jpg" });
+    expect(preview.querySelector("img")).toBeInTheDocument();
+    expect(screen.getByText("1600 × 900")).toBeInTheDocument();
+    expect(screen.getByText("2 MB")).toBeInTheDocument();
+    expect(screen.getByLabelText("Favorite")).toBeInTheDocument();
+    expect(screen.getByText("Rating 80")).toBeInTheDocument();
+    expect(screen.getByText("Album")).toBeInTheDocument();
+    fireEvent.click(preview);
+    expect(onImagePreview).toHaveBeenCalledExactlyOnceWith(image, 0);
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(onToggle).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("example.jpg"));
+    expect(onNavigate).toHaveBeenCalledExactlyOnceWith({
+      page: "image",
+      id: 12,
+    });
+  });
+
+  it("opens image references independently of selection and supports modified clicks", () => {
+    const image = {
+      id: 3,
+      title: "Sample",
+      organized: false,
+      files: [],
+      urls: [],
+      studioId: 5,
+      studioName: "Studio",
+      performers: [{ id: 7, name: "Person", favorite: false }],
+      galleryCount: 1,
+      galleryIds: [9],
+      galleries: [{ id: 9, title: "Album" }],
+      tags: [],
+      createdAt: "",
+      updatedAt: "",
+    } as Image;
+    const onNavigate = vi.fn();
+    const onToggle = vi.fn();
+    render(
+      <RelatedEntityListRow entityType="images" item={image} selecting onNavigate={onNavigate} onToggle={onToggle} />,
+    );
+    for (const [name, page, id] of [
+      ["Studio", "studio", 5],
+      ["Person", "performer", 7],
+      ["Album", "gallery", 9],
+    ] as const) {
+      const link = screen.getByRole("link", { name });
+      expect(link).toHaveAttribute("title", name);
+      expect(link.closest("button")).toBeNull();
+      expect(fireEvent.click(link, { ctrlKey: true })).toBe(true);
+      expect(onNavigate).not.toHaveBeenCalled();
+      fireEvent.click(link);
+      expect(onNavigate).toHaveBeenCalledExactlyOnceWith({ page, id });
+      onNavigate.mockClear();
+    }
+    expect(onToggle).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Sample"));
+    expect(onToggle).toHaveBeenCalledExactlyOnceWith(3, { range: false });
+  });
+
   it("shows an image row's parent folder on its details line", () => {
     render(
       <RelatedEntityListRow
@@ -653,7 +899,8 @@ describe("entity list media contexts", () => {
       />,
     );
 
-    expect(screen.getByText(/Folder Studio · .* · shoot-7/)).toBeInTheDocument();
+    expect(screen.getByText("Folder Studio")).toBeInTheDocument();
+    expect(screen.getByText(/folder.jpg · shoot-7/)).toBeInTheDocument();
   });
 
   it("preserves the native tag icon when a list thumbnail has no image", () => {
@@ -679,7 +926,9 @@ describe("entity list media contexts", () => {
   it("keeps feed tag-chip range selection while opening entity media hover", () => {
     const onToggle = vi.fn();
     const onNavigate = vi.fn();
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     queryClient.setQueryData(["engagement", "image", "batch", [31]], []);
 
     render(
@@ -775,7 +1024,9 @@ describe("face source links", () => {
           />,
         );
         fireEvent.click(screen.getByTitle(title));
-        const link = await screen.findByRole("link", { name: /Sample source.*new tab/i });
+        const link = await screen.findByRole("link", {
+          name: /Sample source.*new tab/i,
+        });
         expect(link).toHaveAttribute("href", href);
         expect(link).toHaveAttribute("target", "_blank");
         expect(link).toHaveAttribute("rel", expect.stringContaining("noopener"));

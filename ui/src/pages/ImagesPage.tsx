@@ -513,6 +513,7 @@ export function ImagesPage({ onNavigate }: Props) {
             selectedIds={selectedIds}
             selecting={selecting}
             onToggle={toggle}
+            onSelectIds={selectIds}
             onNavigate={onNavigate}
             infinitePageSize={infinitePageSize}
             hasNextPage={listData.infiniteQuery.hasNextPage}

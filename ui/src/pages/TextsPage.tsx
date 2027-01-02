@@ -215,6 +215,7 @@ export function TextsPage({ onNavigate }: Props) {
             selectedIds={selectedIds}
             selecting={selecting}
             onToggle={toggle}
+            onSelectIds={selectIds}
             onNavigate={navigateFromList}
             infinitePageSize={listData.infinitePageSize}
             hasNextPage={listData.infiniteQuery.hasNextPage}

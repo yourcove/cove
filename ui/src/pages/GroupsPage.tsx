@@ -303,6 +303,7 @@ export function GroupsPage({ onNavigate }: Props) {
             selectedIds={selectedIds}
             selecting={selecting}
             onToggle={toggle}
+            onSelectIds={selectIds}
             isSelectable={isSelectableGroupItem}
             onNavigate={onNavigate}
             infinitePageSize={listData.infinitePageSize}

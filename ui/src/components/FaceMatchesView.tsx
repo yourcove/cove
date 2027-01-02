@@ -1,6 +1,15 @@
+import { createNestedRouteLinkProps } from "./cardNavigation";
 import { resultListProps } from "../keyboard/resultNavigation";
 import { ListSelectionCheckbox } from "./ListSelectionCheckbox";
-import { listFrameClass, listGridRowClass, listRowPadding, listRowStateClass, listTitleClass } from "./listRowStyles";
+import {
+  listFrameClass,
+  getListThumbnailHeightPx,
+  listGridHeaderClass,
+  listGridRowClass,
+  listRowPadding,
+  listRowStateClass,
+  listTitleClass,
+} from "./listRowStyles";
 import { Fingerprint, UserX } from "lucide-react";
 import type { FaceReviewCandidate } from "../api/types";
 import { getEntityCardMinWidthPx } from "../hooks/useEntityCardSize";
@@ -116,8 +125,22 @@ export function FaceMatchesView({
     ) : null;
 
   if (displayMode === "list") {
+    const showReview = Boolean(reviewTarget || onEvidence);
+    const matchColumns = showReview
+      ? "lg:grid lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]"
+      : "lg:grid lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]";
     return (
       <div {...resultListProps} className={listFrameClass}>
+        <div className={listGridHeaderClass}>
+          {/* The review toolbar owns bulk selection and excludes individual-only decisions. */}
+          {reviewTarget && <span aria-hidden="true" className="w-8 shrink-0 pointer-coarse:w-11" />}
+          <div className={matchColumns + " flex-1 gap-3"}>
+            <span>Face</span>
+            <span>Appearances</span>
+            <span>Performer</span>
+            {showReview && <span>Review</span>}
+          </div>
+        </div>
         <div className="divide-y divide-border">
           {faceItems.map((face) => {
             const title = faceDisplayName(face);
@@ -141,7 +164,7 @@ export function FaceMatchesView({
                     <span className="w-8 shrink-0 pointer-coarse:w-11" aria-hidden="true" />
                   )
                 ) : null}
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+                <div className={matchColumns + " flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1"}>
                   <button
                     data-result-open
                     type="button"
@@ -152,7 +175,13 @@ export function FaceMatchesView({
                     }
                     className="flex min-w-0 flex-1 basis-60 items-center gap-3 text-left"
                   >
-                    <div className="h-12 w-12 shrink-0 overflow-hidden rounded bg-surface">
+                    <div
+                      style={{
+                        width: getListThumbnailHeightPx(zoomLevel),
+                        height: getListThumbnailHeightPx(zoomLevel),
+                      }}
+                      className="shrink-0 overflow-hidden rounded-md border border-border/70 bg-surface"
+                    >
                       {face.coverImageUrl ? (
                         <LoadedImage
                           src={face.coverImageUrl}
@@ -172,20 +201,37 @@ export function FaceMatchesView({
                       </div>
                       <div className="mt-0.5 wrap-anywhere text-xs text-muted">
                         <MatchEvidence face={face} />
-                        {face.appearanceCount} appearances
                       </div>
                     </div>
-                    {face.performerId ? (
-                      <span
-                        className={`max-w-[35%] truncate text-xs ${canReadPerformers ? "text-accent" : "text-muted"}`}
-                        title={face.performerName || `Performer #${face.performerId}`}
-                      >
-                        {face.performerName || `Performer #${face.performerId}`}
-                      </span>
-                    ) : null}
                   </button>
-                  {evidenceButton(face)}
-                  {markedBadge(face, "max-w-40 shrink-0")}
+                  <span className="text-xs lg:text-sm text-secondary">
+                    {face.appearanceCount} {face.appearanceCount === 1 ? "appearance" : "appearances"}
+                  </span>
+                  <div className="min-w-0 truncate text-xs lg:text-sm">
+                    {face.performerId ? (
+                      canReadPerformers ? (
+                        <a
+                          className="text-accent hover:underline"
+                          {...createNestedRouteLinkProps<HTMLAnchorElement>(
+                            { page: "performer", id: face.performerId },
+                            () => onNavigate({ page: "performer", id: face.performerId }),
+                          )}
+                        >
+                          {face.performerName || "Performer #" + face.performerId}
+                        </a>
+                      ) : (
+                        face.performerName
+                      )
+                    ) : (
+                      <span className="hidden lg:inline">—</span>
+                    )}
+                  </div>
+                  {showReview && (
+                    <div className="flex flex-wrap gap-1">
+                      {evidenceButton(face)}
+                      {markedBadge(face, "max-w-40 shrink-0")}
+                    </div>
+                  )}
                 </div>
               </div>
             );

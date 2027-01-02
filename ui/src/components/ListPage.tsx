@@ -1,4 +1,4 @@
-import { SubviewMenu } from "./SubviewMenu";
+import { RelatedColumnsContext, useRelatedColumnPicker } from "./relatedListColumns";
 import type { ListSortOption } from "./listSortOptions";
 import { useResultEscape } from "../hooks/useResultEscape";
 import { focusResults, resultItem, resultListProps } from "../keyboard/resultNavigation";
@@ -40,6 +40,7 @@ import {
 import type { ExtensionListSortContribution, FindFilter } from "../api/types";
 import { ExtensionSlot } from "../router/RouteRegistry";
 import { getDefaultFilter, SavedFilterMenu } from "./SavedFilterMenu";
+import { SubviewMenu } from "./SubviewMenu";
 import { InfiniteScrollSentinel } from "./InfiniteScrollSentinel";
 import { FilterDialog, type FilterDialogPreselection } from "./FilterDialog";
 import { FilterButton } from "./FilterButton";
@@ -335,8 +336,22 @@ export function ListPage({
     [extensionFilterContributions, objectFilter],
   );
 
+  const {
+    context: relatedColumns,
+    apply: applyColumns,
+    options: columnOptions,
+    picker: columnPicker,
+  } = useRelatedColumnPicker(
+    pageKey === "segments"
+      ? filterMode === "rawsegments"
+        ? "rawsegments"
+        : "spans"
+      : pageKey === "faces"
+        ? "faceResults"
+        : pageKey,
+  );
   const applySavedFilterUIOptions = useCallback(
-    (options: Record<string, unknown>, applyDisplayMode = true) => {
+    (options: Record<string, unknown>, applyDisplayMode = true, initializing = false) => {
       const nextDisplayMode =
         typeof options.displayMode === "string" ? (options.displayMode as DisplayMode) : undefined;
       if (
@@ -349,9 +364,17 @@ export function ListPage({
       }
       const nextZoomLevel = parseEntityCardSizeLevel(cardSizeEntityType, options.zoomLevel);
       if (nextZoomLevel != null) setZoomLevel(nextZoomLevel);
+      applyColumns(options, initializing);
       onApplySavedFilterUIOptions?.(options);
     },
-    [availableDisplayModes, cardSizeEntityType, onApplySavedFilterUIOptions, onDisplayModeChange, setZoomLevel],
+    [
+      applyColumns,
+      availableDisplayModes,
+      cardSizeEntityType,
+      onApplySavedFilterUIOptions,
+      onDisplayModeChange,
+      setZoomLevel,
+    ],
   );
 
   useEffect(() => {
@@ -363,7 +386,7 @@ export function ListPage({
     const hasSupportedExplicitDisplayMode =
       explicitDisplayMode != null &&
       (!availableDisplayModes || availableDisplayModes.includes(explicitDisplayMode as DisplayMode));
-    applySavedFilterUIOptions(options, !hasSupportedExplicitDisplayMode);
+    applySavedFilterUIOptions(options, !hasSupportedExplicitDisplayMode, true);
   }, [applySavedFilterUIOptions, availableDisplayModes, resolvedSavedFilterScope]);
   const mergedCriteriaDefinitions = useMemo(() => {
     const merged = [...(criteriaDefinitions ?? []), ...extensionCriteriaDefinitions, ...unavailableExtensionCriteria];
@@ -916,7 +939,7 @@ export function ListPage({
                   composition={composition}
                   searchMode={searchMode}
                   previewCount={previewCount}
-                  currentUIOptions={{ ...savedFilterUIOptions, displayMode, zoomLevel }}
+                  currentUIOptions={{ ...savedFilterUIOptions, ...columnOptions, displayMode, zoomLevel }}
                   onApplyFilter={(nextFilter) => onFilterChange(withSeededRandomSort(filter, nextFilter))}
                   onApplyObjectFilter={onObjectFilterChange}
                   onApplyUIOptions={applySavedFilterUIOptions}
@@ -942,7 +965,7 @@ export function ListPage({
 
               {/* Display mode */}
               {onDisplayModeChange && availableDisplayModes && (
-                <div className={toolbarSegmentClass}>
+                <div className={`${toolbarSegmentClass} max-w-full flex-wrap max-[350px]:gap-0`}>
                   {availableDisplayModes.includes("grid") && (
                     <button
                       onClick={() => onDisplayModeChange("grid")}
@@ -1083,6 +1106,7 @@ export function ListPage({
               {...condenseHiddenProps}
             >
               {vrListSource && onNavigate ? <ViewInVrButton source={vrListSource} onNavigate={onNavigate} /> : null}
+              {displayMode === "list" && columnPicker}
               {renderOperations?.()}
               <ExtensionSlot slot="list-page-toolbar-end" context={slotContext} />
               {pageKey && <ExtensionSlot slot={`${pageKey}-list-toolbar-end`} context={slotContext} />}
@@ -1333,32 +1357,34 @@ export function ListPage({
       >
         <>
           <ListPageCardSizeContext.Provider value={cardSizeContextValue}>
-            <div
-              aria-busy={reloading || undefined}
-              ref={resultsRef}
-              tabIndex={-1}
-              aria-label={title + " results"}
-              role="region"
-              {...resultListProps}
-              onFocus={(event) => {
-                const item = resultItem(event.target);
-                if (item) previousResult.current = item;
-              }}
-              className="list-page-content pt-3"
-              style={{ "--card-min-width": `${cardMinWidthPx}px` } as React.CSSProperties}
-            >
-              {reloading && <span role="status" aria-label={`Loading ${title} page ${page}`} className="sr-only" />}
-              {resultsChildren}
-              {infinitePageSize && infiniteScroll && !contentOwnsInfiniteLoading && (
-                <InfiniteScrollSentinel
-                  hasMore={Boolean(infiniteScroll.hasNextPage)}
-                  isLoading={Boolean(infiniteScroll.isFetchingNextPage)}
-                  onLoadMore={infiniteScroll.onLoadMore}
-                  loadedCount={infiniteScroll.loadedCount}
-                  totalCount={infiniteScroll.totalCount}
-                />
-              )}
-            </div>
+            <RelatedColumnsContext.Provider value={relatedColumns}>
+              <div
+                aria-busy={reloading || undefined}
+                ref={resultsRef}
+                tabIndex={-1}
+                aria-label={title + " results"}
+                role="region"
+                {...resultListProps}
+                onFocus={(event) => {
+                  const item = resultItem(event.target);
+                  if (item) previousResult.current = item;
+                }}
+                className="list-page-content pt-3"
+                style={{ "--card-min-width": `${cardMinWidthPx}px` } as React.CSSProperties}
+              >
+                {reloading && <span role="status" aria-label={`Loading ${title} page ${page}`} className="sr-only" />}
+                {resultsChildren}
+                {infinitePageSize && infiniteScroll && !contentOwnsInfiniteLoading && (
+                  <InfiniteScrollSentinel
+                    hasMore={Boolean(infiniteScroll.hasNextPage)}
+                    isLoading={Boolean(infiniteScroll.isFetchingNextPage)}
+                    onLoadMore={infiniteScroll.onLoadMore}
+                    loadedCount={infiniteScroll.loadedCount}
+                    totalCount={infiniteScroll.totalCount}
+                  />
+                )}
+              </div>
+            </RelatedColumnsContext.Provider>
           </ListPageCardSizeContext.Provider>
           {showPagingControls && totalPages > 1 && (
             <div className="flex flex-wrap items-center justify-center gap-1 py-4">

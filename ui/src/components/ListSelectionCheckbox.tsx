@@ -46,3 +46,41 @@ export function ListSelectionCheckbox({
     </label>
   );
 }
+
+export function VisibleSelectionCheckbox<Id extends string | number>({
+  ids,
+  selectedIds,
+  onSelectIds,
+  onToggle,
+  disabled,
+}: {
+  ids: readonly Id[];
+  selectedIds?: ReadonlySet<Id>;
+  onSelectIds?: (ids: Id[]) => void;
+  onToggle?: (id: Id) => void;
+  disabled?: boolean;
+}) {
+  const count = ids.filter((id) => selectedIds?.has(id)).length;
+  const all = count > 0 && count === ids.length;
+  return (
+    <ListSelectionCheckbox
+      header
+      label="Select all visible"
+      disabled={disabled || !ids.length}
+      checked={all}
+      indeterminate={count > 0 && !all}
+      onToggle={() => {
+        if (onSelectIds) {
+          const next = new Set(selectedIds);
+          for (const id of ids) {
+            if (all) next.delete(id);
+            else next.add(id);
+          }
+          onSelectIds([...next]);
+        } else {
+          for (const id of ids) if (Boolean(selectedIds?.has(id)) === all) onToggle?.(id);
+        }
+      }}
+    />
+  );
+}

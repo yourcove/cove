@@ -1,8 +1,18 @@
-import { ListSelectionCheckbox } from "./ListSelectionCheckbox";
-import { listFrameClass, listInsetClass, listTitleClass, listRowPadding, listRowStateClass } from "./listRowStyles";
+import { ListTitle } from "./listCells";
+import { getVideoListTitle } from "./videoListColumns";
+import { ImageListTitle } from "./ImageListFields";
+import { RelatedListFields, ListFieldsHeader, useListColumns } from "./RelatedListFields";
+import { VisibleSelectionCheckbox, ListSelectionCheckbox } from "./ListSelectionCheckbox";
+import {
+  listFrameClass,
+  listInsetClass,
+  getListThumbnailHeightPx,
+  listRowPadding,
+  listRowStateClass,
+} from "./listRowStyles";
 import { imagePreviewShortcut, resultListProps } from "../keyboard/resultNavigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { entityTagCount, useEntityTags } from "../hooks/useEntityTags";
+import { useTagLookup, type TagLookup, useEntityTags } from "../hooks/useEntityTags";
 import type { Dispatch, SetStateAction } from "react";
 import {
   Building2,
@@ -46,7 +56,7 @@ import { useOptionalAppConfig } from "../state/AppConfigContext";
 import { useWallColumns } from "../hooks/useWallColumns";
 import { getEntityCardMinWidthPx } from "../hooks/useEntityCardSize";
 import { useListPageCardSizeContext } from "./ListPageCardSizeContext";
-import { formatDuration, formatFileSize, getResolutionLabel } from "./shared";
+import { formatDuration } from "./shared";
 import type { DetailListDisplayMode } from "./DetailListToolbar";
 import { getRelatedEntityDisplayModes, type RelatedEntityType } from "./relatedEntityDisplayModes";
 export { getRelatedEntityDisplayModes, type RelatedEntityType } from "./relatedEntityDisplayModes";
@@ -92,7 +102,7 @@ import { EntityMedia, getTagMediaImageUrl } from "./EntityMedia";
 import { getWallColumnCountFromSizeLevel } from "./WallSizeControl";
 import { LoadedImage } from "./LoadedImage";
 
-type RelatedEntityItem =
+export type RelatedEntityItem =
   | Video
   | Image
   | Performer
@@ -158,7 +168,11 @@ export function useRelatedEntityDisplayMode(entityType: RelatedEntityType) {
     [availableDisplayModes],
   );
 
-  return { displayMode: coercedDisplayMode, setDisplayMode, availableDisplayModes };
+  return {
+    displayMode: coercedDisplayMode,
+    setDisplayMode,
+    availableDisplayModes,
+  };
 }
 
 export interface RelatedEntityListViewProps<TItem extends RelatedEntityItem> extends InfiniteEntityLoadingState {
@@ -169,6 +183,7 @@ export interface RelatedEntityListViewProps<TItem extends RelatedEntityItem> ext
   selectedIds?: Set<number>;
   selecting?: boolean;
   onToggle?: (id: number, options?: MultiSelectToggleOptions) => void;
+  onSelectIds?: (ids: number[]) => void;
   isSelectable?: (item: TItem) => boolean;
   onNavigate: (route: any) => void;
   onVideoQuickView?: (id: number) => void;
@@ -189,6 +204,7 @@ export function RelatedEntityListView<TItem extends RelatedEntityItem>({
   selectedIds,
   selecting = false,
   onToggle,
+  onSelectIds,
   isSelectable,
   onNavigate,
   onVideoQuickView,
@@ -215,8 +231,7 @@ export function RelatedEntityListView<TItem extends RelatedEntityItem>({
     entityType === "images" && onImagePreview && !selecting
       ? () => onImagePreview(item as Image, itemIndexes.get(item.id) ?? 0)
       : undefined;
-  // Batch-load engagement for the materialized items so grid/wall tiles can show their rating banner
-  // (and favorite/play state) wherever this shared view is used — every detail page and list view.
+  // Share the engagement batch between tile banners and image list ratings.
   const engagementHostType = RELATED_ENTITY_AFFINITY_HOST[entityType];
   const engagementIds = useMemo(
     () => (engagementHostType ? items.map((item) => item.id) : []),
@@ -225,7 +240,12 @@ export function RelatedEntityListView<TItem extends RelatedEntityItem>({
   const { engagementById } = useEntityEngagementBatch(engagementHostType ?? "video", engagementIds);
   // Only the grid's cards have a Save for Later button.
   usePrefetchBookmarkStates(engagementHostType, effectiveDisplayMode === "grid" ? engagementIds : []);
-  const loadingState = { infinitePageSize, hasNextPage, isFetchingNextPage, loadMore };
+  const loadingState = {
+    infinitePageSize,
+    hasNextPage,
+    isFetchingNextPage,
+    loadMore,
+  };
   const appConfig = useOptionalAppConfig();
   const feedVideoSource = appConfig?.config?.ui.feedVideoSource ?? "preview";
   const feedVideoSound = appConfig?.config?.ui.feedVideoSound ?? false;
@@ -256,7 +276,15 @@ export function RelatedEntityListView<TItem extends RelatedEntityItem>({
   }
 
   if (effectiveDisplayMode === "tagger") {
-    return renderRelatedTagger({ entityType, items, selectedIds, selecting, onToggle, onNavigate, taggerResetKey });
+    return renderRelatedTagger({
+      entityType,
+      items,
+      selectedIds,
+      selecting,
+      onToggle,
+      onNavigate,
+      taggerResetKey,
+    });
   }
 
   if (effectiveDisplayMode === "graph" && entityType === "tags") {
@@ -275,6 +303,7 @@ export function RelatedEntityListView<TItem extends RelatedEntityItem>({
   if (effectiveDisplayMode === "list") {
     return (
       <RelatedEntityListRows
+        engagementById={engagementById}
         entityType={entityType}
         previewFor={previewFor}
         items={items}
@@ -282,6 +311,7 @@ export function RelatedEntityListView<TItem extends RelatedEntityItem>({
         selectedIds={selectedIds}
         selecting={selecting}
         onToggle={onToggle}
+        onSelectIds={onSelectIds}
         isSelectable={isSelectable}
         onNavigate={onNavigate}
         {...loadingState}
@@ -538,11 +568,13 @@ function renderRelatedTile<TItem extends RelatedEntityItem>({
 export function RelatedEntityListRows<TItem extends RelatedEntityItem>({
   entityType,
   previewFor,
+  engagementById,
   items,
   zoomLevel,
   selectedIds,
   selecting,
   onToggle,
+  onSelectIds,
   isSelectable,
   onNavigate,
   infinitePageSize,
@@ -551,21 +583,28 @@ export function RelatedEntityListRows<TItem extends RelatedEntityItem>({
   loadMore,
 }: {
   entityType: RelatedEntityType;
+  engagementById?: ReadonlyMap<number, EntityEngagement>;
   previewFor?: (item: TItem) => (() => void) | undefined;
   items: TItem[];
   zoomLevel?: number;
   selectedIds?: Set<number>;
   selecting: boolean;
   onToggle?: (id: number, options?: MultiSelectToggleOptions) => void;
+  onSelectIds?: (ids: number[]) => void;
   isSelectable?: (item: TItem) => boolean;
   onNavigate: (route: any) => void;
 } & InfiniteEntityLoadingState) {
   const listPageCardSize = useListPageCardSizeContext();
   const density = getRelatedListDensity(zoomLevel ?? listPageCardSize?.zoomLevel ?? 1);
   const canSelect = isSelectable ?? (() => true);
+  const { style, resize } = useListColumns(entityType);
+  const { lookup } = useTagLookup(items.some((item) => "tagIds" in item));
+  const eligible = onToggle ? items.filter(canSelect) : [];
   const renderRow = (item: TItem) => (
     <RelatedEntityListRow
+      lookup={lookup}
       key={item.id}
+      engagement={engagementById?.get(item.id)}
       onPreview={previewFor?.(item)}
       entityType={entityType}
       item={item}
@@ -578,9 +617,32 @@ export function RelatedEntityListRows<TItem extends RelatedEntityItem>({
     />
   );
 
-  if (infinitePageSize && items.length > 0) {
-    return (
-      <div {...resultListProps} className={listFrameClass}>
+  return (
+    <div
+      {...resultListProps}
+      role="table"
+      aria-label={entityType}
+      style={style}
+      className={listFrameClass + " @container text-sm"}
+    >
+      {items.length > 0 && (
+        <ListFieldsHeader
+          type={entityType}
+          resize={resize}
+          thumbnailWidth={thumbnailWidth(entityType, density.thumbnailHeight)}
+          selection={
+            onToggle && (
+              <VisibleSelectionCheckbox
+                ids={eligible.map((item) => item.id)}
+                selectedIds={selectedIds}
+                onSelectIds={onSelectIds}
+                onToggle={onToggle}
+              />
+            )
+          }
+        />
+      )}
+      {infinitePageSize && items.length > 0 ? (
         <VirtualizedInfiniteList
           items={items}
           getItemKey={(item) => item.id}
@@ -589,23 +651,20 @@ export function RelatedEntityListRows<TItem extends RelatedEntityItem>({
           hasNextPage={Boolean(hasNextPage)}
           isFetchingNextPage={Boolean(isFetchingNextPage)}
           loadMore={loadMore ?? noop}
-
           renderItem={({ item }) => renderRow(item)}
         />
-      </div>
-    );
-  }
-
-  return (
-    <div {...resultListProps} className={listFrameClass}>
-      {items.map(renderRow)}
+      ) : (
+        items.map(renderRow)
+      )}
     </div>
   );
 }
 
 export function RelatedEntityListRow<TItem extends RelatedEntityItem>({
+  lookup,
   entityType,
   onPreview,
+  engagement,
   item,
   density,
   selected,
@@ -614,7 +673,9 @@ export function RelatedEntityListRow<TItem extends RelatedEntityItem>({
   selectable = true,
   onNavigate,
 }: {
+  lookup?: TagLookup;
   entityType: RelatedEntityType;
+  engagement?: EntityEngagement;
   onPreview?: () => void;
   item: TItem;
   density?: RelatedListDensity;
@@ -629,65 +690,84 @@ export function RelatedEntityListRow<TItem extends RelatedEntityItem>({
   const route = getRoute(entityType, item);
   const onClick = (toggleOptions?: MultiSelectToggleOptions) =>
     selecting && selectable && onToggle ? onToggle(item.id, toggleOptions) : onNavigate(route);
-  const stats = getRelatedStats(entityType, item);
+
   const title = getRelatedTitle(entityType, item);
-  const subtitle = getRelatedSubtitle(entityType, item);
+
   const description = resolvedDensity.showDescription ? getRelatedDescription(entityType, item) : undefined;
 
+  const thumbnail = <RelatedThumbnail entityType={entityType} item={item} density={resolvedDensity} />;
   return (
     <article
+      role="row"
+      aria-selected={onToggle ? selected : undefined}
       data-result-item
       className={`group flex w-full items-center gap-3 border-b border-border text-left ${listInsetClass} ${resolvedDensity.rowPaddingClassName} ${listRowStateClass(selected)}`}
       style={{ minHeight: resolvedDensity.minHeight }}
       onClick={(event) => onClick(toggleOptionsFromEvent(event))}
     >
-      {onToggle &&
-        (selectable ? (
-          <ListSelectionCheckbox
-            checked={Boolean(selected)}
-            label={`Select ${ENTITY_LABELS[entityType].toLowerCase()} ${title}`}
-            onToggle={(options) => onToggle(item.id, options)}
-          />
-        ) : (
-          <span aria-hidden="true" className="w-8 shrink-0 pointer-coarse:w-11" />
-        ))}
-
-      {resolvedDensity.showImage ? (
-        <RelatedThumbnail entityType={entityType} item={item} density={resolvedDensity} />
-      ) : null}
-
-      <button
-        data-result-open
-        {...imagePreviewShortcut(onPreview)}
-        type="button"
-        onClick={(event) => {
-          event.stopPropagation();
-          onClick(toggleOptionsFromEvent(event));
-        }}
-        className="flex min-w-0 flex-1 flex-col justify-center self-stretch text-left"
-      >
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <h3 className={`min-w-0 transition-colors group-hover:text-accent ${listTitleClass}`} title={title}>
-            {title}
-          </h3>
-          {resolvedDensity.showBadges ? getRelatedStatusBadge(entityType, item) : null}
+      {onToggle && (
+        <div role="cell">
+          {selectable ? (
+            <ListSelectionCheckbox
+              checked={Boolean(selected)}
+              label={`Select ${ENTITY_LABELS[entityType].toLowerCase()} ${title}`}
+              onToggle={(options) => onToggle(item.id, options)}
+            />
+          ) : (
+            <span aria-hidden="true" className="block w-8 shrink-0 pointer-coarse:w-11" />
+          )}
         </div>
-        {resolvedDensity.showSubtitle ? (
-          <p className="mt-1 truncate text-xs text-secondary" title={subtitle}>
-            {subtitle}
-          </p>
-        ) : null}
-        {description ? <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted">{description}</p> : null}
-        {resolvedDensity.showStats && stats.length > 0 ? (
-          <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] text-muted">
-            {stats.map((stat) => (
-              <span key={stat} className="rounded-full border border-border/70 bg-background/55 px-2 py-0.5">
-                {stat}
-              </span>
-            ))}
-          </div>
-        ) : null}
-      </button>
+      )}
+      <div role="cell" className="shrink-0">
+        {onPreview ? (
+          <button
+            type="button"
+            className="shrink-0 rounded-md hover:ring-2 hover:ring-accent"
+            aria-label={`Preview ${title}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onPreview();
+            }}
+          >
+            {thumbnail}
+          </button>
+        ) : (
+          thumbnail
+        )}
+      </div>
+
+      <RelatedListFields
+        type={entityType}
+        item={item}
+        lookup={lookup}
+        engagement={engagement}
+        onNavigate={onNavigate}
+        title={
+          entityType === "images" ? (
+            <ImageListTitle
+              image={item as Image}
+              title={title}
+              onPreview={onPreview}
+              selecting={selecting}
+              onNavigate={onNavigate}
+              subtitle={getImageSubtitle(item as Image)}
+              engagement={engagement}
+              showDetails={resolvedDensity.showDescription}
+            />
+          ) : (
+            <>
+              <ListTitle title={title} />
+              {entityType === "performers" && (item as Performer).disambiguation}
+              {getRelatedStatusBadge(entityType, item)}
+              {description && (
+                <p title={description} className="mt-1 line-clamp-2 wrap-anywhere text-xs text-muted">
+                  {description}
+                </p>
+              )}
+            </>
+          )
+        }
+      />
     </article>
   );
 }
@@ -800,14 +880,14 @@ function getRelatedTitle(entityType: RelatedEntityType, item: RelatedEntityItem)
   switch (entityType) {
     case "videos": {
       const video = item as Video;
-      return video.title || video.files?.[0]?.basename || `Video ${video.id}`;
+      return getVideoListTitle(video);
     }
     case "images":
       return getImageDisplayTitle(item as Image);
     case "performers":
       return (item as Performer).name || `Performer ${item.id}`;
     case "galleries":
-      return (item as Gallery).title || `Gallery ${item.id}`;
+      return getGalleryDisplayTitle(item as Gallery);
     case "studios":
       return (item as Studio).name || `Studio ${item.id}`;
     case "tags":
@@ -829,102 +909,15 @@ function getRelatedTitle(entityType: RelatedEntityType, item: RelatedEntityItem)
   }
 }
 
-function getRelatedSubtitle(entityType: RelatedEntityType, item: RelatedEntityItem) {
-  switch (entityType) {
-    case "videos": {
-      const video = item as Video;
-      const file = video.files?.[0];
-      const duration =
-        typeof video.clipStartSec === "number" && typeof video.clipEndSec === "number"
-          ? Math.max(0, video.clipEndSec - video.clipStartSec)
-          : file?.duration;
-      return (
-        [
-          video.studioName,
-          file ? getResolutionLabel(file.width, file.height) : null,
-          duration != null ? formatDuration(duration) : null,
-        ]
-          .filter(Boolean)
-          .join(" · ") || "Video"
-      );
-    }
-    case "images": {
-      const image = item as Image;
-      const file = image.files?.[0];
-      return (
-        [
-          image.studioName,
-          image.photographer,
-          file ? getResolutionLabel(file.width, file.height) : null,
-          getImageParentFolder(image),
-        ]
-          .filter(Boolean)
-          .join(" · ") || "Image"
-      );
-    }
-    case "performers": {
-      const performer = item as Performer;
-      return [performer.disambiguation, performer.gender, performer.country].filter(Boolean).join(" · ") || "Performer";
-    }
-    case "galleries": {
-      const gallery = item as Gallery;
-      return (
-        [gallery.studioName, gallery.date, gallery.imageCount != null ? `${gallery.imageCount} images` : null]
-          .filter(Boolean)
-          .join(" · ") || "Gallery"
-      );
-    }
-    case "studios": {
-      const studio = item as Studio;
-      return (
-        [studio.parentName, studio.videoCount != null ? `${studio.videoCount} videos` : null]
-          .filter(Boolean)
-          .join(" · ") || "Studio"
-      );
-    }
-    case "tags":
-      return (item as Tag).tagGroupName || "";
-    case "groups": {
-      const group = item as Group;
-      return (
-        [group.kind, group.itemCount != null ? `${group.itemCount} items` : null].filter(Boolean).join(" · ") || "Group"
-      );
-    }
-    case "audios": {
-      const audio = item as Audio;
-      return (
-        [audio.studioName, audio.date, audio.maxDuration != null ? formatDuration(audio.maxDuration) : null]
-          .filter(Boolean)
-          .join(" · ") || "Audio"
-      );
-    }
-    case "texts": {
-      const text = item as TextDocument;
-      return (
-        [text.studioName, text.date, text.maxWordCount != null ? `${text.maxWordCount.toLocaleString()} words` : null]
-          .filter(Boolean)
-          .join(" · ") || "Text"
-      );
-    }
-    case "segments": {
-      const segment = item as SegmentRecord;
-      return (
-        [
-          segment.hostTitle,
-          formatDuration(Math.max(0, (segment.endSec ?? segment.startSec) - segment.startSec)),
-          segment.confidence != null ? `${Math.round(segment.confidence * 100)}%` : null,
-        ]
-          .filter(Boolean)
-          .join(" · ") || "Segment"
-      );
-    }
-    case "faces": {
-      const face = item as Face;
-      return [`${face.appearanceCount} appearances`, `${face.videoCount} videos`, `${face.imageCount} images`].join(
-        " · ",
-      );
-    }
-  }
+function getImageSubtitle(image: Image) {
+  const file = image.files?.[0];
+  return [
+    image.photographer,
+    image.title && image.title !== file?.basename ? file?.basename : null,
+    getImageParentFolder(image),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function getRelatedImageUrl(entityType: RelatedEntityType, item: RelatedEntityItem) {
@@ -1711,7 +1704,9 @@ function RelatedVideoVerticalViewer({
     <div
       {...resultListProps}
       ref={viewerRef}
-      style={{ height: viewerHeight != null ? `${viewerHeight}px` : "calc(100dvh - 10rem)" }}
+      style={{
+        height: viewerHeight != null ? `${viewerHeight}px` : "calc(100dvh - 10rem)",
+      }}
       className="relative -mx-2 snap-y snap-mandatory overflow-y-auto bg-black px-0 py-0 sm:-mx-3 md:-mx-4"
     >
       <VirtualizedInfiniteList
@@ -1874,61 +1869,30 @@ interface RelatedListDensity {
   minHeight: number;
   estimateSize: number;
   thumbnailHeight: number;
-  showImage: boolean;
-  showSubtitle: boolean;
-  showStats: boolean;
   showDescription: boolean;
-  showBadges: boolean;
   rowPaddingClassName: string;
 }
 
 function getRelatedListDensity(level: number): RelatedListDensity {
   const normalizedLevel = Number.isFinite(level) ? Math.max(0, Math.min(8, level)) : 1;
 
-  if (normalizedLevel <= 0.25) {
-    return {
-      minHeight: 45,
-      estimateSize: 45,
-      thumbnailHeight: 0,
-      showImage: false,
-      showSubtitle: false,
-      showStats: false,
-      showDescription: false,
-      showBadges: false,
-      rowPaddingClassName: listRowPadding(normalizedLevel),
-    };
-  }
-
-  if (normalizedLevel <= 0.75) {
-    return {
-      minHeight: 58,
-      estimateSize: 58,
-      thumbnailHeight: 0,
-      showImage: false,
-      showSubtitle: true,
-      showStats: false,
-      showDescription: false,
-      showBadges: true,
-      rowPaddingClassName: listRowPadding(normalizedLevel),
-    };
-  }
-
-  const thumbnailHeight = Math.round(62 + normalizedLevel * 8);
+  const thumbnailHeight = getListThumbnailHeightPx(normalizedLevel);
   const minHeight = thumbnailHeight + (normalizedLevel >= 3 ? 17 : 13);
 
   return {
     minHeight,
     estimateSize: minHeight,
     thumbnailHeight,
-    showImage: true,
-    showSubtitle: true,
-    showStats: normalizedLevel >= 1,
     showDescription: normalizedLevel >= 1,
-    showBadges: true,
     rowPaddingClassName: listRowPadding(normalizedLevel),
   };
 }
 
+function thumbnailWidth(type: RelatedEntityType, height: number) {
+  return type === "images"
+    ? height
+    : Math.round(height * (type === "performers" ? 0.68 : type === "videos" ? 16 / 9 : 1.42));
+}
 function RelatedThumbnail({
   entityType,
   item,
@@ -1941,13 +1905,12 @@ function RelatedThumbnail({
   const tag = entityType === "tags" ? (item as Tag) : null;
   const src = tag ? getTagMediaImageUrl(tag) : getRelatedThumbnailUrl(entityType, item, 320);
   const Icon = getRelatedThumbnailIcon(entityType);
-  const portrait = entityType === "performers";
   const height = density.thumbnailHeight;
-  const width = portrait ? Math.round(height * 0.68) : Math.round(height * 1.42);
+  const width = thumbnailWidth(entityType, height);
 
   return (
     <div
-      className="relative shrink-0 overflow-hidden rounded-md border border-border/70 bg-surface/80"
+      className="relative shrink-0 overflow-hidden rounded-md border border-border/70 bg-surface/80 @max-[480px]:max-h-20 @max-[480px]:max-w-20"
       style={{ height, width }}
     >
       {tag ? (
@@ -1963,17 +1926,19 @@ function RelatedThumbnail({
           renderDefault={() => <RelatedThumbnailFallback src={src} Icon={Icon} />}
         />
       ) : (
-        <RelatedThumbnailFallback src={src} Icon={Icon} />
+        <RelatedThumbnailFallback src={src} Icon={Icon} contain={entityType === "images"} />
       )}
     </div>
   );
 }
 
 function RelatedThumbnailFallback({
+  contain,
   src,
   Icon,
 }: {
   src?: string | null;
+  contain?: boolean;
   Icon: ReturnType<typeof getRelatedThumbnailIcon>;
 }) {
   return src ? (
@@ -1981,7 +1946,7 @@ function RelatedThumbnailFallback({
       <LoadedImage
         src={src}
         alt=""
-        className="h-full w-full object-cover"
+        className={`h-full w-full ${contain ? "object-contain" : "object-cover"}`}
         loading="lazy"
         onError={(event) => {
           const image = event.currentTarget;
@@ -2120,113 +2085,6 @@ function getRelatedStatusBadge(entityType: RelatedEntityType, item: RelatedEntit
   return null;
 }
 
-function getRelatedStats(entityType: RelatedEntityType, item: RelatedEntityItem) {
-  switch (entityType) {
-    case "videos": {
-      const video = item as Video;
-      const file = video.files[0];
-      return [
-        video.date,
-        file ? getResolutionLabel(file.width, file.height) : null,
-        file?.size ? formatFileSize(file.size) : null,
-        video.performers.length ? `${video.performers.length} performers` : null,
-        entityTagCount(video) ? `${entityTagCount(video)} tags` : null,
-      ].filter(Boolean) as string[];
-    }
-    case "images": {
-      const image = item as Image;
-      const file = image.files[0];
-      return [
-        image.date,
-        file ? getResolutionLabel(file.width, file.height) : null,
-        file?.size ? formatFileSize(file.size) : null,
-        image.galleryCount ? `${image.galleryCount} galleries` : null,
-        entityTagCount(image) ? `${entityTagCount(image)} tags` : null,
-      ].filter(Boolean) as string[];
-    }
-    case "performers": {
-      const performer = item as Performer;
-      return [
-        performer.videoCount ? `${performer.videoCount} videos` : null,
-        performer.imageCount ? `${performer.imageCount} images` : null,
-        performer.galleryCount ? `${performer.galleryCount} galleries` : null,
-        performer.groupCount ? `${performer.groupCount} groups` : null,
-      ].filter(Boolean) as string[];
-    }
-    case "galleries": {
-      const gallery = item as Gallery;
-      return [
-        gallery.date,
-        gallery.imageCount ? `${gallery.imageCount} images` : null,
-        gallery.videoCount ? `${gallery.videoCount} videos` : null,
-        gallery.performers.length ? `${gallery.performers.length} performers` : null,
-      ].filter(Boolean) as string[];
-    }
-    case "studios": {
-      const studio = item as Studio;
-      return [
-        studio.videoCount ? `${studio.videoCount} videos` : null,
-        studio.imageCount ? `${studio.imageCount} images` : null,
-        studio.galleryCount ? `${studio.galleryCount} galleries` : null,
-        studio.childStudioCount ? `${studio.childStudioCount} child studios` : null,
-      ].filter(Boolean) as string[];
-    }
-    case "tags": {
-      const tag = item as Tag;
-      return [
-        tag.tagGroupName,
-        tag.videoCount ? `${tag.videoCount} videos` : null,
-        tag.imageCount ? `${tag.imageCount} images` : null,
-        tag.performerCount ? `${tag.performerCount} performers` : null,
-      ].filter(Boolean) as string[];
-    }
-    case "groups": {
-      const group = item as Group;
-      return [
-        group.kind,
-        group.itemCount ? `${group.itemCount} items` : null,
-        group.videoCount ? `${group.videoCount} videos` : null,
-        group.imageCount ? `${group.imageCount} images` : null,
-      ].filter(Boolean) as string[];
-    }
-    case "audios": {
-      const audio = item as Audio;
-      return [
-        audio.date,
-        audio.maxDuration ? formatDuration(audio.maxDuration) : null,
-        audio.fileCount ? `${audio.fileCount} files` : null,
-        audio.performers.length ? `${audio.performers.length} performers` : null,
-      ].filter(Boolean) as string[];
-    }
-    case "texts": {
-      const text = item as TextDocument;
-      return [
-        text.date,
-        text.maxWordCount ? `${text.maxWordCount.toLocaleString()} words` : null,
-        text.maxPageCount ? `${text.maxPageCount.toLocaleString()} pages` : null,
-        text.fileCount ? `${text.fileCount} files` : null,
-      ].filter(Boolean) as string[];
-    }
-    case "segments": {
-      const segment = item as SegmentRecord;
-      return [
-        segment.hostType,
-        formatDuration(Math.max(0, (segment.endSec ?? segment.startSec) - segment.startSec)),
-        segment.confidence != null ? `${Math.round(segment.confidence * 100)}%` : null,
-      ].filter(Boolean) as string[];
-    }
-    case "faces": {
-      const face = item as Face;
-      return [
-        `${face.appearanceCount} appearances`,
-        `${face.detectionCount} detections`,
-        `${face.videoCount} videos`,
-        `${face.imageCount} images`,
-      ];
-    }
-  }
-}
-
 function getVideoDisplayDuration(video: Video) {
   if (typeof video.clipStartSec === "number" && typeof video.clipEndSec === "number") {
     return Math.max(0, video.clipEndSec - video.clipStartSec);
@@ -2239,10 +2097,18 @@ function getVideoFeedMedia(video: Video, feedVideoSource: string) {
   const coverUrl = entityImages.videoCoverUrl(video.id, video.updatedAt, 1280);
 
   if (feedVideoSource === "video") {
-    return { coverUrl, videoSrc: videoApi.streamUrl(video.id), videoStatusSrc: undefined };
+    return {
+      coverUrl,
+      videoSrc: videoApi.streamUrl(video.id),
+      videoStatusSrc: undefined,
+    };
   }
 
-  return { coverUrl, videoSrc: videoApi.previewUrl(video.id), videoStatusSrc: videoApi.previewStatusUrl(video.id) };
+  return {
+    coverUrl,
+    videoSrc: videoApi.previewUrl(video.id),
+    videoStatusSrc: videoApi.previewStatusUrl(video.id),
+  };
 }
 
 function getVideoFeedVideoStartTime(video: Video, feedVideoSource: string, startPercent: number, minDuration: number) {

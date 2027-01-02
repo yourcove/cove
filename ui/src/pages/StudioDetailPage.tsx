@@ -934,13 +934,14 @@ function StudioVideosPanel({
     queryFn: queryPage,
   });
   const items = data?.items ?? [];
-  const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
-    items,
-    infinitePageSize,
-    infiniteFilterKey,
-    fetchAllIds,
-    resetKeyParts: [objectFilter],
-  });
+  const { selectedIds, toggle, selectIds, selectAll, selectAllPending, selectShown, selectNone } =
+    useDetailListSelection({
+      items,
+      infinitePageSize,
+      infiniteFilterKey,
+      fetchAllIds,
+      resetKeyParts: [objectFilter],
+    });
   const selecting = selectedIds.size > 0;
   const toolbar = (
     <MediaDetailListToolbar
@@ -1042,6 +1043,7 @@ function StudioVideosPanel({
         selectedIds={selectedIds}
         selecting={selecting}
         onToggle={toggle}
+        onSelectIds={selectIds}
         onNavigate={onNavigate}
         onVideoQuickView={setQuickViewId}
         infinitePageSize={infinitePageSize}
@@ -1110,13 +1112,14 @@ function StudioGalleriesPanel({
         : galleries.find(nextFilter, { studioId: String(studioId) }),
   });
   const items = data?.items ?? [];
-  const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
-    items,
-    infinitePageSize,
-    infiniteFilterKey,
-    fetchAllIds,
-    resetKeyParts: [objectFilter],
-  });
+  const { selectedIds, toggle, selectIds, selectAll, selectAllPending, selectShown, selectNone } =
+    useDetailListSelection({
+      items,
+      infinitePageSize,
+      infiniteFilterKey,
+      fetchAllIds,
+      resetKeyParts: [objectFilter],
+    });
   const selecting = selectedIds.size > 0;
   const toolbar = (
     <MediaDetailListToolbar
@@ -1192,6 +1195,7 @@ function StudioGalleriesPanel({
         selectedIds={selectedIds}
         selecting={selecting}
         onToggle={toggle}
+        onSelectIds={selectIds}
         onNavigate={onNavigate}
         infinitePageSize={infinitePageSize}
         hasNextPage={infiniteQuery.hasNextPage}
@@ -1261,13 +1265,14 @@ function StudioImagesPanel({
     queryFn: queryPage,
   });
   const items = data?.items ?? [];
-  const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
-    items,
-    infinitePageSize,
-    infiniteFilterKey,
-    fetchAllIds,
-    resetKeyParts: [objectFilter],
-  });
+  const { selectedIds, toggle, selectIds, selectAll, selectAllPending, selectShown, selectNone } =
+    useDetailListSelection({
+      items,
+      infinitePageSize,
+      infiniteFilterKey,
+      fetchAllIds,
+      resetKeyParts: [objectFilter],
+    });
   const selecting = selectedIds.size > 0;
   const toolbar = (
     <MediaDetailListToolbar
@@ -1347,6 +1352,7 @@ function StudioImagesPanel({
         selectedIds={selectedIds}
         selecting={selecting}
         onToggle={toggle}
+        onSelectIds={selectIds}
         onNavigate={onNavigate}
         onImageQuickView={setQuickViewId}
         infinitePageSize={infinitePageSize}
@@ -1417,13 +1423,14 @@ function StudioAudiosPanel({
     queryFn: queryPage,
   });
   const items = data?.items ?? [];
-  const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
-    items,
-    infinitePageSize,
-    infiniteFilterKey,
-    fetchAllIds,
-    resetKeyParts: [objectFilter],
-  });
+  const { selectedIds, toggle, selectIds, selectAll, selectAllPending, selectShown, selectNone } =
+    useDetailListSelection({
+      items,
+      infinitePageSize,
+      infiniteFilterKey,
+      fetchAllIds,
+      resetKeyParts: [objectFilter],
+    });
   const selecting = selectedIds.size > 0;
   const toolbar = (
     <MediaDetailListToolbar
@@ -1503,6 +1510,7 @@ function StudioAudiosPanel({
         selectedIds={selectedIds}
         selecting={selecting}
         onToggle={toggle}
+        onSelectIds={selectIds}
         onNavigate={onNavigate}
         infinitePageSize={infinitePageSize}
         hasNextPage={infiniteQuery.hasNextPage}
@@ -1566,13 +1574,14 @@ function StudioTextsPanel({
     queryFn: queryPage,
   });
   const items = data?.items ?? [];
-  const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
-    items,
-    infinitePageSize,
-    infiniteFilterKey,
-    fetchAllIds,
-    resetKeyParts: [objectFilter],
-  });
+  const { selectedIds, toggle, selectIds, selectAll, selectAllPending, selectShown, selectNone } =
+    useDetailListSelection({
+      items,
+      infinitePageSize,
+      infiniteFilterKey,
+      fetchAllIds,
+      resetKeyParts: [objectFilter],
+    });
   const selecting = selectedIds.size > 0;
   const toolbar = (
     <MediaDetailListToolbar
@@ -1651,6 +1660,7 @@ function StudioTextsPanel({
         selectedIds={selectedIds}
         selecting={selecting}
         onToggle={toggle}
+        onSelectIds={selectIds}
         onNavigate={onNavigate}
         infinitePageSize={infinitePageSize}
         hasNextPage={infiniteQuery.hasNextPage}
@@ -1700,13 +1710,14 @@ function ChildStudiosPanel({ studioId, onNavigate }: { studioId: number; onNavig
         : studios.find(nextFilter, { parentId: String(studioId) }),
   });
   const items = data?.items ?? [];
-  const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
-    items,
-    infinitePageSize,
-    infiniteFilterKey,
-    fetchAllIds,
-    resetKeyParts: [objectFilter],
-  });
+  const { selectedIds, toggle, selectIds, selectAll, selectAllPending, selectShown, selectNone } =
+    useDetailListSelection({
+      items,
+      infinitePageSize,
+      infiniteFilterKey,
+      fetchAllIds,
+      resetKeyParts: [objectFilter],
+    });
   const selecting = selectedIds.size > 0;
   const toolbar = (
     <DetailListToolbar
@@ -1773,6 +1784,7 @@ function ChildStudiosPanel({ studioId, onNavigate }: { studioId: number; onNavig
         selectedIds={selectedIds}
         selecting={selecting}
         onToggle={toggle}
+        onSelectIds={selectIds}
         onNavigate={onNavigate}
         infinitePageSize={infinitePageSize}
         hasNextPage={infiniteQuery.hasNextPage}
@@ -1838,13 +1850,14 @@ function StudioPerformersPanel({
         : performers.find(nextFilter, { studioId: String(studioId) }),
   });
   const items = data?.items ?? [];
-  const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
-    items,
-    infinitePageSize,
-    infiniteFilterKey,
-    fetchAllIds,
-    resetKeyParts: [objectFilter],
-  });
+  const { selectedIds, toggle, selectIds, selectAll, selectAllPending, selectShown, selectNone } =
+    useDetailListSelection({
+      items,
+      infinitePageSize,
+      infiniteFilterKey,
+      fetchAllIds,
+      resetKeyParts: [objectFilter],
+    });
   const selecting = selectedIds.size > 0;
   const toolbar = (
     <DetailListToolbar
@@ -1911,6 +1924,7 @@ function StudioPerformersPanel({
         selectedIds={selectedIds}
         selecting={selecting}
         onToggle={toggle}
+        onSelectIds={selectIds}
         onNavigate={onNavigate}
         infinitePageSize={infinitePageSize}
         hasNextPage={infiniteQuery.hasNextPage}
@@ -1973,13 +1987,14 @@ function StudioGroupsPanel({
         : groups.find(nextFilter, { studioId: String(studioId) }),
   });
   const items = data?.items ?? [];
-  const { selectedIds, toggle, selectAll, selectAllPending, selectShown, selectNone } = useDetailListSelection({
-    items,
-    infinitePageSize,
-    infiniteFilterKey,
-    fetchAllIds,
-    resetKeyParts: [objectFilter],
-  });
+  const { selectedIds, toggle, selectIds, selectAll, selectAllPending, selectShown, selectNone } =
+    useDetailListSelection({
+      items,
+      infinitePageSize,
+      infiniteFilterKey,
+      fetchAllIds,
+      resetKeyParts: [objectFilter],
+    });
   const selecting = selectedIds.size > 0;
   const toolbar = (
     <DetailListToolbar
@@ -2045,6 +2060,7 @@ function StudioGroupsPanel({
         selectedIds={selectedIds}
         selecting={selecting}
         onToggle={toggle}
+        onSelectIds={selectIds}
         onNavigate={onNavigate}
         infinitePageSize={infinitePageSize}
         hasNextPage={infiniteQuery.hasNextPage}

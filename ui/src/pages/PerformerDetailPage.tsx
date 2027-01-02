@@ -1312,9 +1312,7 @@ function PerformerFacesPanel({
           items={sortedFaces}
           displayMode={displayMode}
           zoomLevel={zoomLevel}
-          selectedIds={EMPTY_SELECTION}
           selecting={false}
-          onToggle={noop}
           onNavigate={onNavigate}
           infinitePageSize={false}
         />
@@ -1322,9 +1320,6 @@ function PerformerFacesPanel({
     </div>
   );
 }
-
-const EMPTY_SELECTION = new Set<number>();
-const noop = () => {};
 
 function InfoItem({
   label,
@@ -1504,6 +1499,7 @@ function PerformerVideosPanel({ performerId, onNavigate }: { performerId: number
         selectedIds={selectedIds}
         selecting={selecting}
         onToggle={toggle}
+        onSelectIds={selectIds}
         onNavigate={onNavigate}
         onVideoQuickView={setQuickViewId}
         infinitePageSize={infinitePageSize}
@@ -1646,6 +1642,7 @@ function PerformerGalleriesPanel({ performerId, onNavigate }: { performerId: num
         selectedIds={selectedIds}
         selecting={selecting}
         onToggle={toggle}
+        onSelectIds={selectIds}
         onNavigate={onNavigate}
         infinitePageSize={infinitePageSize}
         hasNextPage={infiniteQuery.hasNextPage}
@@ -1793,6 +1790,7 @@ function PerformerImagesPanel({ performerId, onNavigate }: { performerId: number
         selectedIds={selectedIds}
         selecting={selecting}
         onToggle={toggle}
+        onSelectIds={selectIds}
         onNavigate={onNavigate}
         onImageQuickView={setQuickViewId}
         infinitePageSize={infinitePageSize}
@@ -1941,6 +1939,7 @@ function PerformerAudiosPanel({ performerId, onNavigate }: { performerId: number
         selectedIds={selectedIds}
         selecting={selecting}
         onToggle={toggle}
+        onSelectIds={selectIds}
         onNavigate={onNavigate}
         infinitePageSize={infinitePageSize}
         hasNextPage={infiniteQuery.hasNextPage}
@@ -2081,6 +2080,7 @@ function PerformerTextsPanel({ performerId, onNavigate }: { performerId: number;
         selectedIds={selectedIds}
         selecting={selecting}
         onToggle={toggle}
+        onSelectIds={selectIds}
         onNavigate={onNavigate}
         infinitePageSize={infinitePageSize}
         hasNextPage={infiniteQuery.hasNextPage}
@@ -2202,6 +2202,7 @@ function PerformerGroupsPanel({ performerId, onNavigate }: { performerId: number
         selectedIds={selectedIds}
         selecting={selecting}
         onToggle={toggle}
+        onSelectIds={selectIds}
         onNavigate={onNavigate}
         infinitePageSize={infinitePageSize}
         hasNextPage={infiniteQuery.hasNextPage}

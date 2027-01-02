@@ -327,6 +327,7 @@ export function GalleriesPage({ onNavigate }: Props) {
             selectedIds={selectedIds}
             selecting={selecting}
             onToggle={toggle}
+            onSelectIds={selectIds}
             onNavigate={onNavigate}
             infinitePageSize={listData.infinitePageSize}
             hasNextPage={listData.infiniteQuery.hasNextPage}
