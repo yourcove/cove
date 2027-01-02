@@ -53,6 +53,9 @@ export function getRequestFailureDetail(error: unknown, availability: ServerAvai
 
   const message = error instanceof Error ? error.message : String(error ?? "");
   const apiError = getApiErrorDetails(message);
+  if (apiError?.code === "visual_encoder_unavailable") {
+    return "Visual search could not reach a ready text encoder. Check the AI model server and try again.";
+  }
   if (error instanceof DOMException && error.name === "TimeoutError") {
     return "The request timed out. Please try again. If this keeps happening, an administrator can raise the request timeout under Settings → Server → Host & Network.";
   }

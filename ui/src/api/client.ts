@@ -1771,9 +1771,12 @@ export function createVisualSimilarityClient(apiBasePath: string) {
   const normalizedBasePath = normalizeExtensionApiBasePath(apiBasePath);
 
   return {
-    searchVideos: (req: VideoFilteredQueryRequest) =>
+    searchVideos: (req: VideoFilteredQueryRequest, signal?: AbortSignal) =>
       request<PaginatedResponse<Video>>(`${normalizedBasePath}/videos/search`, {
         method: "POST",
+        // Large exact scans can outlive a fixed deadline. Changing the query still aborts the request.
+        timeoutMs: null,
+        signal,
         body: JSON.stringify(normalizeCriterionPayload(req)),
       }),
     searchImages: (req: FilteredQueryRequest<ImageFilterCriteria>) =>

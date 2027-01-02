@@ -595,13 +595,16 @@ export function VideosPage({ onNavigate }: Props) {
     isPlaceholderData: pageIsPlaceholder,
   } = useQuery({
     queryKey: ["videos", filter, backendObjectFilter, filterExpression, searchMode, countFromAggregate],
-    queryFn: () => {
+    queryFn: (context) => {
       if (visualSearchActive) {
-        return visualSimilarity.searchVideos({
-          findFilter: filter,
-          objectFilter: hasObjectFilter ? (backendObjectFilter as VideoFilterCriteria) : undefined,
-          filterExpression,
-        });
+        return visualSimilarity.searchVideos(
+          {
+            findFilter: filter,
+            objectFilter: hasObjectFilter ? (backendObjectFilter as VideoFilterCriteria) : undefined,
+            filterExpression,
+          },
+          context.signal,
+        );
       }
 
       const pageFilter = countFromAggregate ? { ...filter, skipCount: true } : filter;
@@ -640,14 +643,17 @@ export function VideosPage({ onNavigate }: Props) {
     chunkSize: infiniteChunkSize,
     // A total the aggregate already delivered stays valid if a later refetch of it fails.
     knownTotalCount: aggregateEnabled ? filteredAggregate?.count : undefined,
-    queryFn: (page, perPage) => {
+    queryFn: (page, perPage, context) => {
       const nextFilter = { ...filter, page, perPage };
       if (visualSearchActive) {
-        return visualSimilarity.searchVideos({
-          findFilter: nextFilter,
-          objectFilter: hasObjectFilter ? (backendObjectFilter as VideoFilterCriteria) : undefined,
-          filterExpression,
-        });
+        return visualSimilarity.searchVideos(
+          {
+            findFilter: nextFilter,
+            objectFilter: hasObjectFilter ? (backendObjectFilter as VideoFilterCriteria) : undefined,
+            filterExpression,
+          },
+          context?.signal,
+        );
       }
 
       const pageFilter = countFromAggregate ? { ...nextFilter, skipCount: true } : nextFilter;
