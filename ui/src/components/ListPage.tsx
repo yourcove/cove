@@ -1,4 +1,3 @@
-import { RelatedColumnsContext, useRelatedColumnPicker } from "./relatedListColumns";
 import type { ListSortOption } from "./listSortOptions";
 import { useResultEscape } from "../hooks/useResultEscape";
 import { focusResults, resultItem, resultListProps } from "../keyboard/resultNavigation";
@@ -90,6 +89,7 @@ import {
 } from "./listToolbarStyles";
 import { PageSizeSelect } from "./PageSizeSelect";
 import { ListPageCardSizeContext } from "./ListPageCardSizeContext";
+import { RelatedColumnsContext, useRelatedColumnPicker } from "./relatedListColumns";
 import { useExtensions } from "../extensions/ExtensionLoader";
 import {
   ActiveObjectFilterChips,
