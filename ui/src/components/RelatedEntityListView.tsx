@@ -1,10 +1,11 @@
+import { ListSelectionCheckbox } from "./ListSelectionCheckbox";
+import { listFrameClass, listInsetClass, listTitleClass, listRowPadding, listRowStateClass } from "./listRowStyles";
 import { imagePreviewShortcut, resultListProps } from "../keyboard/resultNavigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { entityTagCount, useEntityTags } from "../hooks/useEntityTags";
 import type { Dispatch, SetStateAction } from "react";
 import {
   Building2,
-  Check,
   FileAudio,
   FileText,
   Film,
@@ -579,7 +580,7 @@ export function RelatedEntityListRows<TItem extends RelatedEntityItem>({
 
   if (infinitePageSize && items.length > 0) {
     return (
-      <div {...resultListProps} className="mx-auto w-full max-w-7xl px-2">
+      <div {...resultListProps} className={listFrameClass}>
         <VirtualizedInfiniteList
           items={items}
           getItemKey={(item) => item.id}
@@ -588,7 +589,7 @@ export function RelatedEntityListRows<TItem extends RelatedEntityItem>({
           hasNextPage={Boolean(hasNextPage)}
           isFetchingNextPage={Boolean(isFetchingNextPage)}
           loadMore={loadMore ?? noop}
-          itemClassName={density.itemGapClassName}
+
           renderItem={({ item }) => renderRow(item)}
         />
       </div>
@@ -596,10 +597,7 @@ export function RelatedEntityListRows<TItem extends RelatedEntityItem>({
   }
 
   return (
-    <div
-      {...resultListProps}
-      className={`mx-auto flex w-full max-w-7xl flex-col px-2 ${density.containerGapClassName}`}
-    >
+    <div {...resultListProps} className={listFrameClass}>
       {items.map(renderRow)}
     </div>
   );
@@ -639,29 +637,20 @@ export function RelatedEntityListRow<TItem extends RelatedEntityItem>({
   return (
     <article
       data-result-item
-      className={`group flex w-full items-stretch ${resolvedDensity.rowGapClassName} rounded-lg border border-border/70 bg-card/70 ${resolvedDensity.rowPaddingClassName} text-left shadow-sm shadow-black/10 transition-colors hover:border-accent/45 hover:bg-card ${selected ? "border-accent/70 bg-accent/10 ring-1 ring-accent/35" : ""}`}
+      className={`group flex w-full items-center gap-3 border-b border-border text-left ${listInsetClass} ${resolvedDensity.rowPaddingClassName} ${listRowStateClass(selected)}`}
       style={{ minHeight: resolvedDensity.minHeight }}
       onClick={(event) => onClick(toggleOptionsFromEvent(event))}
     >
-      {onToggle && selectable ? (
-        <button
-          data-result-select
-          aria-pressed={selected}
-          type="button"
-          onClick={(event) => {
-            event.stopPropagation();
-            onToggle(item.id, toggleOptionsFromEvent(event));
-          }}
-          className={`mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded border text-[10px] transition-colors ${selected ? "border-accent bg-accent text-white" : selecting ? "border-accent/60 text-transparent hover:text-accent" : "border-border text-transparent hover:border-accent hover:text-accent"}`}
-          aria-label={
-            selected
-              ? `Deselect ${ENTITY_LABELS[entityType].toLowerCase()}`
-              : `Select ${ENTITY_LABELS[entityType].toLowerCase()}`
-          }
-        >
-          {selected ? <Check className="h-3 w-3" /> : null}
-        </button>
-      ) : null}
+      {onToggle &&
+        (selectable ? (
+          <ListSelectionCheckbox
+            checked={Boolean(selected)}
+            label={`Select ${ENTITY_LABELS[entityType].toLowerCase()} ${title}`}
+            onToggle={(options) => onToggle(item.id, options)}
+          />
+        ) : (
+          <span aria-hidden="true" className="w-8 shrink-0 pointer-coarse:w-11" />
+        ))}
 
       {resolvedDensity.showImage ? (
         <RelatedThumbnail entityType={entityType} item={item} density={resolvedDensity} />
@@ -675,13 +664,10 @@ export function RelatedEntityListRow<TItem extends RelatedEntityItem>({
           event.stopPropagation();
           onClick(toggleOptionsFromEvent(event));
         }}
-        className="flex min-w-0 flex-1 flex-col justify-center text-left"
+        className="flex min-w-0 flex-1 flex-col justify-center self-stretch text-left"
       >
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <h3
-            className={`min-w-0 truncate font-semibold text-foreground transition-colors group-hover:text-accent ${resolvedDensity.titleClassName}`}
-            title={title}
-          >
+          <h3 className={`min-w-0 transition-colors group-hover:text-accent ${listTitleClass}`} title={title}>
             {title}
           </h3>
           {resolvedDensity.showBadges ? getRelatedStatusBadge(entityType, item) : null}
@@ -1893,11 +1879,7 @@ interface RelatedListDensity {
   showStats: boolean;
   showDescription: boolean;
   showBadges: boolean;
-  titleClassName: string;
-  rowGapClassName: string;
   rowPaddingClassName: string;
-  itemGapClassName: string;
-  containerGapClassName: string;
 }
 
 function getRelatedListDensity(level: number): RelatedListDensity {
@@ -1905,57 +1887,45 @@ function getRelatedListDensity(level: number): RelatedListDensity {
 
   if (normalizedLevel <= 0.25) {
     return {
-      minHeight: 42,
-      estimateSize: 48,
+      minHeight: 45,
+      estimateSize: 45,
       thumbnailHeight: 0,
       showImage: false,
       showSubtitle: false,
       showStats: false,
       showDescription: false,
       showBadges: false,
-      titleClassName: "text-sm",
-      rowGapClassName: "gap-2",
-      rowPaddingClassName: "px-2 py-1.5",
-      itemGapClassName: "pb-1",
-      containerGapClassName: "gap-1",
+      rowPaddingClassName: listRowPadding(normalizedLevel),
     };
   }
 
   if (normalizedLevel <= 0.75) {
     return {
       minHeight: 58,
-      estimateSize: 64,
+      estimateSize: 58,
       thumbnailHeight: 0,
       showImage: false,
       showSubtitle: true,
       showStats: false,
       showDescription: false,
       showBadges: true,
-      titleClassName: "text-sm",
-      rowGapClassName: "gap-2.5",
-      rowPaddingClassName: "p-2",
-      itemGapClassName: "pb-1.5",
-      containerGapClassName: "gap-1.5",
+      rowPaddingClassName: listRowPadding(normalizedLevel),
     };
   }
 
   const thumbnailHeight = Math.round(62 + normalizedLevel * 8);
-  const minHeight = thumbnailHeight + 18;
+  const minHeight = thumbnailHeight + (normalizedLevel >= 3 ? 17 : 13);
 
   return {
     minHeight,
-    estimateSize: minHeight + 10,
+    estimateSize: minHeight,
     thumbnailHeight,
     showImage: true,
     showSubtitle: true,
     showStats: normalizedLevel >= 1,
     showDescription: normalizedLevel >= 1,
     showBadges: true,
-    titleClassName: "text-sm sm:text-[15px]",
-    rowGapClassName: "gap-3",
-    rowPaddingClassName: "p-2",
-    itemGapClassName: "pb-2",
-    containerGapClassName: "gap-2",
+    rowPaddingClassName: listRowPadding(normalizedLevel),
   };
 }
 

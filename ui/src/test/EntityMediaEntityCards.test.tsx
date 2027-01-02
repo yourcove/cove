@@ -1,3 +1,4 @@
+import type { Group } from "../api/types";
 import { faces } from "../api/client";
 import userEvent from "@testing-library/user-event";
 import { focusResults } from "../keyboard/resultNavigation";
@@ -470,6 +471,24 @@ describe("entity card host boundaries", () => {
 });
 
 describe("entity list media contexts", () => {
+  it("keeps list selection separate from opening an item and respects eligibility", () => {
+    const onToggle = vi.fn();
+    const onNavigate = vi.fn();
+    const props = { entityType: "groups" as const, item: { id: 8, name: "Collection" } as Group, onNavigate };
+    const view = render(<RelatedEntityListRow {...props} onToggle={onToggle} selected />);
+    const checkbox = screen.getByRole("checkbox", { name: "Select group Collection" });
+    expect(checkbox).toBeChecked();
+    fireEvent.click(checkbox, { shiftKey: true });
+    expect(onToggle).toHaveBeenCalledExactlyOnceWith(8, { range: true });
+    expect(onNavigate).not.toHaveBeenCalled();
+    view.rerender(<RelatedEntityListRow {...props} onToggle={onToggle} selectable={false} />);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    view.rerender(<RelatedEntityListRow {...props} />);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Collection/ }));
+    expect(onNavigate).toHaveBeenCalledOnce();
+  });
+
   it.each(["grid", "list", "wall", "feed", "feed title"] as const)(
     "opens image details with Enter and the same image in the lightbox with Shift+Enter in %s",
     async (target) => {
