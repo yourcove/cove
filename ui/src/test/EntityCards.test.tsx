@@ -27,6 +27,7 @@ import {
   TextTile,
   VideoCard,
   VideoCardPopovers,
+  VideoTile,
 } from "../components/EntityCards";
 import { fileOps, images, tags as tagsApi } from "../api/client";
 import { DetailsTab, FileInfoTab } from "../pages/VideoDetailPage";
@@ -119,6 +120,33 @@ afterEach(() => {
 });
 
 describe("VideoCard navigation", () => {
+  it("displays the filename and hover controls for an untitled list result with tag IDs", () => {
+    const video = {
+      ...baseVideo,
+      title: null,
+      tagIds: [42],
+      performers: [{ id: 9, name: "Test performer", imagePath: null }],
+    };
+    render(<VideoCard video={video as any} onClick={vi.fn()} />);
+    expect(screen.getByText("alpha.mp4")).toBeInTheDocument();
+    expect(screen.getByTitle("Tags")).toBeInTheDocument();
+    expect(screen.getByTitle("Performers")).toBeInTheDocument();
+    expect(screen.queryByText("Untitled")).not.toBeInTheDocument();
+  });
+
+  it("uses the first available file on tiles but prefers a matching primary file", () => {
+    const video = {
+      ...baseVideo,
+      title: null,
+      primaryFileId: 999,
+      files: [videoFile, { ...videoFile, id: 11, basename: "beta.mp4" }],
+    };
+    const { rerender } = render(<VideoTile video={video as any} onClick={vi.fn()} />);
+    expect(screen.getByText("alpha.mp4")).toBeInTheDocument();
+    rerender(<VideoTile video={{ ...video, primaryFileId: 11 } as any} onClick={vi.fn()} />);
+    expect(screen.getByText("beta.mp4")).toBeInTheDocument();
+  });
+
   it("shows the video placeholder when the cover image fails to load", () => {
     const { container } = render(<VideoCard video={baseVideo as any} onClick={vi.fn()} />);
 
