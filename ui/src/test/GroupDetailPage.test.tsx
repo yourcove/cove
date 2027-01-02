@@ -263,6 +263,7 @@ vi.mock("../hooks/useBackNavigation", () => ({
 vi.mock("../hooks/useMultiSelect", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../hooks/useMultiSelect")>();
   return {
+    ...actual,
     useMultiSelect: (...args: Parameters<typeof actual.useMultiSelect>) =>
       mockSelection.real
         ? actual.useMultiSelect(...args)
@@ -479,6 +480,7 @@ describe("GroupDetailPage", () => {
   });
 
   it("offers group item drag handles in both the card view and the list view", async () => {
+    mockSelection.real = true;
     mockGroups.get.mockResolvedValue(buildGroup());
     mockGroups.items.list.mockResolvedValue([
       { id: 21, orderIndex: 0, videoId: 10, title: "Clip One", kind: "videoRange", startSec: 1, endSec: 5 },
@@ -508,6 +510,11 @@ describe("GroupDetailPage", () => {
     window.history.replaceState(null, "", "/group/4?view=list");
     renderPage();
     expect(await screen.findAllByRole("button", { name: "Pick up item to reorder" })).toHaveLength(2);
+    const first = screen.getByRole("checkbox", { name: "Select group item Clip One" });
+    fireEvent.click(first);
+    expect(screen.getByRole("checkbox", { name: "Select group item Clip One" })).toBeChecked();
+    fireEvent.click(screen.getByText("Clip Two"));
+    expect(screen.getByRole("checkbox", { name: "Select group item Clip Two" })).toBeChecked();
   });
 
   it("offers saved filters for group items", async () => {

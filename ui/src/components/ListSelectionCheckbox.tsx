@@ -2,12 +2,14 @@ export function ListSelectionCheckbox({
   label,
   checked,
   onToggle,
+  disabled = false,
   header = false,
   indeterminate = false,
 }: {
   label: string;
   checked: boolean;
   onToggle: (options: { range: boolean }) => void;
+  disabled?: boolean;
   header?: boolean;
   indeterminate?: boolean;
 }) {
@@ -24,9 +26,10 @@ export function ListSelectionCheckbox({
         type="checkbox"
         data-result-select={header ? undefined : true}
         aria-label={label}
+        disabled={disabled}
         checked={checked}
         onChange={({ nativeEvent }) => onToggle({ range: nativeEvent instanceof MouseEvent && nativeEvent.shiftKey })}
-        className="size-[18px] cursor-pointer accent-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        className="size-[18px] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 accent-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
       />
     </label>
   );

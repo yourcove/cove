@@ -1,3 +1,4 @@
+import { listSelectionScope } from "../components/listSelectionScope";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { captureActionStatusSession } from "../state/actionStatus";
@@ -246,8 +247,7 @@ export function GalleriesPage({ onNavigate }: Props) {
         allowInfinitePageSize
         showPagingControls={!listData.infinitePageSize}
         selectAllPending={listData.infinitePageSize ? selectAllMatchingPending : false}
-        onSelectAllMatching={listData.infinitePageSize ? selectAll : undefined}
-        selectAllMatchingLabel="Select shown"
+        {...listSelectionScope(listData.infinitePageSize ? selectAll : undefined)}
         infiniteScroll={listData.infiniteScroll}
         criteriaDefinitions={GALLERY_CRITERIA}
         supportsFilterExpressions

@@ -1,3 +1,4 @@
+import { listSelectionScope } from "../components/listSelectionScope";
 import { toolbarActionClass, toolbarInsetClass, toolbarSegmentClass } from "../components/listToolbarStyles";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -803,8 +804,7 @@ export function SegmentsPage({ onNavigate }: Props) {
         allowInfinitePageSize
         showPagingControls={!infinitePageSize}
         selectAllPending={infinitePageSize ? selectAllMatchingPending : false}
-        onSelectAllMatching={infinitePageSize ? selectAll : undefined}
-        selectAllMatchingLabel="Select shown"
+        {...listSelectionScope(infinitePageSize ? selectAll : undefined)}
         infiniteScroll={
           infinitePageSize
             ? {

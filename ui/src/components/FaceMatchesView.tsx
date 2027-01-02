@@ -1,3 +1,5 @@
+import { ListSelectionCheckbox } from "./ListSelectionCheckbox";
+import { listFrameClass, listGridRowClass, listRowPadding, listRowStateClass, listTitleClass } from "./listRowStyles";
 import { Fingerprint, UserX } from "lucide-react";
 import type { FaceReviewCandidate } from "../api/types";
 import { getEntityCardMinWidthPx } from "../hooks/useEntityCardSize";
@@ -114,8 +116,8 @@ export function FaceMatchesView({
 
   if (displayMode === "list") {
     return (
-      <div className="overflow-hidden rounded-lg border border-border bg-card/60">
-        <div className="divide-y divide-border/70">
+      <div className={listFrameClass}>
+        <div className="divide-y divide-border">
           {faceItems.map((face) => {
             const title = faceDisplayName(face);
             const selectable = isSelectable(face);
@@ -123,69 +125,67 @@ export function FaceMatchesView({
             return (
               <div
                 key={face.id}
-                className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm transition-colors hover:bg-card-hover ${selected ? "bg-accent/10" : ""}`}
+                data-result-item
+                className={`${listGridRowClass} ${listRowPadding(zoomLevel)} ${listRowStateClass(selected)} text-sm`}
               >
                 {reviewTarget ? (
                   selectable ? (
-                    <input
-                      type="checkbox"
+                    <ListSelectionCheckbox
                       checked={selected}
                       disabled={reviewDisabled}
-                      onChange={() => {}}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onToggle?.(face.id, toggleOptionsFromEvent(event));
-                      }}
-                      aria-label={`Select ${title}`}
-                      className="h-4 w-4 shrink-0 accent-[var(--color-accent)]"
+                      label={`Select face ${title}`}
+                      onToggle={(options) => onToggle?.(face.id, options)}
                     />
                   ) : (
-                    <span className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="w-8 shrink-0 pointer-coarse:w-11" aria-hidden="true" />
                   )
                 ) : null}
-                <button
-                  type="button"
-                  onClick={(event) =>
-                    selecting
-                      ? selectable && onToggle?.(face.id, toggleOptionsFromEvent(event))
-                      : onNavigate(matchRoute(face.id, !!reviewTarget))
-                  }
-                  className="flex min-w-0 flex-1 basis-60 items-center gap-3 text-left"
-                >
-                  <div className="h-12 w-12 shrink-0 overflow-hidden rounded bg-surface">
-                    {face.coverImageUrl ? (
-                      <LoadedImage
-                        src={face.coverImageUrl}
-                        alt=""
-                        className="h-full w-full object-cover"
-                        loading="lazy"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-muted">
-                        <Fingerprint className="h-4 w-4" />
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+                  <button
+                    data-result-open
+                    type="button"
+                    onClick={(event) =>
+                      selecting
+                        ? selectable && !reviewDisabled && onToggle?.(face.id, toggleOptionsFromEvent(event))
+                        : onNavigate(matchRoute(face.id, !!reviewTarget))
+                    }
+                    className="flex min-w-0 flex-1 basis-60 items-center gap-3 text-left"
+                  >
+                    <div className="h-12 w-12 shrink-0 overflow-hidden rounded bg-surface">
+                      {face.coverImageUrl ? (
+                        <LoadedImage
+                          src={face.coverImageUrl}
+                          alt=""
+                          className="h-full w-full object-cover"
+                          loading="lazy"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-muted">
+                          <Fingerprint className="h-4 w-4" />
+                        </div>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className={listTitleClass} title={title}>
+                        {title}
                       </div>
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium text-accent" title={title}>
-                      {title}
+                      <div className="mt-0.5 wrap-anywhere text-xs text-muted">
+                        <MatchEvidence face={face} />
+                        {face.appearanceCount} appearances
+                      </div>
                     </div>
-                    <div className="mt-0.5 wrap-anywhere text-xs text-muted">
-                      <MatchEvidence face={face} />
-                      {face.appearanceCount} appearances
-                    </div>
-                  </div>
-                  {face.performerId ? (
-                    <span
-                      className={`max-w-[35%] truncate text-xs ${canReadPerformers ? "text-accent" : "text-muted"}`}
-                      title={face.performerName || `Performer #${face.performerId}`}
-                    >
-                      {face.performerName || `Performer #${face.performerId}`}
-                    </span>
-                  ) : null}
-                </button>
-                {evidenceButton(face)}
-                {markedBadge(face, "max-w-40 shrink-0")}
+                    {face.performerId ? (
+                      <span
+                        className={`max-w-[35%] truncate text-xs ${canReadPerformers ? "text-accent" : "text-muted"}`}
+                        title={face.performerName || `Performer #${face.performerId}`}
+                      >
+                        {face.performerName || `Performer #${face.performerId}`}
+                      </span>
+                    ) : null}
+                  </button>
+                  {evidenceButton(face)}
+                  {markedBadge(face, "max-w-40 shrink-0")}
+                </div>
               </div>
             );
           })}

@@ -1,3 +1,4 @@
+import { listSelectionScope } from "../components/listSelectionScope";
 import { segmentRequestForCriteria } from "./segments/useRawSegmentsQuery";
 import { MediaDetailListToolbar } from "../components/MediaDetailListToolbar";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -771,8 +772,7 @@ function TagVideosPanel({
       selectedCount={selectedIds.size}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -911,8 +911,7 @@ function TagPerformersPanel({
       selectedCount={selectedIds.size}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -1050,8 +1049,7 @@ function TagImagesPanel({
       selectedCount={selectedIds.size}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -1193,8 +1191,7 @@ function TagGalleriesPanel({
       selectedCount={selectedIds.size}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -1328,8 +1325,7 @@ function TagAudiosPanel({
       selectedCount={selectedIds.size}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -1465,8 +1461,7 @@ function TagTextsPanel({
       selectedCount={selectedIds.size}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -1679,8 +1674,7 @@ function TagSegmentsPanel({
       selectedCount={selectedIds.size}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       selectionActions={
         canEditSegments ? (
@@ -1810,8 +1804,7 @@ function TagStudiosPanel({
       selectedCount={selectedIds.size}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -1938,8 +1931,7 @@ function TagGroupsPanel({
       selectedCount={selectedIds.size}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions

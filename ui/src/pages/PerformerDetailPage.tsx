@@ -1,3 +1,4 @@
+import { listSelectionScope } from "../components/listSelectionScope";
 import { createRouteLinkProps } from "../components/cardNavigation";
 import { FaceReviewPanel } from "../components/FaceReviewPanel";
 import { MediaDetailListToolbar } from "../components/MediaDetailListToolbar";
@@ -1445,8 +1446,7 @@ function PerformerVideosPanel({ performerId, onNavigate }: { performerId: number
       selectedCount={selectedIds.size}
       onSelectAll={infinitePageSize ? handleSelectAllMatching : selectAll}
       selectAllPending={infinitePageSize ? selectAllMatchingPending : false}
-      onSelectAllMatching={infinitePageSize ? selectAll : undefined}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(infinitePageSize ? selectAll : undefined)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -1592,8 +1592,7 @@ function PerformerGalleriesPanel({ performerId, onNavigate }: { performerId: num
       selectedCount={selectedIds.size}
       onSelectAll={infinitePageSize ? handleSelectAllMatching : selectAll}
       selectAllPending={infinitePageSize ? selectAllMatchingPending : false}
-      onSelectAllMatching={infinitePageSize ? selectAll : undefined}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(infinitePageSize ? selectAll : undefined)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -1736,8 +1735,7 @@ function PerformerImagesPanel({ performerId, onNavigate }: { performerId: number
       selectedCount={selectedIds.size}
       onSelectAll={infinitePageSize ? handleSelectAllMatching : selectAll}
       selectAllPending={infinitePageSize ? selectAllMatchingPending : false}
-      onSelectAllMatching={infinitePageSize ? selectAll : undefined}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(infinitePageSize ? selectAll : undefined)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -1885,8 +1883,7 @@ function PerformerAudiosPanel({ performerId, onNavigate }: { performerId: number
       selectedCount={selectedIds.size}
       onSelectAll={infinitePageSize ? handleSelectAllMatching : selectAll}
       selectAllPending={infinitePageSize ? selectAllMatchingPending : false}
-      onSelectAllMatching={infinitePageSize ? selectAll : undefined}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(infinitePageSize ? selectAll : undefined)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -2027,8 +2024,7 @@ function PerformerTextsPanel({ performerId, onNavigate }: { performerId: number;
       selectedCount={selectedIds.size}
       onSelectAll={infinitePageSize ? handleSelectAllMatching : selectAll}
       selectAllPending={infinitePageSize ? selectAllMatchingPending : false}
-      onSelectAllMatching={infinitePageSize ? selectAll : undefined}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(infinitePageSize ? selectAll : undefined)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -2161,8 +2157,7 @@ function PerformerGroupsPanel({ performerId, onNavigate }: { performerId: number
       selectedCount={selectedIds.size}
       onSelectAll={infinitePageSize ? handleSelectAllMatching : selectAll}
       selectAllPending={infinitePageSize ? selectAllMatchingPending : false}
-      onSelectAllMatching={infinitePageSize ? selectAll : undefined}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(infinitePageSize ? selectAll : undefined)}
       onSelectNone={selectNone}
       selectionActions={<BulkSelectionActions entityType="groups" selectedIds={selectedIds} onDone={selectNone} />}
       criteriaDefinitions={GROUP_CRITERIA}

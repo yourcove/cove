@@ -1,3 +1,4 @@
+import { listSelectionScope } from "../components/listSelectionScope";
 import { createRouteLinkProps } from "../components/cardNavigation";
 import { MediaDetailListToolbar } from "../components/MediaDetailListToolbar";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -750,8 +751,7 @@ function GalleryVideosPanel({ galleryId, onNavigate }: { galleryId: number; onNa
       selectedCount={selectedIds.size}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions
@@ -903,8 +903,7 @@ function GalleryImagesPanel({
       selectedCount={selectedIds.size}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       criteriaDefinitions={IMAGE_CRITERIA}
       supportsFilterExpressions

@@ -1,3 +1,4 @@
+import { listSelectionScope } from "../components/listSelectionScope";
 import { useCallback, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { system, texts } from "../api/client";
@@ -164,8 +165,7 @@ export function TextsPage({ onNavigate }: Props) {
         allowInfinitePageSize
         showPagingControls={!listData.infinitePageSize}
         selectAllPending={listData.infinitePageSize ? selectAllMatchingPending : false}
-        onSelectAllMatching={listData.infinitePageSize ? selectAll : undefined}
-        selectAllMatchingLabel="Select shown"
+        {...listSelectionScope(listData.infinitePageSize ? selectAll : undefined)}
         infiniteScroll={listData.infiniteScroll}
         onNew={canWriteText ? () => setShowCreate(true) : undefined}
         criteriaDefinitions={TEXT_CRITERIA}

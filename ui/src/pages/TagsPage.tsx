@@ -1,3 +1,4 @@
+import { listSelectionScope } from "../components/listSelectionScope";
 import { toolbarActionClass } from "../components/listToolbarStyles";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -174,8 +175,9 @@ export function TagsPage({ onNavigate }: Props) {
         allowInfinitePageSize
         showPagingControls={displayMode === "graph" || !listData.infinitePageSize}
         selectAllPending={displayMode !== "graph" && listData.infinitePageSize ? selectAllMatchingPending : false}
-        onSelectAllMatching={displayMode !== "graph" && listData.infinitePageSize ? selectAll : undefined}
-        selectAllMatchingLabel="Select shown"
+        {...(displayMode === "graph"
+          ? { selectAllLabel: "Select graph" }
+          : listSelectionScope(listData.infinitePageSize ? selectAll : undefined))}
         infiniteScroll={displayMode !== "graph" ? listData.infiniteScroll : undefined}
         criteriaDefinitions={TAG_CRITERIA}
         objectFilter={objectFilter}

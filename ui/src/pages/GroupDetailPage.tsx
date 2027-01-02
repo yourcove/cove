@@ -1,3 +1,13 @@
+import { listSelectionScope } from "../components/listSelectionScope";
+import { ListSelectionCheckbox } from "../components/ListSelectionCheckbox";
+import {
+  listFrameClass,
+  listGridRowClass,
+  listRowPadding,
+  listRowStateClass,
+  listTitleClass,
+} from "../components/listRowStyles";
+import { toggleOptionsFromEvent, type BoundMultiSelectToggleHandler } from "../hooks/useMultiSelect";
 import { activitySorts } from "../components/listSortOptions";
 import { splitComposition } from "../utils/savedFilterComposition";
 import { createRouteLinkProps } from "../components/cardNavigation";
@@ -1181,8 +1191,7 @@ function GroupItemsPanel({
       selectedCount={selectedCount}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       displayMode={viewMode}
       onDisplayModeChange={(mode) => {
@@ -1305,11 +1314,11 @@ function GroupItemsPanel({
           <VirtualizedInfiniteList
             items={displayedMixedItems}
             getItemKey={(item) => item.id}
-            estimateSize={76}
+            estimateSize={56}
             hasNextPage={Boolean(infiniteQuery.hasNextPage)}
             isFetchingNextPage={Boolean(infiniteQuery.isFetchingNextPage)}
             loadMore={loadMore}
-            className="space-y-2"
+            className={listFrameClass}
             renderItem={({ item, measureRef }) => (
               <div ref={measureRef}>
                 <GroupItemRow
@@ -1317,7 +1326,9 @@ function GroupItemsPanel({
                   hydrated={hydratedItems.get(item.id)}
                   onNavigate={onNavigate}
                   selected={selectedIds.has(item.id)}
-                  onToggleSelect={() => toggle(item.id)}
+                  onToggleSelect={(options) => toggle(item.id, options)}
+                  selecting={selectedCount > 0}
+                  zoomLevel={zoomLevel}
                 />
               </div>
             )}
@@ -1328,14 +1339,16 @@ function GroupItemsPanel({
             getKey={mixedItemKey}
             onReorder={(nextItems) => reorderMixedMutation.mutate(nextItems)}
             disabled={!canReorderMixedItems || reorderMixedMutation.isPending || reorderItemMutation.isPending}
-            className="space-y-2"
+            className={listFrameClass}
             renderItem={(item, { dragHandleProps, isDragging, isOver }) => (
               <GroupItemRow
                 item={item}
                 hydrated={hydratedItems.get(item.id)}
                 onNavigate={onNavigate}
                 selected={selectedIds.has(item.id)}
-                onToggleSelect={() => toggle(item.id)}
+                onToggleSelect={(options) => toggle(item.id, options)}
+                selecting={selectedCount > 0}
+                zoomLevel={zoomLevel}
                 dragHandleProps={canReorderMixedItems ? dragHandleProps : undefined}
                 isDragging={isDragging}
                 isOver={isOver}
@@ -2753,6 +2766,8 @@ function GroupItemRow({
   onNavigate,
   selected,
   onToggleSelect,
+  selecting,
+  zoomLevel,
   dragHandleProps,
   isDragging,
   isOver,
@@ -2761,7 +2776,9 @@ function GroupItemRow({
   hydrated?: HydratedGroupItemState;
   onNavigate: (r: any) => void;
   selected: boolean;
-  onToggleSelect: () => void;
+  onToggleSelect: BoundMultiSelectToggleHandler<string>;
+  selecting: boolean;
+  zoomLevel: number;
   dragHandleProps?: any;
   isDragging?: boolean;
   isOver?: boolean;
@@ -2774,52 +2791,61 @@ function GroupItemRow({
       : undefined;
   return (
     <div
-      className={`flex items-center gap-3 rounded-xl border bg-card/80 px-4 py-3 transition-colors ${selected ? "border-accent ring-1 ring-accent" : isDragging ? "border-accent opacity-40" : isOver ? "border-accent bg-accent/5" : "border-border"}`}
+      data-result-item
+      className={`${listGridRowClass} ${listRowPadding(zoomLevel)} border-b border-border ${listRowStateClass(selected)} ${isDragging ? "opacity-40" : isOver ? "ring-1 ring-inset ring-accent" : ""}`}
     >
-      {dragHandleProps ? (
-        <span
-          {...dragHandleProps}
-          className="inline-flex shrink-0 cursor-grab items-center text-muted active:cursor-grabbing"
+      <ListSelectionCheckbox label={`Select group item ${host.title}`} checked={selected} onToggle={onToggleSelect} />
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
+        {dragHandleProps ? (
+          <span
+            {...dragHandleProps}
+            className="inline-flex shrink-0 cursor-grab items-center text-muted active:cursor-grabbing"
+          >
+            <GripVertical className="h-4 w-4" />
+          </span>
+        ) : null}
+
+        <button
+          type="button"
+          data-result-open
+          disabled={!selecting && !host.route}
+          onClick={(event) =>
+            selecting ? onToggleSelect(toggleOptionsFromEvent(event)) : host.route && onNavigate(host.route)
+          }
+          className="flex min-w-0 flex-1 basis-44 items-center gap-3 text-left"
         >
-          <GripVertical className="h-4 w-4" />
-        </span>
-      ) : null}
-      <button
-        type="button"
-        onClick={onToggleSelect}
-        className={`h-5 w-5 rounded border ${selected ? "border-accent bg-accent" : "border-border"}`}
-        aria-label={selected ? "Deselect item" : "Select item"}
-      />
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-surface text-muted">
-        <GroupItemKindIcon kind={host.kind} />
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-surface text-muted">
+            <GroupItemKindIcon kind={host.kind} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className={listTitleClass} title={host.title}>
+              {host.title}
+            </div>
+            <div className="mt-1 flex flex-wrap gap-2 text-xs text-secondary">
+              <span>#{item.orderIndex + 1}</span>
+              <span>{host.subtitle}</span>
+            </div>
+          </div>
+        </button>
+        {host.route ? (
+          <a
+            {...createRouteLinkProps<HTMLAnchorElement>(host.route, () => onNavigate(host.route))}
+            className="inline-flex items-center gap-1.5 rounded border border-border px-2 py-1.5 text-sm text-foreground transition hover:border-accent"
+          >
+            <ExternalLink className="h-4 w-4" />
+            Open
+          </a>
+        ) : null}
+        {segmentVideoRoute ? (
+          <a
+            {...createRouteLinkProps<HTMLAnchorElement>(segmentVideoRoute, () => onNavigate(segmentVideoRoute))}
+            className="inline-flex items-center gap-1.5 rounded border border-border px-2 py-1.5 text-sm text-foreground transition hover:border-accent"
+          >
+            <Film className="h-4 w-4" />
+            Open video
+          </a>
+        ) : null}
       </div>
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-medium text-foreground" title={host.title}>
-          {host.title}
-        </div>
-        <div className="mt-1 flex flex-wrap gap-2 text-xs text-secondary">
-          <span>#{item.orderIndex + 1}</span>
-          <span>{host.subtitle}</span>
-        </div>
-      </div>
-      {host.route ? (
-        <a
-          {...createRouteLinkProps<HTMLAnchorElement>(host.route, () => onNavigate(host.route))}
-          className="inline-flex items-center gap-1.5 rounded border border-border px-2 py-1.5 text-sm text-foreground transition hover:border-accent"
-        >
-          <ExternalLink className="h-4 w-4" />
-          Open
-        </a>
-      ) : null}
-      {segmentVideoRoute ? (
-        <a
-          {...createRouteLinkProps<HTMLAnchorElement>(segmentVideoRoute, () => onNavigate(segmentVideoRoute))}
-          className="inline-flex items-center gap-1.5 rounded border border-border px-2 py-1.5 text-sm text-foreground transition hover:border-accent"
-        >
-          <Film className="h-4 w-4" />
-          Open video
-        </a>
-      ) : null}
     </div>
   );
 }
@@ -3139,8 +3165,7 @@ function GroupVideosPanel({
       selectedCount={selectedIds.size}
       onSelectAll={selectAll}
       selectAllPending={selectAllPending}
-      onSelectAllMatching={selectShown}
-      selectAllMatchingLabel="Select shown"
+      {...listSelectionScope(selectShown)}
       onSelectNone={selectNone}
       selectionActions={
         <BulkSelectionActions

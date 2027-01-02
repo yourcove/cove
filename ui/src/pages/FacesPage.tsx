@@ -1,3 +1,4 @@
+import { listSelectionScope } from "../components/listSelectionScope";
 import {
   listFrameClass,
   listGridHeaderClass,
@@ -873,8 +874,7 @@ export function FacesPage({ onNavigate }: Props) {
         allowInfinitePageSize
         showPagingControls={!listData.infinitePageSize}
         selectAllPending={listData.infinitePageSize ? selectAllMatchingPending : false}
-        onSelectAllMatching={listData.infinitePageSize ? selectAll : undefined}
-        selectAllMatchingLabel="Select shown"
+        {...listSelectionScope(listData.infinitePageSize ? selectAll : undefined)}
         infiniteScroll={listData.infiniteScroll}
         criteriaDefinitions={criteriaDefinitions}
         objectFilter={appliedObjectFilter}

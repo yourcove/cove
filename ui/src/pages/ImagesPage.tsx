@@ -1,3 +1,4 @@
+import { listSelectionScope } from "../components/listSelectionScope";
 import { useState, useMemo, useCallback, useEffect, useRef, lazy, Suspense } from "react";
 import { useEntityTags } from "../hooks/useEntityTags";
 import { useEntityEngagement } from "../hooks/useEntityEngagement";
@@ -449,8 +450,7 @@ export function ImagesPage({ onNavigate }: Props) {
         infiniteScroll={listData.infiniteScroll}
         onSelectAll={infinitePageSize ? handleSelectAllMatching : selectAll}
         selectAllPending={infinitePageSize ? selectAllMatchingPending : false}
-        onSelectAllMatching={infinitePageSize ? selectAll : undefined}
-        selectAllMatchingLabel="Select shown"
+        {...listSelectionScope(infinitePageSize ? selectAll : undefined)}
 
         selectedIds={selectedIds}
         selectionMetadata={
