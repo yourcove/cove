@@ -31,8 +31,8 @@ export type EntityType =
   | "videos"
   | "audios"
   | "faces";
-/** What a related criterion can point at: a listed entity type, or segments, which have no picker of their own. */
-export type RelatedEntityType = EntityType | "segments";
+/** Related filters can also target images and segments, which have no ID picker. */
+export type RelatedEntityType = EntityType | "images" | "segments";
 export const MAX_DISTINCT_RELATED_CONDITIONS = 8;
 
 export interface CriterionDefinition<TFilterKey extends string = string> {

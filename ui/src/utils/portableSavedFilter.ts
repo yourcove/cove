@@ -256,7 +256,12 @@ function transformCriterion(walk: Walk, value: unknown, definition: CriterionDef
     omit(walk, definition.label);
     return PRUNE;
   }
-  if (definition.type === "multiId" && definition.entityType && definition.entityType !== "segments")
+  if (
+    definition.type === "multiId" &&
+    definition.entityType &&
+    definition.entityType !== "segments" &&
+    definition.entityType !== "images"
+  )
     return transformMultiId(walk, value, definition.entityType);
   if (definition.type === "tagDuration") return transformTagDuration(walk, value);
   // Source and model keys are the same on every server; only the client-only hints stay behind.
