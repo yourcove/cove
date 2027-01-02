@@ -11,5 +11,14 @@ export function listRowPadding(level: number) {
 }
 
 export const listHeaderClass = "bg-surface/70 text-[11px] font-medium uppercase tracking-wide text-muted";
-export const listGridHeaderClass = `hidden items-center gap-3 border-b border-border py-2 lg:flex ${listInsetClass} ${listHeaderClass}`;
+export const listGridHeaderClass = `hidden items-center gap-3 border-b border-border py-1 lg:flex ${listInsetClass} ${listHeaderClass}`;
 export const listGridRowClass = `relative flex items-center gap-3 ${listInsetClass}`;
+
+const MIN_THUMBNAIL_HEIGHT_PX = 40;
+const MAX_THUMBNAIL_HEIGHT_PX = 120;
+
+export function getListThumbnailHeightPx(zoomLevel: number | undefined) {
+  const level = typeof zoomLevel === "number" && Number.isFinite(zoomLevel) ? zoomLevel : 1;
+  return Math.min(MAX_THUMBNAIL_HEIGHT_PX, Math.max(MIN_THUMBNAIL_HEIGHT_PX, Math.round(48 + level * 24)));
+}
+export const selectableListHeaderClass = `flex items-center gap-3 border-b border-border py-1 ${listInsetClass} ${listHeaderClass}`;

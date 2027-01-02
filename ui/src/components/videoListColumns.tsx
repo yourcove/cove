@@ -1,23 +1,18 @@
+import { ListTitle, renderListStudio, renderListPerformers, renderListTags, renderListRating } from "./listCells";
 import { useState, type ReactNode } from "react";
 import type { Tag } from "../api/types";
 import { Check, Film, Heart } from "lucide-react";
 import { entityImages } from "../api/client";
 import type { EntityEngagement, SavedFilterUIOptions, Video, VideoFile } from "../api/types";
 import { formatDate, formatDateTime } from "../utils/dateFormat";
-import { formatDuration, formatFileSize, getResolutionLabel, RatingBadge, TagBadge } from "./shared";
+import { formatDuration, formatFileSize, getResolutionLabel } from "./shared";
 import { LoadedImage } from "./LoadedImage";
-import { createNestedRouteLinkProps } from "./cardNavigation";
-import type { Route } from "../router/location";
-
 export const VIDEO_LIST_COLUMNS_UI_OPTION_KEY = "listColumns";
 
-const MAX_INLINE_PERFORMERS = 3;
-const MAX_INLINE_TAGS = 4;
-
-/** Minimum width reserved for each fluid (unsized) column before the table starts to scroll horizontally. */
-export const VIDEO_LIST_FLUID_COLUMN_MIN_WIDTH_PX = 160;
+/** Minimum width reserved for each fluid (unsized) column before switching to wrapped rows. */
+export const VIDEO_LIST_FLUID_COLUMN_MIN_WIDTH_PX = 112;
 export const VIDEO_LIST_SELECTION_COLUMN_WIDTH_PX = 48;
-export const VIDEO_LIST_CELL_PADDING_PX = 24;
+export const VIDEO_LIST_THUMBNAIL_PADDING_PX = 12;
 
 export interface VideoListCellContext {
   onNavigate: (route: any) => void;
@@ -99,40 +94,13 @@ export function getVideoDisplayDuration(video: Video) {
   return getVideoPrimaryFile(video)?.duration ?? 0;
 }
 
+export function getVideoListResolution(video: Video) {
+  const file = getVideoPrimaryFile(video);
+  if (!file?.width || !file.height) return null;
+  return getResolutionLabel(file.width, file.height) ?? file.width + "x" + file.height;
+}
 export function getVideoListTitle(video: Video) {
   return video.title || getVideoPrimaryFile(video)?.basename || `Video ${video.id}`;
-}
-
-function stopRowClick(event: { stopPropagation: () => void }) {
-  event.stopPropagation();
-}
-
-/** A link inside a clickable row: it opens its route without also opening the row's video. */
-function InlineRouteLink({
-  label,
-  route,
-  onNavigate,
-  className,
-}: {
-  label: string;
-  route: Route;
-  onNavigate: (route: Route) => void;
-  className?: string;
-}) {
-  return (
-    <a
-      {...createNestedRouteLinkProps<HTMLAnchorElement>(route, () => onNavigate(route))}
-      className={`inline-block max-w-full truncate align-bottom text-left text-secondary transition-colors hover:text-accent ${className ?? ""}`}
-      title={label}
-    >
-      {label}
-    </a>
-  );
-}
-
-function OverflowCount({ count }: { count: number }) {
-  if (count <= 0) return null;
-  return <span className="text-xs text-muted">+{count}</span>;
 }
 
 function VideoListThumbnail({ video, heightPx }: { video: Video; heightPx: number }) {
@@ -157,7 +125,7 @@ function VideoListThumbnail({ video, heightPx }: { video: Video; heightPx: numbe
   );
 }
 
-function BooleanCell({ value, label }: { value: boolean | undefined; label: string }) {
+function booleanCell(value: boolean | undefined, label: string) {
   return value ? <Check className="mx-auto h-4 w-4 text-accent" aria-label={label} /> : null;
 }
 
@@ -175,45 +143,14 @@ export const VIDEO_LIST_COLUMNS: readonly VideoListColumnDefinition[] = [
   {
     id: "title",
     label: "Title",
-    render: (video) => {
-      const title = getVideoListTitle(video);
-      // A real button keeps the row reachable by keyboard; the click bubbles to the row, which opens the video or
-      // toggles selection depending on the current selection state.
-      return (
-        <button
-          data-result-open
-          type="button"
-          className="block w-full truncate text-left font-medium text-foreground transition-colors hover:text-accent"
-          title={title}
-        >
-          {title}
-        </button>
-      );
-    },
+    render: (video) => <ListTitle title={getVideoListTitle(video)} />,
   },
   {
     id: "studio",
     label: "Studio",
-    widthPx: 160,
+    widthPx: 144,
     cellClassName: TEXT_CELL,
-    render: (video, _engagement, context) => {
-      if (!video.studioName) return null;
-      if (video.studioId == null)
-        return (
-          <span className="truncate" title={video.studioName}>
-            {video.studioName}
-          </span>
-        );
-      const studioId = video.studioId;
-      return (
-        <InlineRouteLink
-          label={video.studioName}
-          route={{ page: "studio", id: studioId }}
-          onNavigate={context.onNavigate}
-          className="max-w-full"
-        />
-      );
-    },
+    render: (video, _, context) => renderListStudio(video.studioId, video.studioName, context.onNavigate),
   },
   {
     id: "date",
@@ -243,11 +180,7 @@ export const VIDEO_LIST_COLUMNS: readonly VideoListColumnDefinition[] = [
     widthPx: 104,
     align: "right",
     cellClassName: NUMERIC_CELL,
-    render: (video) => {
-      const file = getVideoPrimaryFile(video);
-      if (!file?.width || !file.height) return null;
-      return getResolutionLabel(file.width, file.height) ?? `${file.width}x${file.height}`;
-    },
+    render: getVideoListResolution,
   },
   {
     id: "fileSize",
@@ -295,62 +228,21 @@ export const VIDEO_LIST_COLUMNS: readonly VideoListColumnDefinition[] = [
   {
     id: "performers",
     label: "Performers",
-    widthPx: 160,
-    render: (video, _engagement, context) => {
-      if (video.performers.length === 0) return null;
-      const shown = video.performers.slice(0, MAX_INLINE_PERFORMERS);
-      return (
-        <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-          {shown.map((performer, index) => (
-            <span key={performer.id} className="inline-flex max-w-full items-center">
-              <InlineRouteLink
-                label={performer.name}
-                route={{ page: "performer", id: performer.id }}
-                onNavigate={context.onNavigate}
-              />
-              {index < shown.length - 1 ? <span className="text-muted">,</span> : null}
-            </span>
-          ))}
-          <OverflowCount count={video.performers.length - shown.length} />
-        </span>
-      );
-    },
+    widthPx: 144,
+    render: (video, _, context) => renderListPerformers(video.performers, context.onNavigate),
   },
   {
     id: "tags",
     label: "Tags",
-    widthPx: 208,
-    render: (video, _engagement, context) => {
-      const tags = context.tagsOf(video);
-      if (tags.length === 0) return null;
-      const shown = tags.slice(0, MAX_INLINE_TAGS);
-      return (
-        <span className="flex flex-wrap items-center gap-1 whitespace-nowrap" onClick={stopRowClick}>
-          {shown.map((tag) => (
-            <TagBadge
-              key={tag.id}
-              name={tag.name}
-              tag={tag}
-              route={{ page: "tag", id: tag.id }}
-              onClick={() => context.onNavigate({ page: "tag", id: tag.id })}
-            />
-          ))}
-          <OverflowCount count={tags.length - shown.length} />
-        </span>
-      );
-    },
+    // Share spare space with the title so wide screens can show more tags.
+    render: (video, _, context) => renderListTags(context.tagsOf(video), context.onNavigate),
   },
   {
     id: "rating",
     label: "Rating",
-    widthPx: 80,
+    widthPx: 120,
     align: "center",
-    render: (_video, engagement) =>
-      engagement?.rating != null ? (
-        <span className="inline-flex justify-center">
-          <RatingBadge rating={engagement.rating} />
-        </span>
-      ) : null,
+    render: (_, engagement) => renderListRating(engagement),
   },
   {
     id: "playCount",
@@ -460,14 +352,14 @@ export const VIDEO_LIST_COLUMNS: readonly VideoListColumnDefinition[] = [
     label: "Organized",
     widthPx: 96,
     align: "center",
-    render: (video) => <BooleanCell value={video.organized} label="Organized" />,
+    render: (video) => booleanCell(video.organized, "Organized"),
   },
   {
     id: "isVr",
     label: "VR",
     widthPx: 56,
     align: "center",
-    render: (video) => <BooleanCell value={video.isVr} label="VR" />,
+    render: (video) => booleanCell(video.isVr, "VR"),
   },
   {
     id: "createdAt",
