@@ -1282,7 +1282,7 @@ function useFaceListDensity(): FaceListDensity {
   }
 
   return {
-    rowPaddingClassName: level >= 3 ? "py-4" : "py-3",
+    rowPaddingClassName: level >= 3 ? "py-2" : "py-1.5",
     previewSize: Math.round(Math.min(104, 48 + level * 8)),
     showPreview: true,
     showMeta: true,
