@@ -1,3 +1,4 @@
+import { dialogConfirmProps, handleDialogConfirm } from "../keyboard/dialog";
 import { useOverlayFocus } from "../hooks/useOverlayFocus";
 import { X } from "lucide-react";
 import { useBodyScrollLock } from "../hooks/useBodyScrollLock";
@@ -28,6 +29,7 @@ export function EditModal({ title, open, onClose, children, maxWidthClassName = 
         ref={panelRef}
         tabIndex={-1}
         role="dialog"
+        onKeyDown={handleDialogConfirm}
         aria-modal="true"
         aria-labelledby={titleId}
         className={`relative bg-surface sm:rounded-lg shadow-xl w-full ${maxWidthClassName} h-full sm:h-auto sm:max-h-[85vh] flex flex-col sm:mx-4`}
@@ -184,6 +186,7 @@ export function SaveButton({
 }) {
   return (
     <button
+      {...dialogConfirmProps}
       onClick={onClick}
       disabled={loading || disabled}
       className={`flex items-center gap-2 ${saveButtonTone(hasChanges)} disabled:opacity-50 px-6 py-2 rounded-lg transition-colors text-sm`}

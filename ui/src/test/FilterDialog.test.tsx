@@ -2189,9 +2189,6 @@ describe("FilterDialog", () => {
     const confirmation = screen.getByRole("dialog", { name: "Clear selected tags?" });
     expect(screen.getByRole("button", { name: "Remove Selected Tag" })).toBeInTheDocument();
     await waitFor(() => expect(within(confirmation).getByRole("button", { name: "Cancel" })).toHaveFocus());
-    await user.keyboard("{Control>}{Enter}{/Control}");
-    expect(onApply).not.toHaveBeenCalled();
-    expect(screen.getByRole("dialog", { name: "Clear selected tags?" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Clear selected tags?" })).not.toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Filters" })).toBeInTheDocument();
@@ -2199,7 +2196,11 @@ describe("FilterDialog", () => {
     expect(screen.getByRole("button", { name: "Remove Selected Tag" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "None" }));
-    await user.click(screen.getByRole("button", { name: "Clear selection" }));
+    const reopened = screen.getByRole("dialog", { name: "Clear selected tags?" });
+    await waitFor(() => expect(within(reopened).getByRole("button", { name: "Cancel" })).toHaveFocus());
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    expect(onApply).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Clear selected tags?" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "None", pressed: true })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Remove Selected Tag" })).not.toBeInTheDocument();
   });

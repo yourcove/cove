@@ -1,3 +1,4 @@
+import { dialogConfirmProps, handleDialogConfirm } from "../keyboard/dialog";
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Loader2 } from "lucide-react";
 import type { DeleteEntityOptions } from "../api/types";
@@ -54,6 +55,10 @@ export function ConfirmDialog({
     };
   }, [open]);
 
+  useEffect(() => {
+    if (open && isPending) dialogRef.current?.focus();
+  }, [open, isPending]);
+
   // Reapply the configured defaults whenever the dialog opens or those defaults change while open.
   const deleteFileDefault = appConfig?.config?.ui.deleteFileDefault;
   const deleteGeneratedDefault = appConfig?.config?.deleteGeneratedDefault;
@@ -92,6 +97,8 @@ export function ConfirmDialog({
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     event.stopPropagation();
+    handleDialogConfirm(event);
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     if (event.key === "Escape") {
       event.preventDefault();
       if (!isPending) cancel();
@@ -126,6 +133,7 @@ export function ConfirmDialog({
       />
       <div
         ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -176,6 +184,7 @@ export function ConfirmDialog({
             Cancel
           </button>
           <button
+            {...(!additionalDestructiveAction && dialogConfirmProps)}
             onClick={() => {
               const options =
                 showDeleteFile || showDeleteGenerated
