@@ -1,3 +1,4 @@
+import { ListSelectionCheckbox } from "./ListSelectionCheckbox";
 import { resultListProps } from "../keyboard/resultNavigation";
 import {
   useEffect,
@@ -130,7 +131,6 @@ export function VideoListTable({
   const selectedVisibleCount = selectedIds ? videoIds.filter((id) => selectedIds.has(id)).length : 0;
   const allVisibleSelected = videoIds.length > 0 && selectedVisibleCount === videoIds.length;
   const someVisibleSelected = selectedVisibleCount > 0 && !allVisibleSelected;
-  const selectAllRef = useRef<HTMLInputElement>(null);
   // Widths follow the pointer during a drag and are committed to the parent once on release.
   const [draftWidths, setDraftWidths] = useState<VideoListColumnWidths | null>(null);
   const dragRef = useRef<ResizeDrag | null>(null);
@@ -139,10 +139,6 @@ export function VideoListTable({
 
   // Unmounting mid-drag (switching display mode, navigating away) must not leave window listeners behind.
   useEffect(() => () => dragCleanupRef.current?.(), []);
-
-  useEffect(() => {
-    if (selectAllRef.current) selectAllRef.current.indeterminate = someVisibleSelected;
-  }, [someVisibleSelected]);
 
   if (entries.length === 0) return null;
 
@@ -227,15 +223,14 @@ export function VideoListTable({
           <thead className="bg-card text-[11px] uppercase tracking-wide text-muted">
             <tr className="border-b border-border">
               {showSelection && (
-                <th scope="col" className="px-3 py-2" style={{ width: VIDEO_LIST_SELECTION_COLUMN_WIDTH_PX }}>
+                <th scope="col" className="py-1" style={{ width: VIDEO_LIST_SELECTION_COLUMN_WIDTH_PX }}>
                   {onSelectVisible && (
-                    <input
-                      ref={selectAllRef}
-                      type="checkbox"
+                    <ListSelectionCheckbox
+                      header
+                      label="Select all visible"
                       checked={allVisibleSelected}
-                      onChange={() => onSelectVisible(videoIds, !allVisibleSelected)}
-                      className="h-3.5 w-3.5 cursor-pointer rounded border-border accent-accent"
-                      aria-label="Select all visible"
+                      indeterminate={someVisibleSelected}
+                      onToggle={() => onSelectVisible(videoIds, !allVisibleSelected)}
                     />
                   )}
                 </th>
@@ -322,18 +317,11 @@ export function VideoListTable({
                   }`}
                 >
                   {showSelection && (
-                    <td className="px-3 py-2 align-middle">
-                      <input
-                        type="checkbox"
-                        data-result-select
+                    <td className="py-1 align-middle">
+                      <ListSelectionCheckbox
                         checked={selected}
-                        onChange={() => {}}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onToggle?.(video.id, toggleOptionsFromEvent(event, videoIds));
-                        }}
-                        className="h-3.5 w-3.5 cursor-pointer rounded border-border accent-accent"
-                        aria-label={`Select ${getVideoListTitle(video)}`}
+                        label={`Select ${getVideoListTitle(video)}`}
+                        onToggle={(options) => onToggle?.(video.id, { ...options, orderedIds: videoIds })}
                       />
                     </td>
                   )}

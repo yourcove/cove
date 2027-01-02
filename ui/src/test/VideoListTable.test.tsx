@@ -163,9 +163,9 @@ describe("VideoListTable", () => {
       />,
     );
     const table = screen.getByRole("table", { name: "Videos" });
-    expect(table).toHaveStyle({ tableLayout: "fixed", minWidth: "464px" });
+    expect(table).toHaveStyle({ tableLayout: "fixed", minWidth: "472px" });
     const [selection, title, filename, date] = screen.getAllByRole("columnheader");
-    expect(selection).toHaveStyle({ width: "40px" });
+    expect(selection).toHaveStyle({ width: "48px" });
     expect(title.style.width).toBe("");
     expect(filename.style.width).toBe("");
     expect(date).toHaveStyle({ width: "104px" });

@@ -32,7 +32,8 @@ import {
 import { Fingerprint, Link2, Trash2, X } from "lucide-react";
 import { ListPage, type DisplayMode } from "../components/ListPage";
 import type { CriterionDefinition } from "../components/filterCriteriaTypes";
-import { CardSelectionToggle, RouteCardLinkOverlay } from "../components/RouteCardLinkOverlay";
+import { ListSelectionCheckbox } from "../components/ListSelectionCheckbox";
+import { RouteCardLinkOverlay } from "../components/RouteCardLinkOverlay";
 import { createNestedRouteLinkProps } from "../components/cardNavigation";
 import { FaceCompareDialog, preloadImages, readReferenceLinkInfo } from "../components/FaceCompareDialog";
 import { buildFaceCarouselSampleImageUrls } from "../components/faceComparisonImages";
@@ -1331,12 +1332,11 @@ function FaceListRow({
         onClick={() => onNavigate(route)}
         label={`Open face ${title}`}
         disabled={selecting}
-        selectionSafeZone
       />
-      <div className="relative z-10 flex items-center gap-3 lg:grid lg:grid-cols-[minmax(0,1.1fr)_110px_130px_minmax(0,1fr)_120px]">
-        <div className="relative min-w-0 pl-8 [&>[data-result-select]]:top-1/2 [&>[data-result-select]]:-translate-y-1/2">
-          <CardSelectionToggle selected={selected} selecting={selecting} onToggle={onToggle} />
-          <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 lg:grid lg:grid-cols-[minmax(0,1.1fr)_110px_130px_minmax(0,1fr)_120px]">
+        <div className="flex min-w-0 items-center gap-3">
+          <ListSelectionCheckbox label={`Select face ${title}`} checked={selected} onToggle={onToggle} />
+          <div className="flex min-w-0 items-center gap-3">
             {density.showPreview ? (
               <div
                 className="hidden shrink-0 overflow-hidden rounded-full bg-surface sm:block"

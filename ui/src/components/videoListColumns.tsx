@@ -16,7 +16,7 @@ const MAX_INLINE_TAGS = 4;
 
 /** Minimum width reserved for each fluid (unsized) column before the table starts to scroll horizontally. */
 export const VIDEO_LIST_FLUID_COLUMN_MIN_WIDTH_PX = 160;
-export const VIDEO_LIST_SELECTION_COLUMN_WIDTH_PX = 40;
+export const VIDEO_LIST_SELECTION_COLUMN_WIDTH_PX = 48;
 export const VIDEO_LIST_CELL_PADDING_PX = 24;
 
 export interface VideoListCellContext {

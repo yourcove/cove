@@ -116,6 +116,16 @@ describe("FacesPage", () => {
     );
   }
 
+  it("selects a range with named list checkboxes", async () => {
+    window.history.replaceState(null, "", "/faces?view=list");
+    renderPage();
+    const boxes = await screen.findAllByRole("checkbox", { name: /^Select face / });
+    expect(boxes[2]).toHaveAccessibleName("Select face Stored Name");
+    fireEvent.click(boxes[0]);
+    fireEvent.click(boxes[2], { shiftKey: true });
+    for (const box of boxes) expect(box).toBeChecked();
+  });
+
   it("rejects the suggestion of the clicked face and stops offering it before the list reloads", async () => {
     api.recordSuggestionDecision.mockResolvedValue({ ...face, topSuggestion: undefined });
     renderPage();
