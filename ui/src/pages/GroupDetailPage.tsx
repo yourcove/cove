@@ -3129,6 +3129,7 @@ function GroupVideosPanel({
         { value: "date", label: "Date" },
         activitySorts.rating,
         activitySorts.lastRated,
+        activitySorts.lastFavorited,
         { value: "created_at", label: "Created At" },
       ]}
       zoomLevel={zoomLevel}

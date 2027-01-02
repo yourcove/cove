@@ -631,6 +631,7 @@ public class VideoRepository : IVideoRepository, IVideoResearchBins
 
     private static readonly HashSet<string> AffinityMultiSortKeys = new(StringComparer.OrdinalIgnoreCase)
     {
+        "favorited_at",
         "play_count", "like_counter", "last_played_at", "play_duration", "resume_time",
     };
 
@@ -641,6 +642,7 @@ public class VideoRepository : IVideoRepository, IVideoResearchBins
             ["title"] = (compound, desc) => compound.Append(video => video.Title, desc),
             ["rating"] = (compound, desc) => compound.AppendRating(desc),
             ["last_rated_at"] = (compound, desc) => compound.AppendLastRated(desc),
+            ["favorited_at"] = (compound, desc) => compound.AppendLastFavorited(desc),
             ["play_count"] = (compound, desc) => compound.AppendAffinityInt(nameof(UserEntityAffinity.ViewCount), desc),
             ["like_counter"] = (compound, desc) => compound.AppendAffinityInt(nameof(UserEntityAffinity.LikeCount), desc),
             ["last_like_at"] = (compound, desc) => compound.AppendInteractionTimestamp(desc),
@@ -736,6 +738,7 @@ public class VideoRepository : IVideoRepository, IVideoResearchBins
             "production_date" => ApplyDateSort(query, s => s.ProductionDate, desc),
             "rating" => EngagementQueryHelpers.ApplyRatingSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Video, desc),
             "last_rated_at" => EngagementQueryHelpers.ApplyLastRatedSort(_db, query, RatingHostType.Video, desc),
+            "favorited_at" => EngagementQueryHelpers.ApplyLastFavoritedSort(_db, query, AffinityHostType.Video, desc),
             "play_count" => EngagementQueryHelpers.ApplyAffinityIntSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Video, nameof(UserEntityAffinity.ViewCount), desc),
             "like_counter" => EngagementQueryHelpers.ApplyAffinityIntSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Video, nameof(UserEntityAffinity.LikeCount), desc),
             "last_like_at" => EngagementQueryHelpers.ApplyInteractionTimestampSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), InteractionHostType.Video, InteractionKind.LikeCount, desc),

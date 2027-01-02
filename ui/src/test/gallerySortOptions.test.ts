@@ -17,6 +17,7 @@ describe("gallery sort options", () => {
       "organized",
       "rating",
       "last_rated_at",
+      "favorited_at",
       "like_counter",
       "last_like_at",
       "image_count",

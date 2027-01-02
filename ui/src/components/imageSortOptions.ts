@@ -10,6 +10,7 @@ export const IMAGE_SORT_OPTIONS: ListSortOption[] = [
   { value: "title", label: "Title" },
   activitySorts.rating,
   activitySorts.lastRated,
+  activitySorts.lastFavorited,
   activitySorts.likes,
   { value: "performer_count", label: "Performer Count" },
   { value: "face_count", label: "Face Count" },
