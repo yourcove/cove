@@ -123,7 +123,7 @@ describe("FacesPage", () => {
       .mockReset()
       .mockResolvedValue({ items: [{ ...face, topSuggestion: external }], totalCount: 1, page: 1, perPage: 40 });
     renderPage();
-    const box = await screen.findByRole("checkbox");
+    const box = await screen.findByRole("checkbox", { name: /^Select face / });
     fireEvent.click(box);
     expect(box).toBeChecked();
     const link = screen.getByRole("link", { name: "Sample Person" });
@@ -139,6 +139,10 @@ describe("FacesPage", () => {
     fireEvent.click(boxes[0]);
     fireEvent.click(boxes[2], { shiftKey: true });
     for (const box of boxes) expect(box).toBeChecked();
+    const all = screen.getByRole("checkbox", { name: "Select all visible" });
+    expect(all).toBeChecked();
+    fireEvent.click(all);
+    for (const box of boxes) expect(box).not.toBeChecked();
   });
 
   it("rejects the suggestion of the clicked face and stops offering it before the list reloads", async () => {

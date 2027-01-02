@@ -958,10 +958,13 @@ export function SegmentsPage({ onNavigate }: Props) {
           isLoading={isLoading}
           canReadVideos={canReadVideos}
           canReadFaces={canReadFaces}
+          canReadPerformers={canReadEntity("performer", hasPermission)}
+          canReadTags={canReadEntity("tag", hasPermission)}
           onNavigate={onNavigate}
           onViewRawSegments={(segmentIds, sourceLabel) => switchContentView("raw", segmentIds, sourceLabel)}
           selectedIds={selectedIds}
           onToggle={toggle}
+          onSelectIds={selectIds}
           selecting={selecting}
           infinitePageSize={infinitePageSize}
           hasNextPage={isRawView ? rawInfiniteQuery.hasNextPage : derivedInfiniteQuery.hasNextPage}
