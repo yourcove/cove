@@ -74,17 +74,24 @@ Built-in filter criteria are grouped here for lookup; the filter dialog supplies
 | File and media | **Path**, **Hash**, **Duplicated (pHash)**, **Duration**, **Tag Duration**, **Resolution**, **Orientation**, **Video Codec**, **Audio Codec**, **Frame Rate**, **Bitrate (kbps)**, **File Count** |
 | Record and engagement | **Duplicated Title**, **Duplicated Remote ID**, **Rating**, **Likes**, **Organized**, **VR**, **VR Projection**, **VR Stereo**, **VR Field of View (°)**, **VR Layout Set Manually**, **Play Count**, **Resume Time**, **Play Duration**, **Last Played** |
 | Dates | **Date**, **Production Date**, **Created At**, **Updated At** |
+| Activity dates | **Last Rated**, **Liked at** |
 | Result composition | **Include Compilations** |
 
 Built-in sorts are listed below. Configured sortable custom fields and installed extensions can add more.
 
-- record values: **Updated At**, **Created At**, **Title**, **Date**, **Production Date**, **Rating**, **Organized**, **Studio**, **Studio Code**
-- engagement: **Play Count**, **Likes**, **Last Like Date**, **Last Played**, **Play Duration**, **Resume Time**
+- record values: **Updated At**, **Created At**, **Title**, **Date**, **Production Date**, **Organized**, **Studio**, **Studio Code**
+- **My Activity** includes **Rating**, **Last Rated**, **Likes**, **Last Liked**, **Play Count**, **Last Played**, **Play Duration** and **Resume Time**
 - files: **Duration**, **File Size**, **File Modification Time**, **File Count**, **Path**, **Resolution**, **Frame Rate**, **Bitrate**, **pHash**
 - relationships: **Tag Count**, **Performer Count**, **Performer Age**
 - utility: **Random**, plus **Visual Match** when visual search is active
 
-Date sorts count undated videos as the oldest, so they come first from oldest and last from newest. The **Performer Age** sort and filter and the **Age (then)** condition on related performers use a video's production date when it has one and its release date otherwise.
+The sort menu and filter dialog show **Library** before **My Activity**. In the filter dialog, **Active** and **Pinned** come first when present. **Related items** comes last.
+
+To find videos you recently rated, sort by **Last Rated** with the newest first. Changing your overall score updates that date. Clearing the score removes the date. Unrated videos appear last in either direction. To limit results to a period, open **Filters**, choose **Rating** under **My Activity**, then select **Last Rated**. You can combine that date with a **Score** condition.
+
+**Last Liked** sorts by the most recent like. The **Liked at** filter matches any like in the selected period.
+
+Release and production date sorts count undated videos as the oldest, so they come first from oldest and last from newest. The **Performer Age** sort and filter and the **Age (then)** condition on related performers use a video's production date when it has one and its release date otherwise.
 
 For reusable filters, query behavior, and saved defaults, see [Search and filters](../../user/library/search-and-filters/).
 
