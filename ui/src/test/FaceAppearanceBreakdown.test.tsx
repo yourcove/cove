@@ -225,6 +225,20 @@ describe("FaceAppearanceBreakdown", () => {
     fireEvent.click(within(first).getByRole("button", { name: "Show fewer" }));
     expect(within(first).getAllByRole("listitem")).toHaveLength(12);
 
+    const cards = within(first).getAllByRole("button", { name: /^Select the appearance/ });
+    fireEvent.keyDown(document, { key: "g" });
+    fireEvent.keyDown(document, { key: "r" });
+    expect(cards[0]).toHaveFocus();
+    fireEvent.keyDown(cards[0], { key: "End" });
+    expect(cards[11]).toHaveFocus();
+    fireEvent.keyDown(cards[11], { key: " " });
+    fireEvent.keyDown(cards[11], { key: "s" });
+    fireEvent.keyDown(cards[11], { key: "b" });
+    const choose = screen.getByRole("button", { name: "This is..." });
+    expect(choose).toHaveFocus();
+    fireEvent.keyDown(choose, { key: "Escape" });
+    expect(choose).not.toBeInTheDocument();
+
     fireEvent.click(within(first).getByRole("button", { name: "Select all 30" }));
     fireEvent.click(screen.getByRole("button", { name: /Not this person/ }));
     fireEvent.click(screen.getByRole("button", { name: "Move" }));

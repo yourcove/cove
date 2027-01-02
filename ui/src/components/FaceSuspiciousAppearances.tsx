@@ -14,6 +14,7 @@ import {
   type MoveRequest,
   moveFaceAppearancesInGroups,
   SelectedAppearancesBar,
+  useAppearanceNavigation,
 } from "./faceAppearanceMoves";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ListLoadError } from "./ListLoadError";
@@ -250,6 +251,11 @@ export function FaceSuspiciousAppearances({
     />
   );
 
+  const clear = () => {
+    setNotice(null);
+    setSelection(NOTHING_SELECTED);
+  };
+  const navigation = useAppearanceNavigation(!!data, selected.length > 0 && !working ? clear : undefined);
   if (query.isLoading) {
     return (
       <p className="text-sm text-secondary" role="status">
@@ -270,7 +276,7 @@ export function FaceSuspiciousAppearances({
 
   const allOnPageSelected = items.length > 0 && items.every((item) => chosen[item.appearanceId]);
   return (
-    <div className="space-y-4">
+    <div {...navigation} className="space-y-4">
       <div className="flex items-start gap-3 rounded-xl border border-border bg-card/60 p-3">
         {data.referenceDetectionId && (data.hasReference || data.suspiciousCount > 0) ? (
           <LoadedImage
@@ -452,10 +458,7 @@ export function FaceSuspiciousAppearances({
           isMoving={moveMutation.isPending}
           moveBlocked={inseparable > 0 || keepMutation.isPending || similarMutation.isPending}
           clearBlocked={working}
-          onClear={() => {
-            setNotice(null);
-            setSelection(NOTHING_SELECTED);
-          }}
+          onClear={clear}
           status={
             actionError ? (
               <p className="mt-2 text-sm text-red-400" role="alert">

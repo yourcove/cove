@@ -1677,6 +1677,9 @@ describe("FaceDetailPage", () => {
         await queryClient.invalidateQueries({ queryKey: ["face", 7, "suspicious-appearances"] });
       });
       expect(await screen.findByText("1 appearance selected outside this page")).toBeInTheDocument();
+      fireEvent.keyDown(document, { key: "g" });
+      fireEvent.keyDown(document, { key: "r" });
+      expect(await card("Video 21")).toHaveFocus();
       fireEvent.click(await card("Video 20"));
       expect(screen.getByText("1 appearance in 1 place selected")).toBeInTheDocument();
     });
@@ -1704,8 +1707,16 @@ describe("FaceDetailPage", () => {
       mockFaces.keepSuspiciousAppearances.mockRejectedValueOnce(new Error("Connection lost"));
       mockFaces.keepSuspiciousAppearances.mockResolvedValue({ keptCount: 75 });
       openSuspicious();
-      const all = await screen.findByRole("button", { name: "Mark all as correct" });
-      fireEvent.click(screen.getByRole("button", { name: /^Select the appearance/ }));
+      const all = await screen.findByRole("button", {
+        name: "Mark all as correct",
+      });
+      fireEvent.keyDown(document, { key: "g" });
+      fireEvent.keyDown(document, { key: "r" });
+      const appearance = screen.getByRole("button", {
+        name: /^Select the appearance/,
+      });
+      expect(appearance).toHaveFocus();
+      fireEvent.keyDown(appearance, { key: " " });
       expect(all).toBeDisabled();
       fireEvent.click(screen.getByRole("button", { name: /^Select the appearance/ }));
       expect(all).toBeEnabled();
@@ -1714,15 +1725,19 @@ describe("FaceDetailPage", () => {
       expect(await screen.findByText("Mark 74 appearances as correct?")).toBeInTheDocument();
       expect(screen.getByText(/also on the other pages/)).toBeInTheDocument();
       expect(mockFaces.keepSuspiciousAppearances).not.toHaveBeenCalled();
-      const confirm = screen.getByRole("button", { name: "Mark as correct" });
+      const dialog = screen.getByRole("dialog");
       await act(async () => {
-        fireEvent.click(confirm);
+        fireEvent.keyDown(dialog, {
+          key: "Enter",
+          ctrlKey: true,
+        });
       });
       expect(await screen.findByText("Connection lost")).toBeInTheDocument();
       expect(mockFaces.keepSuspiciousAppearances).toHaveBeenLastCalledWith(7, { all: true, expectedCount: 74 });
       expect(await screen.findByText("Mark 75 appearances as correct?")).toBeInTheDocument();
       await act(async () => {
-        fireEvent.click(confirm);
+        expect(dialog.contains(document.activeElement)).toBe(true);
+        fireEvent.keyDown(document.activeElement!, { key: "Enter", metaKey: true });
       });
       expect(mockFaces.keepSuspiciousAppearances).toHaveBeenLastCalledWith(7, { all: true, expectedCount: 75 });
       expect(await screen.findByText(/Marked 75 appearances as correct/)).toBeInTheDocument();

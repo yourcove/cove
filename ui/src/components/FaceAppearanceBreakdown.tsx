@@ -30,6 +30,7 @@ import {
   type MoveRequest,
   moveFaceAppearances,
   SelectedAppearancesBar,
+  useAppearanceNavigation,
 } from "./faceAppearanceMoves";
 
 interface Props {
@@ -178,12 +179,16 @@ export function FaceAppearanceBreakdown({
       ...Object.fromEntries(hosts.map((item) => [hostKeyOf(item.host), item])),
     }));
 
+  const navigation = useAppearanceNavigation(
+    canMove,
+    selectedCount > 0 && !moveMutation.isPending ? () => setSelection({}) : undefined,
+  );
   const selectionSummary = `${selectedCount} appearance${selectedCount === 1 ? "" : "s"} in ${selected.length} ${
     selected.length === 1 ? "place" : "places"
   }`;
 
   return (
-    <div className="space-y-4">
+    <div {...navigation} className="space-y-4">
       <FaceCoverRow
         face={face}
         cover={cover}

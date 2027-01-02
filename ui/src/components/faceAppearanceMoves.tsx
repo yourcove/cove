@@ -1,4 +1,7 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useKeySequence } from "../hooks/useKeySequence";
+import { useResultEscape } from "../hooks/useResultEscape";
+import { focusResults, resultItem, resultListProps } from "../keyboard/resultNavigation";
+import { type FocusEvent, type ReactNode, useMemo, useEffect, useRef, useState } from "react";
 import { Check, Fingerprint, Star, UserCheck, UserX, X } from "lucide-react";
 import { faces } from "../api/client";
 import type { FaceAppearance } from "../api/types";
@@ -182,6 +185,7 @@ export function AppearanceCard({
     );
   return (
     <li
+      data-result-item
       className={`overflow-hidden rounded-xl border ${
         isSelected ? "border-accent bg-accent/10" : "border-border bg-surface/60"
       }`}
@@ -189,6 +193,7 @@ export function AppearanceCard({
       {onToggle ? (
         <button
           type="button"
+          data-result-select
           onClick={onToggle}
           aria-pressed={isSelected}
           aria-label={`Select the appearance in ${described}`}
@@ -393,6 +398,7 @@ export function SelectedAppearancesBar({
       <div
         className="sticky bottom-3 z-10 rounded-xl border border-accent/60 bg-card p-3 shadow-lg"
         role="region"
+        data-selection-bar
         aria-label="Selected appearances"
       >
         <div className="flex flex-wrap items-center gap-2">
@@ -450,4 +456,43 @@ export function SelectedAppearancesBar({
       />
     </>
   );
+}
+
+export function useAppearanceNavigation(enabled: boolean, clear?: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  const previous = useRef<HTMLElement>(null);
+  useResultEscape(clear, enabled ? ref : undefined);
+  const selected = !!clear;
+  const bindings = useMemo(
+    () => [
+      {
+        id: "list.focus.results",
+        keys: "g r",
+        surface: "list" as const,
+        action: () => focusResults(ref.current, previous.current),
+      },
+      ...(selected
+        ? [
+            {
+              id: "list.focus.selection",
+              keys: "s b",
+              surface: "list" as const,
+              action: () => ref.current?.querySelector<HTMLElement>("[data-selection-bar] button:enabled")?.focus(),
+            },
+          ]
+        : []),
+    ],
+    [selected],
+  );
+  useKeySequence(bindings, enabled);
+  return {
+    ...resultListProps,
+    ref,
+    tabIndex: -1,
+    "data-appearance-results": true,
+    onFocus(event: FocusEvent) {
+      const item = resultItem(event.target);
+      if (item) previous.current = item;
+    },
+  };
 }

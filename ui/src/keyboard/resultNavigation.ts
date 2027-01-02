@@ -30,6 +30,7 @@ export function imagePreviewShortcut(onPreview?: () => void) {
 // Selection mode replaces overlay links with selection buttons. Keep the item, not the
 // transient link, as the return point when jumping between results and the toolbar.
 function primary(item: HTMLElement) {
+  if (item.closest("details:not([open])")) return;
   return item.querySelector<HTMLElement>(OPEN) ?? item.querySelector<HTMLElement>(SELECT);
 }
 
@@ -44,7 +45,7 @@ export function focusItem(item: HTMLElement | undefined) {
 export function focusResults(list: HTMLElement | null, previous: HTMLElement | null) {
   if (!list) return;
   if (previous && list.contains(previous) && primary(previous)) return focusItem(previous);
-  const first = list.querySelector<HTMLElement>(OPEN + ", " + SELECT)?.closest<HTMLElement>(ITEM);
+  const first = Array.from(list.querySelectorAll<HTMLElement>(ITEM)).find(primary);
   if (first) focusItem(first);
   else list.focus();
 }
