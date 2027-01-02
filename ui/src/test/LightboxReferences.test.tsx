@@ -79,6 +79,25 @@ beforeEach(() => {
 });
 
 describe("Lightbox image references", () => {
+  it("links the toolbar and filename to the current image as the viewer advances", async () => {
+    const { onClose } = renderLightbox([taggedImage, plainImage]);
+    await loadImage("/tagged.jpg");
+    const openImage = () => screen.getByRole("link", { name: "Open image" });
+    expect(openImage()).toHaveAttribute("href", "/image/7");
+    expect(screen.getByRole("link", { name: "tagged.jpg" })).toHaveAttribute("href", "/image/7");
+    fireEvent.click(screen.getByRole("button", { name: "Next image" }));
+    await loadImage("/plain.jpg");
+    expect(openImage()).toHaveAttribute("href", "/image/8");
+    expect(fireEvent.click(openImage(), { ctrlKey: true })).toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(mockNavigateToUrl).not.toHaveBeenCalled();
+    const filename = screen.getByRole("link", { name: "plain.jpg" });
+    expect(filename).toHaveAttribute("href", "/image/8");
+    fireEvent.click(filename);
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(mockNavigateToUrl).toHaveBeenCalledWith("/image/8", expect.anything());
+  });
+
   it("shows tag and gallery popovers for the current image in the bottom-right corner", async () => {
     renderLightbox([taggedImage]);
     await loadImage("/tagged.jpg");
