@@ -1,3 +1,4 @@
+import { dialogConfirmProps } from "../keyboard/dialog";
 import { useConfirmation } from "../components/useConfirmation";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -1027,7 +1028,11 @@ function FaceDetailPage({ id, onNavigate }: Props) {
             onRetry={() => {
               void retryAppearances();
             }}
-            loading={<div className="text-sm text-secondary">Loading appearances...</div>}
+            loading={
+              <div data-subview-loading role="status" className="text-sm text-secondary">
+                Loading appearances...
+              </div>
+            }
             empty={
               <div className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-sm text-secondary">
                 No appearances currently point to this face cluster.
@@ -1081,7 +1086,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
     </FaceAppearancesListScope>
   );
   const appearancesContent = (
-    <div className="space-y-4">
+    <div data-subview-results className="space-y-4">
       {canReviewSuspicious ? (
         <div
           className="inline-flex rounded-lg border border-border p-0.5"
@@ -1094,6 +1099,8 @@ function FaceDetailPage({ id, onNavigate }: Props) {
               type="button"
               aria-pressed={showsSuspicious === (view === "suspicious")}
               className="rounded-md px-3 py-1 text-sm text-secondary hover:text-foreground aria-pressed:bg-accent/15 aria-pressed:text-accent"
+              data-subview={view ? "Suspicious" : "All"}
+              data-mnemonic={view ? "s" : "a"}
               onClick={() => setAppearanceView(view)}
             >
               {view ? "Suspicious" : "All"}
@@ -1345,6 +1352,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
           <div className="flex justify-end">
             <button
               type="button"
+              {...dialogConfirmProps}
               onClick={() => updateMutation.mutate({ label: normalizedLabel })}
               disabled={!hasMetadataChanges || updateMutation.isPending}
               className="inline-flex items-center gap-2 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
@@ -1437,6 +1445,7 @@ function FaceDetailPage({ id, onNavigate }: Props) {
           <div className="flex justify-end">
             <button
               type="button"
+              {...dialogConfirmProps}
               onClick={() => createPerformerMutation.mutate()}
               disabled={!normalizedNewPerformerName || createPerformerMutation.isPending}
               className="inline-flex items-center gap-2 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"

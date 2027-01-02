@@ -1,3 +1,4 @@
+import { SubviewMenu } from "../SubviewMenu";
 import {
   Building2,
   ChevronLeft,
@@ -312,18 +313,16 @@ function MediaDetailLayoutRoot({
 
   const contentRef = useRef<HTMLDivElement>(null);
   const focusEdit = useRef(false);
-  useMediaDetailLayout({
-    keyboardShortcuts,
-    onEditShortcut: () => {
-      if (!tabs.some((tab) => tab.key === "edit" && !tab.disabled)) return;
-      if (activeTab === "edit" && !effectiveSidebarCollapsed) {
-        focusFirstEditField(contentRef.current);
-        return;
-      }
-      if (effectiveSidebarCollapsed) setSidebarCollapsed(false);
-      focusEdit.current = true;
-    },
-  });
+  const onEditShortcut = () => {
+    if (!tabs.some((tab) => tab.key === "edit" && !tab.disabled)) return;
+    if (activeTab === "edit" && !effectiveSidebarCollapsed) {
+      focusFirstEditField(contentRef.current);
+      return;
+    }
+    if (effectiveSidebarCollapsed) setSidebarCollapsed(false);
+    focusEdit.current = true;
+  };
+  useMediaDetailLayout({ keyboardShortcuts, onEditShortcut });
   useLayoutEffect(() => {
     if (!focusEdit.current || activeTab !== "edit" || effectiveSidebarCollapsed) return;
     focusEdit.current = false;
@@ -530,6 +529,19 @@ function MediaDetailLayoutRoot({
       data-testid="media-detail-layout-sidebar"
       data-sidebar-collapsed={effectiveSidebarCollapsed ? "true" : "false"}
     >
+      {onTabChange && (
+        <SubviewMenu
+          items={tabs.map((tab) => ({
+            label: tab.label,
+            active: activeTab === tab.key,
+            disabled: tab.disabled,
+            select: () => {
+              if (tab.key === "edit") onEditShortcut();
+              handleTabChange(tab.key);
+            },
+          }))}
+        />
+      )}
       <div className={["flex min-h-0 overflow-hidden", media ? "h-full" : "max-h-[calc(100vh-49px)]"].join(" ")}>
         {tabsNav}
         <div

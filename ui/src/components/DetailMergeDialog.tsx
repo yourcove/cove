@@ -1,3 +1,4 @@
+import { dialogConfirmProps, handleDialogConfirm } from "../keyboard/dialog";
 import { useOverlayFocus } from "../hooks/useOverlayFocus";
 import { QueryKey, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { GitMerge, Loader2, Search, X } from "lucide-react";
@@ -112,6 +113,7 @@ export function DetailMergeDialog({
         ref={panelRef}
         tabIndex={-1}
         role="dialog"
+        onKeyDown={handleDialogConfirm}
         aria-modal="true"
         aria-labelledby={titleId}
         className="relative flex w-full max-w-2xl max-h-[85vh] flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl"
@@ -243,6 +245,7 @@ export function DetailMergeDialog({
               Cancel
             </button>
             <button
+              {...dialogConfirmProps}
               onClick={() => (reviewable ? setReview(true) : mergeMut.mutate())}
               disabled={selectedIds.length === 0 || mergeMut.isPending}
               className="inline-flex items-center gap-2 rounded bg-yellow-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-yellow-500 disabled:cursor-not-allowed disabled:opacity-60"

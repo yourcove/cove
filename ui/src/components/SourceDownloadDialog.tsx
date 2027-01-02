@@ -1,3 +1,5 @@
+import { DialogPanel } from "./DialogPanel";
+import { dialogConfirmProps } from "../keyboard/dialog";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, Download, FileText, Headphones, Image as ImageIcon, Layers3, Loader2, X } from "lucide-react";
@@ -247,7 +249,11 @@ export function SourceDownloadDialog({
 
   return (
     <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/70 p-4">
-      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl">
+      <DialogPanel
+        label="Download from source"
+        onClose={onClose}
+        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl"
+      >
         <div className="flex items-start justify-between border-b border-border px-5 py-4">
           <div>
             <h2 className="flex items-center gap-2 text-lg font-bold text-foreground">
@@ -407,6 +413,7 @@ export function SourceDownloadDialog({
             </button>
             <button
               type="button"
+              {...dialogConfirmProps}
               onClick={() => queueMutation.mutate()}
               disabled={!hasSelection || queueMutation.isPending}
               className="inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-60"
@@ -420,7 +427,7 @@ export function SourceDownloadDialog({
             </button>
           </div>
         </div>
-      </div>
+      </DialogPanel>
     </div>
   );
 }

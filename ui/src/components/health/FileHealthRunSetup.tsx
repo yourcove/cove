@@ -1,3 +1,4 @@
+import { dialogConfirmProps } from "../../keyboard/dialog";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FolderOpen, Loader2, X } from "lucide-react";
@@ -113,6 +114,7 @@ export function FileHealthRunSetup({
             type="button"
             data-autofocus
             disabled={isPending || enabled.length === 0 || (fullProbe && probeKinds.length === 0)}
+            {...dialogConfirmProps}
             onClick={() =>
               onStart({
                 checkIds: enabled.map((check) => check.id),

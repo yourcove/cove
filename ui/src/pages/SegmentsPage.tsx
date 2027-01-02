@@ -791,6 +791,9 @@ export function SegmentsPage({ onNavigate }: Props) {
         onFilterChange={setFilter}
         totalCount={totalCount}
         isLoading={isLoading}
+        showsPreviousResults={
+          infinitePageSize && (isRawView ? rawInfiniteQuery : derivedInfiniteQuery).isPlaceholderData
+        }
         error={firstQueryError}
         onRetry={retryFailedQueries}
         sortOptions={sortOptions}
@@ -864,6 +867,9 @@ export function SegmentsPage({ onNavigate }: Props) {
             <div className={`${toolbarSegmentClass} text-xs`}>
               <button
                 type="button"
+                data-subview="Segments"
+                data-mnemonic="s"
+                aria-pressed={!isRawView}
                 onClick={() => switchContentView("spans")}
                 className={`${toolbarInsetClass} inline-flex items-center gap-1 rounded-md px-2 transition-colors ${!isRawView ? "bg-accent text-white" : "text-muted hover:text-foreground"}`}
               >
@@ -872,6 +878,9 @@ export function SegmentsPage({ onNavigate }: Props) {
               </button>
               <button
                 type="button"
+                data-subview="Raw segments"
+                data-mnemonic="r"
+                aria-pressed={isRawView}
                 onClick={() => switchContentView("raw")}
                 className={`${toolbarInsetClass} inline-flex items-center gap-1 rounded-md px-2 transition-colors ${isRawView ? "bg-accent text-white" : "text-muted hover:text-foreground"}`}
               >

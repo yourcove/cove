@@ -487,6 +487,9 @@ export function DetailListToolbar({
                 <button
                   key={button.mode}
                   type="button"
+                  data-subview={button.title}
+                  data-layout-key={button.mode === "vertical" ? "k" : button.mode === "graph" ? "h" : undefined}
+                  aria-pressed={displayMode === button.mode}
                   onClick={() => handleDisplayModeChange(button.mode)}
                   className={`${toolbarIconButtonClass} ${displayMode === button.mode ? "bg-background/60 text-accent shadow-sm" : ""}`}
                   title={button.title}

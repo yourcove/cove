@@ -1,3 +1,4 @@
+import { dialogConfirmProps } from "../keyboard/dialog";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, FolderPlus, Layers } from "lucide-react";
@@ -182,6 +183,7 @@ export function AddToGroupDialog({ open, onClose, items, onAdded }: Props) {
           </button>
           <button
             type="button"
+            {...dialogConfirmProps}
             onClick={() => addMutation.mutate()}
             disabled={!canSubmit}
             className="rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"

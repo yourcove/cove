@@ -1,3 +1,4 @@
+import { dialogConfirmProps } from "../keyboard/dialog";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Cpu, Loader2, TriangleAlert, Zap } from "lucide-react";
@@ -407,6 +408,7 @@ export function ConvertVideosDialog({
               Cancel
             </button>
             <button
+              {...dialogConfirmProps}
               onClick={() => startMut.mutate()}
               disabled={startMut.isPending || cannotEncode || count === 0}
               className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium text-white disabled:opacity-50 ${

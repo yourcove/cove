@@ -1,3 +1,4 @@
+import { SubviewMenu } from "../components/SubviewMenu";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -45,6 +46,7 @@ vi.mock("../components/ListPage", () => ({
       data-profile-id={String(props.savedFilterUIOptions?.profileId ?? "")}
       data-total-lower-bound={String(Boolean(props.totalCountIsLowerBound))}
     >
+      <SubviewMenu includeToolbar items={[]} />
       {props.metadataByline}
       <button type="button" onClick={() => props.onApplySavedFilterUIOptions?.({ profileId: 33 })}>
         Apply test profile
@@ -205,7 +207,7 @@ describe("SegmentsPage saved-filter modes", () => {
     expect(listPage).toHaveAttribute("data-display-mode", "list");
     expect(listPage).toHaveAttribute("data-profile-id", "11");
 
-    await user.click(screen.getByRole("button", { name: "Raw segments" }));
+    await user.keyboard("vvr");
 
     await waitFor(() => expect(listPage).toHaveAttribute("data-filter-mode", "rawsegments"));
     expect(listPage).toHaveAttribute("data-filter", expect.stringContaining('"q":"raw"'));
@@ -216,7 +218,7 @@ describe("SegmentsPage saved-filter modes", () => {
     expect(window.location.search).toContain("q=raw");
     expect(decodeURIComponent(window.location.search)).toContain('"rawOnly":true');
 
-    await user.click(screen.getByRole("button", { name: "Segments" }));
+    await user.keyboard("vvs");
 
     await waitFor(() => expect(listPage).toHaveAttribute("data-filter-mode", "segments"));
     expect(listPage).toHaveAttribute("data-filter", expect.stringContaining('"q":"spans"'));

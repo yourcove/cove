@@ -29,6 +29,7 @@ export function KeyboardShortcutsDialog({ open, onClose }: { open: boolean; onCl
 
   if (!open) return null;
 
+  const appearances = document.querySelector("[data-appearance-results]") != null;
   const imageHint = (
     <p className="mt-1">On images with a lightbox, Enter opens details and Shift+Enter opens the lightbox.</p>
   );
@@ -78,7 +79,22 @@ export function KeyboardShortcutsDialog({ open, onClose }: { open: boolean; onCl
           </button>
         </div>
 
-        {activeActionIds.has("list.focus.results") && !activeActionIds.has("list.search") && (
+        <p className="mx-6 mt-4 text-sm text-secondary">
+          In confirmation and edit dialogs, press Ctrl+Enter or Cmd+Enter for the primary action and Escape to cancel.
+          Choose explicitly when there are competing actions.
+        </p>
+        {activeActionIds.has("page.subviews") && !!effectiveBindings["page.subviews"]?.length && (
+          <p className="mx-6 mt-4 text-sm text-secondary">
+            In Switch view, press a displayed key or use ↑ and ↓ then Enter. Escape closes the menu without changing
+            views.
+          </p>
+        )}
+        {appearances && activeActionIds.has("list.focus.results") && (
+          <p className="mx-6 mt-4 text-sm text-secondary">
+            Use arrows, Home or End to move between appearances. Space toggles selection. Escape clears it.
+          </p>
+        )}
+        {!appearances && activeActionIds.has("list.focus.results") && !activeActionIds.has("list.search") && (
           <section className="mx-6 mt-4 rounded-lg border border-border p-3 text-sm text-secondary">
             <h3 className="mb-1 font-semibold text-accent">Browsing dashboards</h3>
             Use Left and Right to choose a dashboard or carousel page, then Enter to open it. On a card, use the arrows
@@ -90,11 +106,11 @@ export function KeyboardShortcutsDialog({ open, onClose }: { open: boolean; onCl
         )}
         {activeActionIds.has("list.focus.results") && activeActionIds.has("list.search") && (
           <section className="mx-6 mt-4 rounded-lg border border-border p-3 text-sm text-secondary">
-            <h3 className="mb-1 font-semibold text-accent">Browsing results</h3>From list search, press Down to reach
-            results. On a card or row, use the arrow keys to move and Home or End to jump to the first or last rendered
-            item. Enter activates the focused control. Space toggles selection and Shift+Space selects a range. Tab
-            reaches other controls. Escape clears a grid selection. With nothing selected, Escape leaves result
-            navigation and the arrow keys change pages again.
+            <h3 className="mb-1 font-semibold text-accent">Browsing results</h3>
+            From list search, press Down to reach results. On a card or row, use the arrow keys to move and Home or End
+            to jump to the first or last rendered item. Enter activates the focused control. Space toggles selection and
+            Shift+Space selects a range. Tab reaches other controls. Escape clears a grid selection. With nothing
+            selected, Escape leaves result navigation and the arrow keys change pages again.
             {imageHint}
           </section>
         )}

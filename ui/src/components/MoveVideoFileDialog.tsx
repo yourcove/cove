@@ -1,3 +1,4 @@
+import { dialogConfirmProps, handleDialogConfirm } from "../keyboard/dialog";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Film, Loader2 } from "lucide-react";
@@ -65,6 +66,7 @@ export function MoveVideoFileDialog({
   return (
     <dialog
       ref={dialogRef}
+      onKeyDown={handleDialogConfirm}
       aria-modal="true"
       aria-labelledby="move-file-title"
       onCancel={(event) => {
@@ -194,6 +196,7 @@ export function MoveVideoFileDialog({
               <button
                 className={`${buttonClass} inline-flex items-center gap-2 bg-accent text-white`}
                 disabled={!selected || move.isPending}
+                {...dialogConfirmProps}
                 onClick={() => move.mutate()}
               >
                 {move.isPending && <Loader2 className="h-4 w-4 animate-spin" />}

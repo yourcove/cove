@@ -1,3 +1,5 @@
+import { SubviewMenu } from "../components/SubviewMenu";
+import { dialogConfirmProps, handleDialogConfirm } from "../keyboard/dialog";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -646,6 +648,15 @@ export function DuplicateFinderPage({ onNavigate }: Props) {
     await resolveMutation.mutateAsync({ groupIds: [group.id], choices });
     advanceFocusFrom(group.id);
   };
+  const reviewPanel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!mergeReviewOpen) return;
+    const previous = document.activeElement;
+    reviewPanel.current?.focus();
+    return () => {
+      if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+    };
+  }, [mergeReviewOpen]);
   useEffect(() => {
     if (reviewGroupId == null) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -857,6 +868,14 @@ export function DuplicateFinderPage({ onNavigate }: Props) {
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap gap-1 rounded-lg bg-card p-1" role="tablist" aria-label="Group status">
+                    <SubviewMenu
+                      items={GROUP_FILTERS.map((filter) => ({
+                        label: filter.label,
+                        active: url.status === filter.value,
+                        disabled: filter.value === "queued" && !search.counts.queued && url.status !== "queued",
+                        select: () => updateUrl({ status: filter.value, page: 1 }),
+                      }))}
+                    />
                     {GROUP_FILTERS.map((filter) => {
                       const count =
                         filter.value === "unresolved"
@@ -1100,6 +1119,9 @@ export function DuplicateFinderPage({ onNavigate }: Props) {
       {reviewGroup && reviewKept && reviewRemoved.length > 0 ? (
         <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/70 sm:p-3">
           <div
+            ref={reviewPanel}
+            tabIndex={-1}
+            onKeyDown={handleDialogConfirm}
             role="dialog"
             aria-modal="true"
             aria-labelledby="duplicate-merge-title"
@@ -1779,6 +1801,7 @@ function AutoSelectDialog({
           </button>
           <button
             type="button"
+            {...dialogConfirmProps}
             data-autofocus
             disabled={isPending}
             onClick={() => onApply(rules, overwriteManual)}

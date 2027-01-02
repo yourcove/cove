@@ -1,3 +1,4 @@
+import { handleDialogConfirm } from "../../keyboard/dialog";
 import { useEffect, useId, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
@@ -35,7 +36,8 @@ export function DuplicateDialog({
     if (!open) return;
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const timer = window.setTimeout(() => {
-      const target = dialogRef.current?.querySelector<HTMLElement>("[data-autofocus]") ?? dialogRef.current;
+      const target =
+        dialogRef.current?.querySelector<HTMLElement>("[data-autofocus]:not(:disabled)") ?? dialogRef.current;
       target?.focus();
     }, 0);
     return () => {
@@ -48,6 +50,8 @@ export function DuplicateDialog({
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     event.stopPropagation();
+    handleDialogConfirm(event);
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     if (event.key === "Escape") {
       event.preventDefault();
       if (dismissible) onClose();

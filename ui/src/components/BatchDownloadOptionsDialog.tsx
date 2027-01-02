@@ -1,3 +1,4 @@
+import { dialogConfirmProps, handleDialogConfirm } from "../keyboard/dialog";
 import { useOverlayFocus } from "../hooks/useOverlayFocus";
 import { useRef, useState } from "react";
 import { Download, Loader2, X } from "lucide-react";
@@ -58,6 +59,7 @@ export function BatchDownloadOptionsDialog({
       <div
         ref={panel}
         role="dialog"
+        onKeyDown={handleDialogConfirm}
         aria-modal="true"
         aria-label={dialogTitle}
         tabIndex={-1}
@@ -242,6 +244,7 @@ export function BatchDownloadOptionsDialog({
             Cancel
           </button>
           <button
+            {...dialogConfirmProps}
             onClick={() => {
               const normalized = normalizeBatchDownloadOptions(options);
               const currentPreferences = loadScrapeApplyPreferences();

@@ -1,3 +1,4 @@
+import { dialogConfirmProps, handleDialogConfirm } from "../keyboard/dialog";
 import {
   useCallback,
   useEffect,
@@ -404,7 +405,8 @@ function WrappingTextInput({
       value={value}
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={(event) => {
-        if (event.key === "Enter" && !event.nativeEvent.isComposing) event.preventDefault();
+        if (event.key === "Enter" && !event.ctrlKey && !event.metaKey && !event.nativeEvent.isComposing)
+          event.preventDefault();
       }}
       className="block w-full resize-none overflow-hidden rounded border border-border bg-surface px-3 py-2 text-sm text-foreground focus:border-accent focus:outline-none"
     />
@@ -601,6 +603,8 @@ function JsonFieldDialog({
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     event.stopPropagation();
+    handleDialogConfirm(event);
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     if (event.key === "Escape") {
       event.preventDefault();
       onClose();
@@ -726,6 +730,7 @@ function JsonFieldDialog({
                 </button>
                 <button
                   type="button"
+                  {...dialogConfirmProps}
                   onClick={onApply}
                   disabled={Boolean(error)}
                   className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-white transition hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"

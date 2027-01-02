@@ -1,3 +1,4 @@
+import { DialogPanel } from "./DialogPanel";
 import { useState, type ReactNode } from "react";
 import { ImageIcon, X } from "lucide-react";
 import { ImageInput } from "./ImageInput";
@@ -51,9 +52,10 @@ export function CoverImageDialog({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4" onClick={onClose}>
-      <div
+      <DialogPanel
+        label={title}
+        onClose={onClose}
         className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl border border-border bg-surface p-4 shadow-2xl"
-        onClick={(event) => event.stopPropagation()}
       >
         <div className="mb-4 flex items-center justify-between gap-3">
           <h2 className="text-base font-semibold text-foreground">{title}</h2>
@@ -111,7 +113,7 @@ export function CoverImageDialog({
             {typeof extraActions === "function" ? extraActions(imageOperationPending) : extraActions}
           </div>
         ) : null}
-      </div>
+      </DialogPanel>
     </div>
   );
 }

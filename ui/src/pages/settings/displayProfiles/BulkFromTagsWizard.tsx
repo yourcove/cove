@@ -1,3 +1,4 @@
+import { dialogConfirmProps } from "../../../keyboard/dialog";
 import { useId, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { EntityMultiSelector } from "../../../components/EntityMultiSelector";
@@ -124,6 +125,7 @@ export function BulkFromTagsWizard({ open, form, setForm, onClose, onSave }: Pro
           <p className="text-xs text-muted">Nothing is saved until you press Save changes on the profile.</p>
           <button
             type="button"
+            {...dialogConfirmProps}
             onClick={handleSave}
             className="rounded-lg bg-accent px-6 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover"
           >

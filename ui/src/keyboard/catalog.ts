@@ -36,6 +36,7 @@ export const COVE_KEYBOARD_ACTIONS: KeyboardActionDefinition[] = [
   { id: "global.tags", group: "Global Navigation", label: "Tags", defaultBindings: ["g t"] },
   { id: "global.settings", group: "Global Navigation", label: "Settings", defaultBindings: ["g z"] },
   { id: "global.stats", group: "Global Navigation", label: "Stats", defaultBindings: ["g d"] },
+  { id: "page.subviews", group: "Navigation", label: "Switch view", defaultBindings: ["v v"] },
   { id: "list.focus.results", group: "List Pages", label: "Focus results", defaultBindings: ["g r"] },
   { id: "list.focus.selection", group: "List Pages", label: "Focus selection actions", defaultBindings: ["s b"] },
   { id: "list.search", group: "List Pages", label: "Focus search", defaultBindings: ["/"] },

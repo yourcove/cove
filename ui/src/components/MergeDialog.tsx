@@ -1,3 +1,4 @@
+import { dialogConfirmProps, handleDialogConfirm } from "../keyboard/dialog";
 import { useOverlayFocus } from "../hooks/useOverlayFocus";
 import { useRef, useId, useState, type ReactNode } from "react";
 import { QueryKey, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -70,6 +71,7 @@ export function MergeDialog({ open, onClose, entityType, items, onMerge, queryKe
         ref={panelRef}
         tabIndex={-1}
         role="dialog"
+        onKeyDown={handleDialogConfirm}
         aria-modal="true"
         aria-labelledby={titleId}
         className="relative bg-surface rounded-lg shadow-xl w-full max-w-lg max-h-[85vh] flex flex-col mx-4"
@@ -140,6 +142,7 @@ export function MergeDialog({ open, onClose, entityType, items, onMerge, queryKe
             Cancel
           </button>
           <button
+            {...dialogConfirmProps}
             onClick={() => (reviewable ? setReview(true) : mutation.mutate())}
             disabled={mutation.isPending || !targetId}
             className="px-4 py-2 text-sm bg-accent hover:bg-accent-hover text-white rounded flex items-center gap-2 disabled:opacity-50"

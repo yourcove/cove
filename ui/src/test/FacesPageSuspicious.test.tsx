@@ -1,3 +1,5 @@
+import { SubviewMenu } from "../components/SubviewMenu";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -18,6 +20,7 @@ vi.mock("../components/ListPage", () => ({
     sortOptions: { value: string; label: string }[];
   }) => (
     <div>
+      <SubviewMenu includeToolbar items={[]} />
       {props.renderOperations()}
       <p>Offers: {[...props.criteriaDefinitions, ...props.sortOptions].map((option) => option.label).join(", ")}</p>
       {props.children}
@@ -84,7 +87,9 @@ it.each(["grid", "list"])(
     expect(link).toHaveAttribute("href", "/face/17");
     expect(api.assignments).toHaveBeenCalledWith(undefined, 1, 0);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Suspicious faces (15)" }));
+    const suspicious = await screen.findByRole("button", { name: "Suspicious faces (15)" });
+    if (display === "grid") await userEvent.setup().keyboard("vvs");
+    else fireEvent.click(suspicious);
     const filtered = expect.objectContaining({
       suspicious: true,
       linked: undefined,

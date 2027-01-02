@@ -1,3 +1,4 @@
+import { dialogConfirmProps } from "../keyboard/dialog";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, Fingerprint, Loader2, Scissors, UserX } from "lucide-react";
@@ -257,6 +258,7 @@ export function FaceSplitDialog({
             </button>
             <button
               type="button"
+              {...dialogConfirmProps}
               onClick={() => splitMut.mutate()}
               disabled={!canSplit}
               className="inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"

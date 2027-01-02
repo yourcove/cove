@@ -1,3 +1,4 @@
+import { dialogConfirmProps } from "../keyboard/dialog";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { metadata, type GenerateOptions } from "../api/client";
@@ -184,6 +185,7 @@ export function GenerateDialog({
               Cancel
             </button>
             <button
+              {...dialogConfirmProps}
               onClick={() => generateMut.mutate()}
               disabled={generateMut.isPending}
               className="px-4 py-2 rounded-lg text-sm font-medium bg-accent hover:bg-accent-hover text-white disabled:opacity-50 flex items-center gap-2"
