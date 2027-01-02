@@ -47,6 +47,7 @@ public static class FilterGroupDefinition
     {
         nameof(VideoFilter.Rating),
         nameof(VideoFilter.RatingCriterion),
+        nameof(VideoFilter.LastRatedAtCriterion),
         nameof(PerformerFilter.Favorite),
         nameof(VideoFilter.FavoriteCriterion),
         nameof(VideoFilter.PerformerFavoriteCriterion),

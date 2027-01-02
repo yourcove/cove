@@ -1,3 +1,4 @@
+import type { ListSortOption } from "../components/listSortOptions";
 import type { FindFilter } from "../api/types";
 import { defaultSortDirection } from "./sortClauses";
 
@@ -129,9 +130,9 @@ export function resolveSearchQueryFilter({
  * given.
  */
 export function withRelevanceSortOption(
-  sortOptions: { value: string; label: string }[],
+  sortOptions: ListSortOption[],
   { listEntityType, filter }: { listEntityType: string; filter: FindFilter },
-) {
+): ListSortOption[] {
   if (!supportsRelevanceSort(listEntityType)) return [...sortOptions];
   if (!filter.q?.trim() && filter.sort !== RELEVANCE_SORT_VALUE) return [...sortOptions];
   if (sortOptions.some((option) => option.value === RELEVANCE_SORT_VALUE)) return [...sortOptions];

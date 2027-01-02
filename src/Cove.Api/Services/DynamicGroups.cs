@@ -1208,6 +1208,7 @@ public sealed class FilterDynamicGroupSource(CoveContext db, IVideoRepository vi
 
         query = FilterHelpers.ApplyString(query, filter.TitleCriterion, audio => audio.Title);
         query = EngagementQueryHelpers.ApplyRatingCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), RatingHostType.Audio, filter.RatingCriterion);
+        query = EngagementQueryHelpers.ApplyLastRatedCriterion(db, query, RatingHostType.Audio, filter.LastRatedAtCriterion);
         query = EngagementQueryHelpers.ApplyFavoriteCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Audio, filter.FavoriteCriterion);
         query = EngagementQueryHelpers.ApplySaveForLaterCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Audio, filter.SaveForLaterCriterion);
         query = EngagementQueryHelpers.ApplyAffinityIntCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Audio, nameof(UserEntityAffinity.ViewCount), filter.PlayCountCriterion);
@@ -1256,6 +1257,7 @@ public sealed class FilterDynamicGroupSource(CoveContext db, IVideoRepository vi
 
         query = FilterHelpers.ApplyString(query, filter.TitleCriterion, text => text.Title);
         query = EngagementQueryHelpers.ApplyRatingCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), RatingHostType.Text, filter.RatingCriterion);
+        query = EngagementQueryHelpers.ApplyLastRatedCriterion(db, query, RatingHostType.Text, filter.LastRatedAtCriterion);
         query = EngagementQueryHelpers.ApplyFavoriteCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Text, filter.FavoriteCriterion);
         query = EngagementQueryHelpers.ApplySaveForLaterCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Text, filter.SaveForLaterCriterion);
         query = EngagementQueryHelpers.ApplyAffinityIntCriterion(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Text, nameof(UserEntityAffinity.ViewCount), filter.PlayCountCriterion);
@@ -1415,6 +1417,7 @@ public sealed class FilterDynamicGroupSource(CoveContext db, IVideoRepository vi
             "date" => desc ? query.OrderByDescending(audio => audio.Date ?? DateOnly.MinValue).ThenByDescending(audio => audio.Id) : query.OrderBy(audio => audio.Date ?? DateOnly.MinValue).ThenBy(audio => audio.Id),
             "duration" => desc ? query.OrderByDescending(audio => audio.MaxDuration).ThenByDescending(audio => audio.Id) : query.OrderBy(audio => audio.MaxDuration).ThenBy(audio => audio.Id),
             "rating" => EngagementQueryHelpers.ApplyRatingSort(db, query, EngagementQueryHelpers.CurrentUserId(db), RatingHostType.Audio, desc),
+            "last_rated_at" => EngagementQueryHelpers.ApplyLastRatedSort(db, query, RatingHostType.Audio, desc),
             "play_count" => EngagementQueryHelpers.ApplyAffinityIntSort(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Audio, nameof(UserEntityAffinity.ViewCount), desc),
             "like_counter" => EngagementQueryHelpers.ApplyAffinityIntSort(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Audio, nameof(UserEntityAffinity.LikeCount), desc),
             "last_played_at" => EngagementQueryHelpers.ApplyAffinityTimestampSort(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Audio, nameof(UserEntityAffinity.LastConsumedAt), desc),
@@ -1443,6 +1446,7 @@ public sealed class FilterDynamicGroupSource(CoveContext db, IVideoRepository vi
             "word_count" or "words" => desc ? query.OrderByDescending(text => text.MaxWordCount).ThenByDescending(text => text.Id) : query.OrderBy(text => text.MaxWordCount).ThenBy(text => text.Id),
             "pages" or "page_count" => desc ? query.OrderByDescending(text => text.MaxPageCount).ThenByDescending(text => text.Id) : query.OrderBy(text => text.MaxPageCount).ThenBy(text => text.Id),
             "rating" => EngagementQueryHelpers.ApplyRatingSort(db, query, EngagementQueryHelpers.CurrentUserId(db), RatingHostType.Text, desc),
+            "last_rated_at" => EngagementQueryHelpers.ApplyLastRatedSort(db, query, RatingHostType.Text, desc),
             "read_count" or "play_count" => EngagementQueryHelpers.ApplyAffinityIntSort(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Text, nameof(UserEntityAffinity.ViewCount), desc),
             "like_counter" => EngagementQueryHelpers.ApplyAffinityIntSort(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Text, nameof(UserEntityAffinity.LikeCount), desc),
             "last_read_at" or "last_played_at" => EngagementQueryHelpers.ApplyAffinityTimestampSort(db, query, EngagementQueryHelpers.CurrentUserId(db), AffinityHostType.Text, nameof(UserEntityAffinity.LastConsumedAt), desc),

@@ -8,6 +8,10 @@ public static class EngagementQueryHelpers
 {
     public static int? CurrentUserId(CoveContext db) => db.CurrentPrincipalForReadOptimization?.UserId;
 
+    public static bool RequiresRating(SortClause clause) =>
+        clause.Key.Equals("rating", StringComparison.OrdinalIgnoreCase) ||
+        clause.Key.Equals("last_rated_at", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The ids among <paramref name="hostIds"/> that the current user has favorited.</summary>
     public static async Task<HashSet<int>> GetFavoriteHostIdsAsync(CoveContext db, AffinityHostType hostType, IEnumerable<int> hostIds, CancellationToken cancellationToken = default)
     {
@@ -234,6 +238,24 @@ public static class EngagementQueryHelpers
         return criterion.Modifier is CriterionModifier.NotEquals or CriterionModifier.NotBetween or CriterionModifier.IsNull
             ? query.Where(entity => !ids.Contains(entity.Id))
             : query.Where(entity => ids.Contains(entity.Id));
+    }
+
+    public static IQueryable<T> ApplyLastRatedCriterion<T>(CoveContext db, IQueryable<T> query, RatingHostType hostType, TimestampCriterion? criterion)
+        where T : BaseEntity
+    {
+        if (criterion == null) return query;
+        var userId = CurrentUserId(db);
+        return FilterHelpers.ApplyNullableTimestamp(query, criterion, entity =>
+            db.Ratings.Where(r => r.UserId == userId && r.HostType == hostType && r.HostId == entity.Id && r.Aspect == "overall")
+                .Select(r => (DateTime?)r.UpdatedAt).FirstOrDefault());
+    }
+
+    public static IQueryable<T> ApplyLastRatedSort<T>(CoveContext db, IQueryable<T> query, RatingHostType hostType, bool descending)
+        where T : BaseEntity
+    {
+        var sort = CompoundSortQuery<T>.Create(db, query, CurrentUserId(db), null, hostType, includeAffinity: false, includeRating: true);
+        sort.AppendLastRated(descending);
+        return sort.Finish(entity => entity.Id, descending);
     }
 
     public static IQueryable<T> ApplyAffinityTimestampCriterion<T>(CoveContext db, IQueryable<T> query, int? userId, AffinityHostType hostType, string propertyName, TimestampCriterion? criterion)

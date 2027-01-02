@@ -427,6 +427,7 @@ public class PerformerRepository : IPerformerRepository
             // Advanced criteria
             query = FilterHelpers.ApplyString(query, filter.NameCriterion, p => p.Name);
             query = EngagementQueryHelpers.ApplyRatingCriterion(_db, query, currentUserId, RatingHostType.Performer, filter.RatingCriterion);
+            query = EngagementQueryHelpers.ApplyLastRatedCriterion(_db, query, RatingHostType.Performer, filter.LastRatedAtCriterion);
             query = FilterHelpers.ApplyInt(query, filter.HeightCriterion, p => p.HeightCm ?? 0);
             query = FilterHelpers.ApplyInt(query, filter.WeightCriterion, p => p.Weight ?? 0);
 
@@ -784,6 +785,7 @@ public class PerformerRepository : IPerformerRepository
             {
             "name" => desc ? query.OrderByDescending(p => NaturalSort.Key(p.Name)).ThenByDescending(p => p.Id) : query.OrderBy(p => NaturalSort.Key(p.Name)).ThenBy(p => p.Id),
             "rating" => EngagementQueryHelpers.ApplyRatingSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Performer, desc),
+            "last_rated_at" => EngagementQueryHelpers.ApplyLastRatedSort(_db, query, RatingHostType.Performer, desc),
             "created_at" => desc ? query.OrderByDescending(p => p.CreatedAt).ThenByDescending(p => p.Id) : query.OrderBy(p => p.CreatedAt).ThenBy(p => p.Id),
             "birthdate" => desc ? query.OrderByDescending(p => p.Birthdate).ThenByDescending(p => p.Id) : query.OrderBy(p => p.Birthdate).ThenBy(p => p.Id),
             "video_count" => desc ? query.OrderByDescending(p => p.VideoPerformers.Count).ThenByDescending(p => p.Id) : query.OrderBy(p => p.VideoPerformers.Count).ThenBy(p => p.Id),
@@ -856,6 +858,7 @@ public class PerformerRepository : IPerformerRepository
         {
             ["name"] = (compound, desc) => compound.Append(performer => performer.Name, desc),
             ["rating"] = (compound, desc) => compound.AppendRating(desc),
+            ["last_rated_at"] = (compound, desc) => compound.AppendLastRated(desc),
             ["created_at"] = (compound, desc) => compound.Append(performer => performer.CreatedAt, desc),
             ["updated_at"] = (compound, desc) => compound.Append(performer => performer.UpdatedAt, desc),
             ["birthdate"] = (compound, desc) => compound.Append(performer => performer.Birthdate, desc),
@@ -915,7 +918,7 @@ public class PerformerRepository : IPerformerRepository
         var compound = CompoundSortQuery<Performer>.Create(
             _db, query, userId, AffinityHostType.Performer, RatingHostType.Performer,
             includeAffinity: false,
-            includeRating: clauses.Any(clause => clause.Key.Equals("rating", StringComparison.OrdinalIgnoreCase)),
+            includeRating: clauses.Any(EngagementQueryHelpers.RequiresRating),
             // The read scope can lift the face query filter from the whole query, so check the permission here.
             hostCounts: _db.CanCountFaces && clauses.Any(clause => clause.Key.Equals("face_count", StringComparison.OrdinalIgnoreCase))
                 ? PerformerFaceCountQuery.Counts(_db)
@@ -1045,6 +1048,7 @@ public class TagRepository : ITagRepository
             if (filter.Rating.HasValue)
                 query = EngagementQueryHelpers.ApplyRatingMinimum(_db, query, currentUserId, RatingHostType.Tag, filter.Rating.Value);
             query = EngagementQueryHelpers.ApplyRatingCriterion(_db, query, currentUserId, RatingHostType.Tag, filter.RatingCriterion);
+            query = EngagementQueryHelpers.ApplyLastRatedCriterion(_db, query, RatingHostType.Tag, filter.LastRatedAtCriterion);
 
             // Advanced criteria
             if (filter.FavoriteCriterion != null)
@@ -1130,6 +1134,7 @@ public class TagRepository : ITagRepository
             {
             "name" => ApplyStableTagSort(query, t => NaturalSort.Key(t.Name), desc),
             "rating" => EngagementQueryHelpers.ApplyRatingSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Tag, desc),
+            "last_rated_at" => EngagementQueryHelpers.ApplyLastRatedSort(_db, query, RatingHostType.Tag, desc),
             "tag_group" => ApplyTagGroupSort(query, desc),
             "video_count" => ApplyStableTagSort(query, t => t.VideoCount, desc),
             "gallery_count" => ApplyStableTagSort(query, t => t.GalleryCount, desc),
@@ -1205,6 +1210,7 @@ public class TagRepository : ITagRepository
         {
             ["name"] = (compound, desc) => compound.Append(tag => tag.Name, desc),
             ["rating"] = (compound, desc) => compound.AppendRating(desc),
+            ["last_rated_at"] = (compound, desc) => compound.AppendLastRated(desc),
             ["video_count"] = (compound, desc) => compound.Append(tag => tag.VideoCount, desc),
             ["gallery_count"] = (compound, desc) => compound.Append(tag => tag.GalleryCount, desc),
             ["group_count"] = (compound, desc) => compound.Append(tag => tag.GroupCount, desc),
@@ -1223,7 +1229,7 @@ public class TagRepository : ITagRepository
         var compound = CompoundSortQuery<Tag>.Create(
             _db, query, userId, null, RatingHostType.Tag,
             includeAffinity: false,
-            includeRating: clauses.Any(clause => clause.Key.Equals("rating", StringComparison.OrdinalIgnoreCase)));
+            includeRating: clauses.Any(EngagementQueryHelpers.RequiresRating));
         registry.Apply(compound, clauses);
 
         return compound.Finish(tag => tag.Id, clauses[0].Direction == Core.Enums.SortDirection.Desc);
@@ -1628,6 +1634,7 @@ public class StudioRepository : IStudioRepository
 
             // Advanced criteria
             query = EngagementQueryHelpers.ApplyRatingCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Studio, filter.RatingCriterion);
+            query = EngagementQueryHelpers.ApplyLastRatedCriterion(_db, query, RatingHostType.Studio, filter.LastRatedAtCriterion);
             query = FilterHelpers.ApplyInt(query, filter.VideoCountCriterion, s => s.VideoCount);
             query = FilterHelpers.ApplyInt(query, filter.GalleryCountCriterion, s => s.GalleryCount);
             query = FilterHelpers.ApplyInt(query, filter.ImageCountCriterion, s => s.ImageCount);
@@ -1726,6 +1733,7 @@ public class StudioRepository : IStudioRepository
             "latest_video_date" => desc ? query.OrderByDescending(s => s.Videos.Max(video => video.Date)).ThenByDescending(s => s.Id) : query.OrderBy(s => s.Videos.Max(video => video.Date)).ThenBy(s => s.Id),
             "total_file_size" => desc ? query.OrderByDescending(s => s.Videos.Sum(video => (long?)video.MaxFileSize) ?? 0L).ThenByDescending(s => s.Id) : query.OrderBy(s => s.Videos.Sum(video => (long?)video.MaxFileSize) ?? 0L).ThenBy(s => s.Id),
             "rating" => ApplyStudioRatingSort(query, desc),
+            "last_rated_at" => EngagementQueryHelpers.ApplyLastRatedSort(_db, query, RatingHostType.Studio, desc),
             "parent_count" => desc ? query.OrderByDescending(s => s.ParentId.HasValue ? 1 : 0).ThenByDescending(s => s.Id) : query.OrderBy(s => s.ParentId.HasValue ? 1 : 0).ThenBy(s => s.Id),
             "child_count" => desc ? query.OrderByDescending(s => s.ChildStudioCount).ThenByDescending(s => s.Id) : query.OrderBy(s => s.ChildStudioCount).ThenBy(s => s.Id),
             "tag_count" => desc ? query.OrderByDescending(s => s.TagCount).ThenByDescending(s => s.Id) : query.OrderBy(s => s.TagCount).ThenBy(s => s.Id),
@@ -1772,6 +1780,7 @@ public class StudioRepository : IStudioRepository
         {
             ["name"] = (compound, desc) => compound.Append(studio => studio.Name, desc),
             ["rating"] = (compound, desc) => compound.AppendRating(desc),
+            ["last_rated_at"] = (compound, desc) => compound.AppendLastRated(desc),
             ["video_count"] = (compound, desc) => compound.Append(studio => studio.VideoCount, desc),
             ["gallery_count"] = (compound, desc) => compound.Append(studio => studio.GalleryCount, desc),
             ["image_count"] = (compound, desc) => compound.Append(studio => studio.ImageCount, desc),
@@ -1790,7 +1799,7 @@ public class StudioRepository : IStudioRepository
         var compound = CompoundSortQuery<Studio>.Create(
             _db, query, userId, null, RatingHostType.Studio,
             includeAffinity: false,
-            includeRating: clauses.Any(clause => clause.Key.Equals("rating", StringComparison.OrdinalIgnoreCase)));
+            includeRating: clauses.Any(EngagementQueryHelpers.RequiresRating));
         registry.Apply(compound, clauses);
 
         return compound.Finish(studio => studio.Id, clauses[0].Direction == Core.Enums.SortDirection.Desc);
@@ -1917,6 +1926,7 @@ public class GalleryRepository : IGalleryRepository
 
             // Advanced criteria
             query = EngagementQueryHelpers.ApplyRatingCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Gallery, filter.RatingCriterion);
+            query = EngagementQueryHelpers.ApplyLastRatedCriterion(_db, query, RatingHostType.Gallery, filter.LastRatedAtCriterion);
             query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Gallery, filter.FavoriteCriterion);
             query = EngagementQueryHelpers.ApplySaveForLaterCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Gallery, filter.SaveForLaterCriterion);
             query = FilterHelpers.ApplyInt(query, filter.ImageCountCriterion, g => g.ImageCount);
@@ -2093,6 +2103,7 @@ public class GalleryRepository : IGalleryRepository
             "image_count" => desc ? query.OrderByDescending(g => g.ImageCount).ThenByDescending(g => g.Id) : query.OrderBy(g => g.ImageCount).ThenBy(g => g.Id),
             "video_count" => desc ? query.OrderByDescending(g => g.VideoCount).ThenByDescending(g => g.Id) : query.OrderBy(g => g.VideoCount).ThenBy(g => g.Id),
             "rating" => ApplyGalleryRatingSort(query, desc),
+            "last_rated_at" => EngagementQueryHelpers.ApplyLastRatedSort(_db, query, RatingHostType.Gallery, desc),
             "like_counter" => desc
                 ? query.OrderByDescending(gallery =>
                     gallery.ImageGalleries.Select(link => _db.UserEntityAffinities.Where(affinity => affinity.UserId == currentUserId && affinity.HostType == AffinityHostType.Image && affinity.HostId == link.ImageId).Sum(affinity => (int?)affinity.LikeCount) ?? 0).Sum()
@@ -2175,6 +2186,7 @@ public class GalleryRepository : IGalleryRepository
         {
             ["updated_at"] = (compound, desc) => compound.Append(gallery => gallery.UpdatedAt, desc),
             ["rating"] = (compound, desc) => compound.AppendRating(desc),
+            ["last_rated_at"] = (compound, desc) => compound.AppendLastRated(desc),
             ["created_at"] = (compound, desc) => compound.Append(gallery => gallery.CreatedAt, desc),
             ["date"] = (compound, desc) => compound.Append(UndatedOldestOrdering.Key<Gallery>(gallery => gallery.Date), desc),
             ["studio"] = (compound, desc) =>
@@ -2225,7 +2237,7 @@ public class GalleryRepository : IGalleryRepository
         var compound = CompoundSortQuery<Gallery>.Create(
             _db, query, userId, null, RatingHostType.Gallery,
             includeAffinity: false,
-            includeRating: clauses.Any(clause => clause.Key.Equals("rating", StringComparison.OrdinalIgnoreCase)));
+            includeRating: clauses.Any(EngagementQueryHelpers.RequiresRating));
         registry.Apply(compound, clauses);
 
         return compound.Finish(gallery => gallery.Id, clauses[0].Direction == Core.Enums.SortDirection.Desc);
@@ -2961,6 +2973,7 @@ public class ImageRepository : IImageRepository
         // Advanced criteria
         if (filter.RatingCriterion != null)
             query = EngagementQueryHelpers.ApplyRatingCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Image, filter.RatingCriterion);
+        query = EngagementQueryHelpers.ApplyLastRatedCriterion(_db, query, RatingHostType.Image, filter.LastRatedAtCriterion);
         if (filter.LikeCounterCriterion != null)
             query = EngagementQueryHelpers.ApplyAffinityIntCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Image, nameof(UserEntityAffinity.LikeCount), filter.LikeCounterCriterion);
         query = EngagementQueryHelpers.ApplyLikedAtCriterion(_db, query, InteractionHostType.Image, filter.LikedAtCriterion);
@@ -3076,6 +3089,7 @@ public class ImageRepository : IImageRepository
         {
             ["updated_at"] = (compound, desc) => compound.Append(image => image.UpdatedAt, desc),
             ["rating"] = (compound, desc) => compound.AppendRating(desc),
+            ["last_rated_at"] = (compound, desc) => compound.AppendLastRated(desc),
             ["like_counter"] = (compound, desc) => compound.AppendAffinityInt(nameof(UserEntityAffinity.LikeCount), desc),
             ["created_at"] = (compound, desc) => compound.Append(image => image.CreatedAt, desc),
             ["date"] = (compound, desc) => compound.Append(UndatedOldestOrdering.Key<Image>(image => image.Date), desc),
@@ -3100,7 +3114,7 @@ public class ImageRepository : IImageRepository
         var compound = CompoundSortQuery<Image>.Create(
             _db, query, userId, AffinityHostType.Image, RatingHostType.Image,
             includeAffinity: clauses.Any(clause => clause.Key.Equals("like_counter", StringComparison.OrdinalIgnoreCase)),
-            includeRating: clauses.Any(clause => clause.Key.Equals("rating", StringComparison.OrdinalIgnoreCase)),
+            includeRating: clauses.Any(EngagementQueryHelpers.RequiresRating),
             // The read scope can lift the face query filter from the whole query, so check the permission here.
             hostCounts: _db.CanCountFaces && clauses.Any(clause => clause.Key.Equals("face_count", StringComparison.OrdinalIgnoreCase))
                 ? ImageFaceCountQuery.Counts(_db)
@@ -3120,6 +3134,7 @@ public class ImageRepository : IImageRepository
             "title" => ApplyDisplayTitleSort(query, desc),
             "date" => ApplyImageDateSort(query, desc),
             "rating" => EngagementQueryHelpers.ApplyRatingSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Image, desc),
+            "last_rated_at" => EngagementQueryHelpers.ApplyLastRatedSort(_db, query, RatingHostType.Image, desc),
             "like_counter" => EngagementQueryHelpers.ApplyAffinityIntSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Image, nameof(UserEntityAffinity.LikeCount), desc),
             "random" => query.OrderBy(i => i.Id),
             "file_mod_time" => ApplyFileModTimeSort(query, desc),
@@ -3400,6 +3415,7 @@ public class GroupRepository : IGroupRepository
 
             // Advanced criteria
             query = EngagementQueryHelpers.ApplyRatingCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Group, filter.RatingCriterion);
+            query = EngagementQueryHelpers.ApplyLastRatedCriterion(_db, query, RatingHostType.Group, filter.LastRatedAtCriterion);
             query = EngagementQueryHelpers.ApplyFavoriteCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Group, filter.FavoriteCriterion);
             query = EngagementQueryHelpers.ApplySaveForLaterCriterion(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Group, filter.SaveForLaterCriterion);
             query = FilterHelpers.ApplyInt(query, filter.DurationCriterion, g => g.Duration ?? 0);
@@ -3525,6 +3541,7 @@ public class GroupRepository : IGroupRepository
                 : query.OrderBy(g => g.SortOrder).ThenBy(g => NaturalSort.Key(g.Name)).ThenBy(g => g.Id),
             "date" => ApplyGroupDateSort(query, desc),
             "rating" => EngagementQueryHelpers.ApplyRatingSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Group, desc),
+            "last_rated_at" => EngagementQueryHelpers.ApplyLastRatedSort(_db, query, RatingHostType.Group, desc),
             "created_at" => desc ? query.OrderByDescending(g => g.CreatedAt).ThenByDescending(g => g.Id) : query.OrderBy(g => g.CreatedAt).ThenBy(g => g.Id),
             "updated_at" or "updatedAt" => desc ? query.OrderByDescending(g => g.UpdatedAt).ThenByDescending(g => g.Id) : query.OrderBy(g => g.UpdatedAt).ThenBy(g => g.Id),
             "item_count" => ApplyGroupIntSort(query, g => g.GroupItems.Count, desc),
@@ -3615,6 +3632,7 @@ public class GroupRepository : IGroupRepository
             ["name"] = (compound, desc) => compound.Append(g => g.Name, desc),
             ["date"] = (compound, desc) => compound.Append(UndatedOldestOrdering.Key<Group>(g => g.Date), desc),
             ["rating"] = (compound, desc) => compound.AppendRating(desc),
+            ["last_rated_at"] = (compound, desc) => compound.AppendLastRated(desc),
             ["created_at"] = (compound, desc) => compound.Append(g => g.CreatedAt, desc),
             ["updated_at"] = (compound, desc) => compound.Append(g => g.UpdatedAt, desc),
             ["item_count"] = (compound, desc) => compound.Append(g => g.GroupItems.Count, desc),
@@ -3643,7 +3661,7 @@ public class GroupRepository : IGroupRepository
         var compound = CompoundSortQuery<Group>.Create(
             _db, query, EngagementQueryHelpers.CurrentUserId(_db), null, RatingHostType.Group,
             includeAffinity: false,
-            includeRating: clauses.Any(clause => clause.Key.Equals("rating", StringComparison.OrdinalIgnoreCase)));
+            includeRating: clauses.Any(EngagementQueryHelpers.RequiresRating));
         registry.Apply(compound, clauses);
 
         return compound.Finish(g => g.Id, clauses[0].Direction == Core.Enums.SortDirection.Desc);

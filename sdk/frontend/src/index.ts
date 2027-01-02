@@ -39,6 +39,7 @@ export type {
   VideoEngineProps,
   VideoEngineComponent,
   FindFilter,
+  ListCategory,
   ListFilterOption,
   ListFilterContribution,
   ListSortContribution,

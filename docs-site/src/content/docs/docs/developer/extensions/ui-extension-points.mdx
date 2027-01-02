@@ -244,6 +244,15 @@ Toolbar rendering is currently available for video and image entity actions. Bul
 
 `UIListSortContribution` adds a sort choice for the matching entity type. Set either a backend-supported `SortKey` or a `CustomFieldKey` with its `CustomFieldType`. A visible sort option does not implement backend sorting by itself; the corresponding server-side list contract must understand the generated key.
 
+Filters and sorts default to **Library**. For personal options, set `Category` to `"activity"` on the contribution or group declarations with `UIManifestBuilder.AddMyActivity`. The category controls placement only. Your provider must still scope personal data to the current user.
+
+```csharp
+builder.AddMyActivity(activity => activity
+    .AddExtensionListFilter("videos", "prediction", "Prediction", "number", "prediction"));
+```
+
+Cove supplies the extension name in tooltips. Users can also search for that name in the filter dialog.
+
 ### Extension-owned list predicates
 
 Executable `FilterId` contributions currently support the tag list, the tag graph, and the video list. Cove namespaces the saved-filter key with the authoritative extension id and filter id. If the owning declaration or provider is unavailable, the saved criterion remains visible as unsupported instead of being discarded or silently ignored.

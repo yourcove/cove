@@ -418,6 +418,7 @@ public class VideoFilter
     public List<int>? PerformerIds { get; set; }
     // Advanced criteria
     public IntCriterion? RatingCriterion { get; set; }
+    public TimestampCriterion? LastRatedAtCriterion { get; set; }
     public IntCriterion? LikeCounterCriterion { get; set; }
     public TimestampCriterion? LikedAtCriterion { get; set; }
     public BoolCriterion? FavoriteCriterion { get; set; }
@@ -518,6 +519,7 @@ public class PerformerFilter
     // Advanced criteria
     public StringCriterion? NameCriterion { get; set; }
     public IntCriterion? RatingCriterion { get; set; }
+    public TimestampCriterion? LastRatedAtCriterion { get; set; }
     public IntCriterion? AgeCriterion { get; set; }
     public StringCriterion? GenderCriterion { get; set; }
     public StringCriterion? EthnicityCriterion { get; set; }
@@ -589,6 +591,7 @@ public class TagFilter
     /// <summary>Whether the current user has saved the item for later.</summary>
     public BoolCriterion? SaveForLaterCriterion { get; set; }
     public IntCriterion? RatingCriterion { get; set; }
+    public TimestampCriterion? LastRatedAtCriterion { get; set; }
     public IntCriterion? VideoCountCriterion { get; set; }
     public bool VideoCountIncludesChildren { get; set; }
     public IntCriterion? PerformerCountCriterion { get; set; }
@@ -646,6 +649,7 @@ public class StudioFilter
     public List<int>? TagIds { get; set; }
     // Advanced criteria
     public IntCriterion? RatingCriterion { get; set; }
+    public TimestampCriterion? LastRatedAtCriterion { get; set; }
     public BoolCriterion? FavoriteCriterion { get; set; }
     /// <summary>Whether the current user has saved the item for later.</summary>
     public BoolCriterion? SaveForLaterCriterion { get; set; }
@@ -689,6 +693,7 @@ public class GalleryFilter
     public List<int>? PerformerIds { get; set; }
     // Advanced criteria
     public IntCriterion? RatingCriterion { get; set; }
+    public TimestampCriterion? LastRatedAtCriterion { get; set; }
     public BoolCriterion? OrganizedCriterion { get; set; }
     public MultiIdCriterion? TagsCriterion { get; set; }
     public MultiIdCriterion? PerformersCriterion { get; set; }
@@ -741,6 +746,7 @@ public class ImageFilter
     public List<int>? PerformerIds { get; set; }
     // Advanced criteria
     public IntCriterion? RatingCriterion { get; set; }
+    public TimestampCriterion? LastRatedAtCriterion { get; set; }
     public BoolCriterion? OrganizedCriterion { get; set; }
     public MultiIdCriterion? TagsCriterion { get; set; }
     public MultiIdCriterion? PerformersCriterion { get; set; }
@@ -788,6 +794,7 @@ public class AudioFilter
     /// <summary>List search scoped to this filter, independent of the page search.</summary>
     public string? SearchText { get; set; }
     public IntCriterion? RatingCriterion { get; set; }
+    public TimestampCriterion? LastRatedAtCriterion { get; set; }
     public BoolCriterion? FavoriteCriterion { get; set; }
     /// <summary>Whether the current user has saved the item for later.</summary>
     public BoolCriterion? SaveForLaterCriterion { get; set; }
@@ -835,6 +842,7 @@ public class TextDocumentFilter
     public string? SearchText { get; set; }
 
     public IntCriterion? RatingCriterion { get; set; }
+    public TimestampCriterion? LastRatedAtCriterion { get; set; }
     public BoolCriterion? FavoriteCriterion { get; set; }
     /// <summary>Whether the current user has saved the item for later.</summary>
     public BoolCriterion? SaveForLaterCriterion { get; set; }
@@ -883,6 +891,7 @@ public class GroupFilter
     public List<int>? TagIds { get; set; }
     // Advanced criteria
     public IntCriterion? RatingCriterion { get; set; }
+    public TimestampCriterion? LastRatedAtCriterion { get; set; }
     public BoolCriterion? FavoriteCriterion { get; set; }
     /// <summary>Whether the current user has saved the item for later.</summary>
     public BoolCriterion? SaveForLaterCriterion { get; set; }

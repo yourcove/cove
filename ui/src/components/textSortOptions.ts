@@ -1,14 +1,16 @@
-export const TEXT_SORT_OPTIONS: { value: string; label: string }[] = [
+import { activitySorts, type ListSortOption } from "./listSortOptions";
+export const TEXT_SORT_OPTIONS: ListSortOption[] = [
   { value: "updatedAt", label: "Updated At" },
   { value: "createdAt", label: "Created At" },
   { value: "date", label: "Date" },
   { value: "words", label: "Words" },
   { value: "pages", label: "Pages" },
-  { value: "rating", label: "Rating" },
-  { value: "read_count", label: "Read Count" },
-  { value: "like_counter", label: "Likes" },
-  { value: "read_duration", label: "Read Duration" },
-  { value: "last_read_at", label: "Last Read" },
+  activitySorts.rating,
+  activitySorts.lastRated,
+  activitySorts.readCount,
+  activitySorts.likes,
+  activitySorts.readDuration,
+  activitySorts.lastRead,
   { value: "file_size", label: "File Size" },
   { value: "file_mod_time", label: "File Modified" },
   { value: "file_count", label: "File Count" },

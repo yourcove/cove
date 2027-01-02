@@ -168,6 +168,7 @@ public class AudioRepository : IAudioRepository
             "date" => descending ? query.OrderByDescending(audio => audio.Date).ThenByDescending(audio => audio.Id) : query.OrderBy(audio => audio.Date).ThenBy(audio => audio.Id),
             "duration" => descending ? query.OrderByDescending(audio => audio.MaxDuration).ThenByDescending(audio => audio.Id) : query.OrderBy(audio => audio.MaxDuration).ThenBy(audio => audio.Id),
             "rating" => EngagementQueryHelpers.ApplyRatingSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), RatingHostType.Audio, descending),
+            "last_rated_at" => EngagementQueryHelpers.ApplyLastRatedSort(_db, query, RatingHostType.Audio, descending),
             "play_count" => EngagementQueryHelpers.ApplyAffinityIntSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Audio, nameof(UserEntityAffinity.ViewCount), descending),
             "like_counter" => EngagementQueryHelpers.ApplyAffinityIntSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Audio, nameof(UserEntityAffinity.LikeCount), descending),
             "play_duration" => EngagementQueryHelpers.ApplyAffinityDoubleSort(_db, query, EngagementQueryHelpers.CurrentUserId(_db), AffinityHostType.Audio, nameof(UserEntityAffinity.TotalConsumedSec), descending),
@@ -197,6 +198,7 @@ public class AudioRepository : IAudioRepository
                 compound.Append(audio => audio.Title, desc);
             },
             ["rating"] = (compound, desc) => compound.AppendRating(desc),
+            ["last_rated_at"] = (compound, desc) => compound.AppendLastRated(desc),
             ["play_count"] = (compound, desc) => compound.AppendAffinityInt(nameof(UserEntityAffinity.ViewCount), desc),
             ["like_counter"] = (compound, desc) => compound.AppendAffinityInt(nameof(UserEntityAffinity.LikeCount), desc),
             ["play_duration"] = (compound, desc) => compound.AppendAffinityDouble(nameof(UserEntityAffinity.TotalConsumedSec), desc),
@@ -232,7 +234,7 @@ public class AudioRepository : IAudioRepository
         var compound = CompoundSortQuery<Audio>.Create(
             _db, query, userId, AffinityHostType.Audio, RatingHostType.Audio,
             includeAffinity: clauses.Any(clause => AffinityMultiSortKeys.Contains(clause.Key)),
-            includeRating: clauses.Any(clause => clause.Key.Equals("rating", StringComparison.OrdinalIgnoreCase)));
+            includeRating: clauses.Any(EngagementQueryHelpers.RequiresRating));
         registry.Apply(compound, clauses);
 
         return compound.Finish(audio => audio.Id, clauses[0].Direction == Core.Enums.SortDirection.Desc);

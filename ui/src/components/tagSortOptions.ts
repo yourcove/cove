@@ -1,8 +1,10 @@
+import { activitySorts, type ListSortOption } from "./listSortOptions";
 export { TAG_MULTI_SORT_KEYS } from "./entityMultiSortKeys";
 
-export const TAG_SORT_OPTIONS: { value: string; label: string }[] = [
+export const TAG_SORT_OPTIONS: ListSortOption[] = [
   { value: "name", label: "Name" },
-  { value: "rating", label: "Rating" },
+  activitySorts.rating,
+  activitySorts.lastRated,
   { value: "tag_group", label: "Tag Group" },
   { value: "video_count", label: "Video Count" },
   { value: "gallery_count", label: "Gallery Count" },

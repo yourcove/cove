@@ -1,4 +1,4 @@
-import type { AffinityHostType, CriterionModifier } from "../api/types";
+import type { ListCategory, AffinityHostType, CriterionModifier } from "../api/types";
 import type { ReactNode } from "react";
 import type { GroupFilterHost } from "../utils/groupFilterSupport";
 
@@ -41,7 +41,10 @@ export interface CriterionDefinition<TFilterKey extends string = string> {
   type: CriterionType;
   entityType?: RelatedEntityType;
   filterKey: TFilterKey;
-  category?: "related";
+  category?: ListCategory | "related";
+  extensionName?: string;
+  activityGroup?: string;
+  propertyLabel?: string;
   /** Lazily resolves the criteria available inside a related-entity workspace. */
   relatedCriteria?: () => CriterionDefinition[];
   /** Criteria evaluated against the relationship host rather than the related entity itself. */

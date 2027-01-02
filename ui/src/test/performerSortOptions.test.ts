@@ -6,8 +6,8 @@ describe("PERFORMER_SORT_OPTIONS", () => {
     const sortByValue = new Map(PERFORMER_SORT_OPTIONS.map((option) => [option.value, option.label]));
 
     expect(sortByValue.get("career_length")).toBe("Career Length");
-    expect(sortByValue.get("last_like_at")).toBe("Last Like At");
-    expect(sortByValue.get("last_played_at")).toBe("Last Played At");
+    expect(sortByValue.get("last_like_at")).toBe("Last Liked");
+    expect(sortByValue.get("last_played_at")).toBe("Last Played");
     expect(sortByValue.get("measurements")).toBe("Measurements");
     expect(sortByValue.get("like_counter")).toBe("Likes");
     expect(sortByValue.get("play_count")).toBe("Play Count");
@@ -22,6 +22,7 @@ describe("PERFORMER_SORT_OPTIONS", () => {
     expect(PERFORMER_MULTI_SORT_KEYS).toEqual(
       expect.arrayContaining([
         "rating",
+        "last_rated_at",
         "like_counter",
         "play_count",
         "last_like_at",

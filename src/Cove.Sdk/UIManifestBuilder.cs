@@ -437,6 +437,24 @@ public class UIManifestBuilder
         return this;
     }
 
+    /// <summary>
+    /// Group personal filters and sorts under My Activity. Other declarations default to Library.
+    /// This only affects presentation. The provider remains responsible for user scoping.
+    /// </summary>
+    public UIManifestBuilder AddMyActivity(Action<UIManifestBuilder> configure)
+    {
+        var filters = _manifest.ListFilters;
+        var sorts = _manifest.ListSorts;
+        var firstFilter = filters.Count;
+        var firstSort = sorts.Count;
+        configure(this);
+        for (var i = firstFilter; i < filters.Count; i++)
+            filters[i] = filters[i] with { Category = "activity" };
+        for (var i = firstSort; i < sorts.Count; i++)
+            sorts[i] = sorts[i] with { Category = "activity" };
+        return this;
+    }
+
     /// <summary>Add a first-class advanced filter row backed by an existing object-filter key.</summary>
     public UIManifestBuilder AddListFilter(
         string entityType,

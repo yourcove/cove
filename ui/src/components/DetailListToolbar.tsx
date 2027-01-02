@@ -1,3 +1,5 @@
+import type { ListSortOption } from "./listSortOptions";
+import { ActivitySortOptions } from "./ActivitySortOptions";
 import { useResultEscape } from "../hooks/useResultEscape";
 import {
   ArrowDown,
@@ -69,7 +71,7 @@ export interface DetailListToolbarProps {
   filter: FindFilter;
   onFilterChange: (f: FindFilter) => void;
   totalCount: number;
-  sortOptions: { value: string; label: string }[];
+  sortOptions: ListSortOption[];
   /**
    * Sort keys that may be combined into a multi-level sort. When set, the sort control is the same
    * MultiSortControl the list pages use instead of the single sort select.
@@ -404,6 +406,10 @@ export function DetailListToolbar({
             <div className={toolbarSegmentClass}>
               <select
                 aria-label="Primary sort"
+                title={
+                  sortedSortOptions.find((option) => option.value === (filter.sort ?? sortedSortOptions[0]?.value))
+                    ?.extensionName
+                }
                 value={filter.sort ?? sortedSortOptions[0]?.value ?? ""}
                 onChange={(e) =>
                   onFilterChange(
@@ -416,11 +422,7 @@ export function DetailListToolbar({
                 }
                 className={`${toolbarSelectClass} min-w-[8.5rem] max-w-[10rem]`}
               >
-                {sortedSortOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
+                <ActivitySortOptions options={sortedSortOptions} />
               </select>
               {filter.sort === "random" ? (
                 <button
@@ -598,7 +600,7 @@ export function DetailListToolbar({
   );
 }
 
-function inferCardSizeEntityType(sortOptions?: { value: string; label: string }[]) {
+function inferCardSizeEntityType(sortOptions?: ListSortOption[]) {
   const values = new Set((sortOptions ?? []).map((option) => option.value));
   if (values.has("framerate") || values.has("bitrate") || values.has("play_duration") || values.has("performer_age"))
     return "videos";

@@ -170,7 +170,11 @@ export interface ListFilterOption {
     value: string;
     label: string;
 }
+export type ListCategory = "library" | "activity";
 export interface ListFilterContribution {
+    /** Defaults to Library. Use activity for personal data. */
+    category?: ListCategory;
+    readonly extensionName?: string;
     id: string;
     entityType: EntityType;
     label: string;
@@ -187,6 +191,9 @@ export interface ListFilterContribution {
     order?: number;
 }
 export interface ListSortContribution {
+    /** Defaults to Library. Use activity for personal data. */
+    category?: ListCategory;
+    readonly extensionName?: string;
     id: string;
     entityType: EntityType;
     label: string;

@@ -1,13 +1,15 @@
-export const AUDIO_SORT_OPTIONS: { value: string; label: string }[] = [
+import { activitySorts, type ListSortOption } from "./listSortOptions";
+export const AUDIO_SORT_OPTIONS: ListSortOption[] = [
   { value: "updatedAt", label: "Updated At" },
   { value: "createdAt", label: "Created At" },
   { value: "date", label: "Date" },
   { value: "duration", label: "Duration" },
-  { value: "rating", label: "Rating" },
-  { value: "play_count", label: "Play Count" },
-  { value: "like_counter", label: "Likes" },
-  { value: "play_duration", label: "Play Duration" },
-  { value: "last_played_at", label: "Last Played" },
+  activitySorts.rating,
+  activitySorts.lastRated,
+  activitySorts.playCount,
+  activitySorts.likes,
+  activitySorts.playDuration,
+  activitySorts.lastPlayed,
   { value: "file_size", label: "File Size" },
   { value: "file_mod_time", label: "File Modified" },
   { value: "file_count", label: "File Count" },

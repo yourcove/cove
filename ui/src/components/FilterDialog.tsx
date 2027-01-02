@@ -217,6 +217,8 @@ export function FilterDialog({
     const q = search.trim().toLowerCase();
     const matchesSearch = (criterion: CriterionDefinition) =>
       criterion.label.toLowerCase().includes(q) ||
+      criterion.activityGroup?.toLowerCase().includes(q) ||
+      criterion.extensionName?.toLowerCase().includes(q) ||
       (criterion.searchTerms?.some((term) => term.toLowerCase().startsWith(q)) ?? false);
     return (
       (q ? criteria.filter(matchesSearch) : criteria)
@@ -236,13 +238,6 @@ export function FilterDialog({
               criterion,
             ),
         )
-        .slice()
-        .sort((a, b) => {
-          const aExact = Boolean(q) && a.label.toLowerCase() === q;
-          const bExact = Boolean(q) && b.label.toLowerCase() === q;
-          if (aExact !== bExact) return aExact ? -1 : 1;
-          return a.label.localeCompare(b.label);
-        })
     );
   }, [auth, canBookmarkHostType, conditionDraft, criteria, editFilter, search, sfwMode]);
 
@@ -319,23 +314,39 @@ export function FilterDialog({
     const items = [...customItems, ...criterionItems];
     const active = items.filter((item) => item.active).sort(sortItems);
     const pinned = items.filter((item) => !item.active && item.pinned).sort(sortItems);
-    const related = items
-      .filter(
-        (item) => !item.active && !item.pinned && item.kind === "criterion" && item.criterion.category === "related",
-      )
-      .sort(sortItems);
-    const remaining = items
-      .filter(
-        (item) => !item.active && !item.pinned && !(item.kind === "criterion" && item.criterion.category === "related"),
-      )
-      .sort(sortItems);
+    const remaining = items.filter((item) => !item.active && !item.pinned);
+    const related = remaining.filter((item) => item.kind === "criterion" && item.criterion.category === "related");
+    const library = remaining.filter(
+      (item) => item.kind === "custom" || !["related", "activity"].includes(item.criterion.category ?? "library"),
+    );
+    const activity: NavigatorItem[] = [];
+    // Preserve individual properties in search results and when a sibling is active or pinned.
+    const groups = new Map<string, NavigatorItem[]>();
+    for (const item of remaining) {
+      if (item.kind !== "criterion" || item.criterion.category !== "activity") continue;
+      const group = item.criterion.activityGroup;
+      if (q || !group) activity.push(item);
+      else {
+        const members = groups.get(group) ?? [];
+        members.push(item);
+        groups.set(group, members);
+      }
+    }
+    for (const [label, members] of groups) {
+      const selected = members.find((item) => item.id === expandedCriterion) ?? members[0];
+      activity.push({ ...selected, label: members.length > 1 ? label : selected.label });
+    }
     return [
       { label: "Active", items: active },
       { label: "Pinned", items: pinned },
-      { label: "All filters", items: remaining },
-      { label: "Related items", items: related },
+      { label: "Library", items: library.sort(sortItems) },
+      { label: "My Activity", items: activity.sort(sortItems) },
+      { label: "Related items", items: related.sort(sortItems) },
     ].filter((group) => group.items.length > 0);
-  }, [conditionDraft, customSections, editFilter, expression, filteredCriteria, pinnedIds, search]);
+  }, [conditionDraft, customSections, editFilter, expandedCriterion, expression, filteredCriteria, pinnedIds, search]);
+
+  const selectedGroup = filteredCriteria.find((criterion) => criterion.id === expandedCriterion)?.activityGroup;
+  const properties = selectedGroup ? filteredCriteria.filter((item) => item.activityGroup === selectedGroup) : [];
 
   const visibleNavigatorItems = useMemo(() => navigatorGroups.flatMap((group) => group.items), [navigatorGroups]);
   const rovingNavigatorId =
@@ -2102,11 +2113,11 @@ export function FilterDialog({
                               }}
                               className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
                               title={
-                                supported
-                                  ? undefined
-                                  : item.kind === "criterion"
-                                    ? item.criterion.unsupportedReason
-                                    : undefined
+                                item.kind === "criterion"
+                                  ? supported
+                                    ? item.criterion.extensionName
+                                    : item.criterion.unsupportedReason
+                                  : undefined
                               }
                             >
                               <span
@@ -2175,6 +2186,23 @@ export function FilterDialog({
                   aria-label={selectedItem.label}
                   className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4 md:p-6"
                 >
+                  {properties.length > 1 && (
+                    <div className="mb-4 flex flex-wrap gap-1" role="group" aria-label="Activity property">
+                      {properties.map((property) => (
+                        <button
+                          key={property.id}
+                          type="button"
+                          aria-pressed={property.id === expandedCriterion}
+                          data-filter-primary-control={property.id === expandedCriterion ? true : undefined}
+                          disabled={property.supported === false}
+                          className="min-h-10 rounded-lg border border-border px-3 text-sm hover:bg-card aria-pressed:border-accent aria-pressed:bg-accent/15"
+                          onClick={() => selectNavigatorItem(property.id)}
+                        >
+                          {property.propertyLabel ?? property.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   {selectedItem.kind === "custom" ? (
                     selectedItem.section.renderEditor(
                       editFilter[selectedItem.section.filterKey] ?? selectedItem.section.defaultValue,

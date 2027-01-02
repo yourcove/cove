@@ -260,6 +260,8 @@ export function createExtensionCriterionDefinition(
   return {
     id: `extension:${contribution.extensionId}:${contribution.id}`,
     label: contribution.label,
+    category: contribution.category === "activity" ? "activity" : "library",
+    extensionName: contribution.extensionName,
     type: criterionType,
     entityType: normalizeReferenceEntityType(contribution.entityReferenceType),
     filterKey,

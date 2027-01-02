@@ -1,13 +1,15 @@
-export const VIDEO_SORT_OPTIONS: { value: string; label: string }[] = [
+import { activitySorts, type ListSortOption } from "./listSortOptions";
+export const VIDEO_SORT_OPTIONS: ListSortOption[] = [
   { value: "updated_at", label: "Updated At" },
   { value: "created_at", label: "Created At" },
   { value: "title", label: "Title" },
   { value: "date", label: "Date" },
   { value: "production_date", label: "Production Date" },
-  { value: "rating", label: "Rating" },
-  { value: "play_count", label: "Play Count" },
-  { value: "like_counter", label: "Likes" },
-  { value: "last_like_at", label: "Last Like Date" },
+  activitySorts.rating,
+  activitySorts.lastRated,
+  activitySorts.playCount,
+  activitySorts.likes,
+  activitySorts.lastLiked,
   { value: "duration", label: "Duration" },
   { value: "file_size", label: "File Size" },
   { value: "file_mod_time", label: "File Modification Time" },
@@ -22,9 +24,9 @@ export const VIDEO_SORT_OPTIONS: { value: string; label: string }[] = [
   { value: "performer_age", label: "Performer Age" },
   { value: "studio", label: "Studio" },
   { value: "code", label: "Studio Code" },
-  { value: "last_played_at", label: "Last Played" },
-  { value: "play_duration", label: "Play Duration" },
-  { value: "resume_time", label: "Resume Time" },
+  activitySorts.lastPlayed,
+  activitySorts.playDuration,
+  activitySorts.resumeTime,
   { value: "organized", label: "Organized" },
   { value: "random", label: "Random" },
 ];

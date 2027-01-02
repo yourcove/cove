@@ -1,6 +1,8 @@
-export const STUDIO_SORT_OPTIONS: { value: string; label: string }[] = [
+import { activitySorts, type ListSortOption } from "./listSortOptions";
+export const STUDIO_SORT_OPTIONS: ListSortOption[] = [
   { value: "name", label: "Name" },
-  { value: "rating", label: "Rating" },
+  activitySorts.rating,
+  activitySorts.lastRated,
   { value: "video_count", label: "Video Count" },
   { value: "gallery_count", label: "Gallery Count" },
   { value: "image_count", label: "Image Count" },
