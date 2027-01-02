@@ -5,6 +5,7 @@ import { usePublishActiveMedia } from "./ActiveMedia";
 import {
   X,
   ChevronLeft,
+  ExternalLink,
   ChevronRight,
   Play,
   Pause,
@@ -28,6 +29,7 @@ import type { EntityEngagement } from "../api/types";
 import { useKeySequence } from "../hooks/useKeySequence";
 import { buildRouteUrl, navigateToUrl, resolveContextualDetailRoute, type Route } from "../router/location";
 import { hasImageReferences, ImageReferencePopovers, type ImageReferences } from "./EntityCards";
+import { isPlainPrimaryClick } from "./cardNavigation";
 import { LoadedImage } from "./LoadedImage";
 import { DetectionBoxes } from "./DetectionBoxes";
 import { useImageFaceBoxes } from "../hooks/useImageFaceBoxes";
@@ -946,6 +948,16 @@ export function Lightbox({
     preload(index - 1);
   }, [open, index, queuedImages, count, wrap]);
 
+  const imageRoute: Route | undefined = current ? { page: "image", id: current.id } : undefined;
+  const imageLink = imageRoute && {
+    href: buildRouteUrl(resolveContextualDetailRoute(imageRoute)),
+    onClick(event: React.MouseEvent<HTMLAnchorElement>) {
+      if (!isPlainPrimaryClick(event)) return;
+      event.preventDefault();
+      navigateToReference(imageRoute);
+    },
+  };
+
   if (!open) return <></>;
 
   return createPortal(
@@ -986,6 +998,16 @@ export function Lightbox({
           {displayPosition} / {displayCount}
         </span>
         <div className="flex shrink-0 items-center gap-2">
+          {current ? (
+            <a
+              {...imageLink}
+              className="p-2 text-white/80 hover:text-white rounded-lg hover:bg-white/10 transition-colors"
+              aria-label="Open image"
+              title="Open image"
+            >
+              <ExternalLink size={20} />
+            </a>
+          ) : null}
           {count > 1 ? (
             <div>
               {/* Not positioned: the panel anchors to the top bar so it stays on screen beside a narrow toolbar. */}
@@ -1240,9 +1262,12 @@ export function Lightbox({
           straight on the image with a shadow for contrast instead of a panel. Phones stack like and references above compact stars so the name keeps room beside them. */}
       <div className="pointer-events-none absolute inset-x-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 flex items-end gap-3">
         {current?.title ? (
-          <span className="pointer-events-auto min-w-0 truncate pb-1 text-sm text-white/80 [text-shadow:0_1px_2px_rgb(0_0_0/0.8)]">
+          <a
+            {...imageLink}
+            className="hover:underline pointer-events-auto min-w-0 truncate pb-1 text-sm text-white/80 [text-shadow:0_1px_2px_rgb(0_0_0/0.8)]"
+          >
             {current.title}
-          </span>
+          </a>
         ) : null}
 
         {current ? (
